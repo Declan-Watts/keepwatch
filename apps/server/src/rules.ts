@@ -1,4 +1,5 @@
 import type { BackupItem, Drift, Finding, HostDetail, Monitor, Series, Status, Usage } from '@keepwatch/shared';
+import { robustTrend } from './rules-drift';
 import { DAY } from './time';
 
 export function usagePct(usage: Usage | undefined) {
@@ -92,18 +93,12 @@ export function linearDrift(
   series: Series,
   threshold?: number,
 ): Drift | undefined {
-  const points = series.values.flatMap((value, i) =>
-    value === null ? [] : [{ x: (i * series.stepSeconds) / DAY, y: value }],
-  );
-  const last = points.at(-1);
-  if (!last || points.length < 3) return undefined;
-  const xMean = points.reduce((sum, { x }) => sum + x, 0) / points.length;
-  const yMean = points.reduce((sum, { y }) => sum + y, 0) / points.length;
-  const covariance = points.reduce((sum, { x, y }) => sum + (x - xMean) * (y - yMean), 0);
-  const variance = points.reduce((sum, { x }) => sum + (x - xMean) ** 2, 0);
-  const slope = covariance / variance;
+  const trend = robustTrend(series);
+  const last = trend?.points.at(-1);
+  if (!trend || !last || trend.points.length < 3) return undefined;
+  const { slope } = trend;
   if (!Number.isFinite(slope) || Math.abs(slope) < 0.01) return undefined;
-  const fittedToday = yMean + slope * (((series.values.length - 1) * series.stepSeconds) / DAY - xMean);
+  const fittedToday = trend.intercept + slope * (((series.values.length - 1) * series.stepSeconds) / DAY);
   const etaDays =
     threshold !== undefined && slope > 0
       ? last.y >= threshold
