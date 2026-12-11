@@ -80,6 +80,8 @@ export class ApiError extends Error {
     url: string,
     /** The server answered with JSON, so a Keepwatch server is there (not a proxy or static host). */
     readonly fromServer = false,
+    /** The server's short `error` text, when it sent one. */
+    readonly detail?: string,
   ) {
     super(`API ${status} for ${url}`);
   }
@@ -93,7 +95,12 @@ export function redirectToLogin(remember = true) {
   window.location.replace(`/login${next}`);
 }
 
-async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+function errorText(body: unknown): string | undefined {
+  if (typeof body !== 'object' || body === null || !('error' in body)) return undefined;
+  return typeof body.error === 'string' ? body.error : undefined;
+}
+
+export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
     headers: {
@@ -107,13 +114,15 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     redirectToLogin();
   }
   const contentType = res.headers.get('content-type') ?? '';
-  if (!res.ok || !contentType.includes('application/json')) {
-    throw new ApiError(res.status, url, contentType.includes('application/json'));
+  const isJson = contentType.includes('application/json');
+  if (!res.ok || !isJson) {
+    const detail = isJson ? errorText(await res.json().catch(() => undefined)) : undefined;
+    throw new ApiError(res.status, url, isJson, detail);
   }
   return (await res.json()) as T;
 }
 
-async function withFallback<T>(liveCall: () => Promise<T>, demoCall: () => T): Promise<T> {
+export async function withFallback<T>(liveCall: () => Promise<T>, demoCall: () => T): Promise<T> {
   if (fallbackDemo) {
     return demoCall();
   }
