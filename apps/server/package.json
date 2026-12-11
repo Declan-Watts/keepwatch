@@ -1,0 +1,21 @@
+{
+  "name": "@keepwatch/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "mcp": "bun src/stdio.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@keepwatch/fixtures": "workspace:*",
+    "@keepwatch/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "hono": "^4.12.0",
+    "yaml": "^2.8.0",
+    "zod": "^4.3.0"
+  }
+}

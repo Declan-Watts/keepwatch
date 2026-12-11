@@ -1,0 +1,84 @@
+import type { CollectorStatus } from '@keepwatch/shared';
+import { type Collection, type Collector, type CollectorContext, CollectorError } from './types';
+
+export class Scheduler {
+  private readonly controller = new AbortController();
+  private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly running = new Map<string, Promise<void>>();
+  private started = false;
+
+  constructor(
+    private readonly collectors: Collector[],
+    private readonly readers: Pick<CollectorContext, 'hosts' | 'apps'>,
+    private readonly onRun: (status: CollectorStatus, result?: Collection) => void,
+  ) {}
+
+  start() {
+    if (this.started || this.controller.signal.aborted) return;
+    this.started = true;
+    for (const collector of this.collectors) {
+      this.schedule(collector, Math.floor(Math.random() * Math.min(5000, collector.intervalSeconds * 100)));
+    }
+  }
+
+  async stop() {
+    this.controller.abort();
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers.clear();
+    await Promise.allSettled(this.running.values());
+  }
+
+  private schedule(collector: Collector, delay: number) {
+    if (this.controller.signal.aborted) return;
+    const timer = setTimeout(async () => {
+      this.timers.delete(timer);
+      const run = this.run(collector);
+      this.running.set(collector.id, run);
+      try {
+        await run;
+      } finally {
+        this.running.delete(collector.id);
+        this.schedule(collector, collector.intervalSeconds * 1000);
+      }
+    }, delay);
+    this.timers.add(timer);
+  }
+
+  private async run(collector: Collector) {
+    const started = performance.now();
+    const now = new Date();
+    const status: CollectorStatus = {
+      id: collector.id,
+      name: collector.name,
+      kind: collector.kind,
+      intervalSeconds: collector.intervalSeconds,
+      lastRunAt: now.toISOString(),
+      status: 'ok',
+    };
+    let result: Collection | undefined;
+    try {
+      result = await collector.run({ ...this.readers, now, signal: this.controller.signal });
+      status.items = result.items;
+      if (result.warning) {
+        status.status = 'warn';
+        status.error = result.warning;
+      }
+    } catch (error) {
+      status.status = 'error';
+      status.error = error instanceof CollectorError ? error.message : 'Collection failed';
+    }
+    if (this.controller.signal.aborted) return;
+    status.lastDurationMs = Math.round(performance.now() - started);
+    try {
+      this.onRun(status, result);
+    } catch {
+      // A failed SQLite operation must not stop future collection.
+      if (!result) return;
+      try {
+        this.onRun({ ...status, status: 'error', error: 'Could not save collection' });
+      } catch {
+        console.error('Keepwatch could not save collector status');
+      }
+    }
+  }
+}
