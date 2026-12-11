@@ -1,0 +1,342 @@
+/**
+ * Maps the synthetic demo lab to the API contract. Used by the server's demo mode and by the web app's offline demo.
+ * Everything here is invented data; times are relative to the demo clock ("now" = 21:40).
+ */
+import type {
+  App,
+  AppSuggestion,
+  AppUrl,
+  BackupItem,
+  BackupsView,
+  CollectorStatus,
+  Drift,
+  Finding,
+  HostDetail,
+  HostKind,
+  HostSummary,
+  Monitor,
+  OverviewView,
+  ServiceSummary,
+  Status,
+} from '@keepwatch/shared';
+import { type DemoSet, demoLab } from './index';
+
+type Lab = (typeof demoLab)['typical'];
+type RawHost = Lab['hosts'][number] & Record<string, unknown>;
+
+const GB = 1024 ** 3;
+const TB = 1024 ** 4;
+const DAY = 86_400;
+
+const statusOf = (s: string | undefined): Status =>
+  s === 'ok' || s === 'warn' || s === 'crit' || s === 'down' ? s : s === 'off' ? 'unknown' : 'unknown';
+
+const uptimeSeconds = (u: string | undefined): number | undefined => {
+  if (!u) return undefined;
+  const m = /^(\d+)\s*d$/.exec(u);
+  return m ? Number(m[1]) * DAY : undefined;
+};
+
+const kindOf = (k: string): HostKind =>
+  k === 'iot' ? 'device' : ((['hypervisor', 'vm', 'lxc', 'nas', 'router'] as const).find((x) => x === k) ?? 'device');
+
+const series = (values: number[], stepSeconds: number) => ({ stepSeconds, values });
+
+const hostSummary = (h: RawHost): HostSummary => {
+  const ram = h.ram as { used: number; total: number } | undefined;
+  const disk = (h.disk as { used: number; total: number } | undefined) ?? undefined;
+  const vol = h.vol as { used: number; total: number } | undefined;
+  const pools = h.pools as { used: number; total: number }[] | undefined;
+  const diskUsage = disk
+    ? { used: disk.used * GB, total: disk.total * GB }
+    : vol
+      ? { used: vol.used * TB, total: vol.total * TB }
+      : pools?.[0]
+        ? { used: pools[0].used * GB, total: pools[0].total * GB }
+        : undefined;
+  return {
+    id: h.id,
+    name: h.name,
+    kind: kindOf(h.kind),
+    status: statusOf(h.status),
+    reason: typeof h.why === 'string' ? h.why : undefined,
+    ip: h.ip,
+    parentId: typeof h.parent === 'string' ? h.parent : undefined,
+    vmid: typeof h.vmid === 'number' ? h.vmid : undefined,
+    os: typeof h.os === 'string' ? h.os : undefined,
+    model: typeof h.model === 'string' ? h.model : undefined,
+    uptimeSeconds: uptimeSeconds(h.uptime),
+    cpuPct: typeof h.cpuNow === 'number' ? h.cpuNow : undefined,
+    memory: ram ? { used: ram.used * GB, total: ram.total * GB } : undefined,
+    disk: diskUsage,
+    cpu24h: h.kind === 'iot' ? undefined : series(h.cpu as number[], 3600),
+  };
+};
+
+export function hosts(set: DemoSet = 'typical'): HostSummary[] {
+  return (demoLab[set].hosts as RawHost[]).map(hostSummary);
+}
+
+export function services(set: DemoSet = 'typical'): ServiceSummary[] {
+  return demoLab[set].containers.map((c) => ({
+    id: c.id,
+    hostId: c.host,
+    name: c.name,
+    image: c.image,
+    state: c.state === 'running' || c.state === 'exited' ? c.state : 'unknown',
+    ports: c.ports.map((p) => ({ port: Number(p), protocol: 'tcp' as const })),
+    cpuPct: c.cpu,
+    memoryBytes: c.mem * 1024 * 1024,
+    restarts: c.restarts,
+    source: 'demo' as const,
+  }));
+}
+
+export function hostDetail(id: string, set: DemoSet = 'typical'): HostDetail | undefined {
+  const L = demoLab[set];
+  const raw = (L.hosts as RawHost[]).find((h) => h.id === id);
+  if (!raw) return undefined;
+  const base = hostSummary(raw);
+  const hist = (L.history as Record<string, { cpu: number[]; ram: number[]; disk: number[] }>)[id];
+  const disks = raw.disks as
+    | { bay: number; model?: string; status?: string; bad?: number; temp?: number; hours?: number; empty?: boolean }[]
+    | undefined;
+  const vol = raw.vol as { used: number; total: number } | undefined;
+  const pools = raw.pools as { name: string; type: string; used: number; total: number }[] | undefined;
+  return {
+    ...base,
+    pools: pools?.map((p) => ({
+      id: p.name,
+      name: p.name,
+      type: p.type,
+      usage: { used: p.used * GB, total: p.total * GB },
+      status: p.used / p.total > 0.9 ? 'warn' : 'ok',
+    })),
+    disks: disks?.map((d) => ({
+      id: `bay-${d.bay}`,
+      slot: `Bay ${d.bay}`,
+      model: d.model,
+      sizeBytes: d.empty ? undefined : 12 * TB,
+      status: d.empty ? 'unknown' : statusOf(d.status),
+      tempC: d.temp,
+      powerOnHours: d.hours,
+      badSectors: d.bad,
+      empty: d.empty,
+    })),
+    volumes: vol
+      ? [
+          {
+            id: 'volume1',
+            name: 'Volume 1',
+            layout: String(raw.raid ?? ''),
+            redundancy: false,
+            usage: { used: vol.used * TB, total: vol.total * TB },
+            status: 'warn',
+          },
+        ]
+      : undefined,
+    pending: L.pending
+      .filter((p) => p.host === id)
+      .map((p) => ({ hostId: p.host, label: p.change, key: 'config', to: p.change })),
+    services: services(set).filter((s) => s.hostId === id),
+    history: hist
+      ? { cpu: series(hist.cpu, DAY), memoryPct: series(hist.ram, DAY), diskPct: series(hist.disk, DAY) }
+      : undefined,
+    backups: backups(set).items.filter((b) => b.hostId === id || (raw.kind === 'nas' && b.group === 'NAS shares')),
+  };
+}
+
+const urlsOf = (u: Record<string, string | undefined>): AppUrl[] =>
+  (['lan', 'tailnet', 'public'] as const).flatMap((kind) => (u[kind] ? [{ kind, url: u[kind] as string }] : []));
+
+export function apps(set: DemoSet = 'typical'): { apps: App[]; suggestions: AppSuggestion[] } {
+  const L = demoLab[set];
+  return {
+    apps: L.apps.map((a) => {
+      const raw = a as typeof a & Record<string, unknown>;
+      return {
+        id: a.id,
+        name: a.name,
+        group: a.group,
+        icon: a.icon,
+        tint: a.tint,
+        urls: urlsOf(a.urls as Record<string, string | undefined>),
+        hostId: a.host,
+        port: a.port,
+        status: statusOf(a.status === 'up' ? 'ok' : a.status),
+        responseMs: typeof raw.ms === 'number' ? raw.ms : undefined,
+        auth: (['login', 'public', 'none', 'whitelist'] as const).find((x) => x === a.auth) ?? 'unknown',
+        certDays: typeof raw.cert === 'number' ? raw.cert : undefined,
+        source:
+          a.source === 'collector' || a.source === 'self' || a.source === 'router' || a.source === 'manual'
+            ? 'config'
+            : ((['config', 'nginx', 'docker', 'dns', 'proxmox', 'builder'] as const).find((x) => x === a.source) ??
+              'demo'),
+        pinned: a.pinned,
+        flag: typeof raw.flag === 'string' ? raw.flag : undefined,
+        note: typeof raw.note === 'string' ? raw.note : undefined,
+      };
+    }),
+    suggestions: L.appSuggestions.map((s, i) => ({
+      id: `sugg-${i}`,
+      name: s.name,
+      hostId: s.host,
+      port: s.port,
+      source: (['nginx', 'docker', 'dns'] as const).find((x) => x === s.source) ?? 'demo',
+      why: s.why,
+    })),
+  };
+}
+
+const daysOf = (h: string): string => h.replace(/u/g, 'u');
+
+export function monitors(set: DemoSet = 'typical'): { monitors: Monitor[]; drifts: Drift[] } {
+  const L = demoLab[set];
+  return {
+    monitors: L.monitors.map((m) => ({
+      id: m.id,
+      name: m.name,
+      kind: m.kind === 'tcp' || m.kind === 'ping' ? m.kind : 'http',
+      target: m.target,
+      hostId: m.host,
+      status: statusOf(m.status),
+      uptime30d: m.uptime,
+      responseMs: m.ms,
+      days: daysOf(m.history),
+      latency24h: series(m.series, 3600),
+    })),
+    drifts: drifts(set),
+  };
+}
+
+const THRESHOLD: Record<string, number> = { 'd-devbox-disk': 95, 'd-edge-latency': 250 };
+
+export function drifts(set: DemoSet = 'typical'): Drift[] {
+  return demoLab[set].drifts.map((d) => ({
+    id: d.id,
+    hostId: d.host,
+    metric: d.metric,
+    unit: d.unit,
+    direction: d.dir === 'better' ? 'better' : 'worse',
+    now: d.now,
+    series: series(d.series, DAY),
+    threshold: THRESHOLD[d.id],
+    etaDays: d.id === 'd-devbox-disk' ? 29 : undefined,
+    label: d.text,
+  }));
+}
+
+const NAS_LOCAL: Record<string, string[]> = { 'Snapshots nightly': ['nas snapshots'] };
+
+export function backups(set: DemoSet = 'typical'): BackupsView {
+  const L = demoLab[set];
+  const B = L.backups as typeof L.backups & {
+    destinations: { name: string; kind: string; used: number; total: number; note?: string }[];
+    jobs: { at: string; item: string; dest: string; size: string; dur: string; status: string; note?: string }[];
+  };
+  const items: BackupItem[] = B.items.map((i) => {
+    const raw = i as typeof i & { vmid?: number };
+    const host = L.hosts.find((h) => h.name === i.name && h.kind !== 'nas');
+    return {
+      id: i.id,
+      name: i.name,
+      group: i.group,
+      hostId: i.group === 'NAS shares' ? 'nas' : host?.id,
+      vmid: raw.vmid,
+      sizeBytes: i.size * (i.unit === 'TB' ? TB : GB),
+      localCopies: i.local === 'None' ? [] : (NAS_LOCAL[i.local] ?? [i.local]),
+      cloud: i.cloud,
+      lastGood: i.last === 'never' ? undefined : i.last,
+      status: statusOf(i.status),
+      nights: i.nights,
+      noRedundancy: i.group === 'NAS shares',
+      note: i.note || undefined,
+    };
+  });
+  return {
+    items,
+    jobs: B.jobs.map((j, n) => ({
+      id: `job-${n}`,
+      time: j.at,
+      item: j.item,
+      destination: j.dest,
+      status: j.status === 'failed' ? 'failed' : 'ok',
+      note: j.note,
+    })),
+    destinations: B.destinations.map((d) => ({
+      id: d.name,
+      name: d.name,
+      kind: d.kind === 'cloud' ? 'cloud' : d.kind === 'NAS share' ? 'nas' : 'pve-storage',
+      usage: { used: d.used * TB, total: d.total * TB },
+      note: d.note,
+    })),
+  };
+}
+
+const SHORT: Record<string, string> = {
+  'a-disk2': 'Disk 2 wearing out',
+  'a-exposed': '2 sites, no login',
+  'a-games-backup': 'Never backed up',
+  'a-media-down': 'media is down',
+};
+
+export function findings(set: DemoSet = 'typical'): Finding[] {
+  return demoLab[set].attention.map((a) => ({
+    id: a.id,
+    severity: a.sev === 'crit' ? 'crit' : 'warn',
+    title: set === 'incident' && a.id === 'a-disk2' ? 'Disk 2 failing' : (SHORT[a.id] ?? a.title),
+    hostId: a.host,
+    since: a.since,
+    source: a.source === 'assistant' || a.source === 'probe' ? a.source : 'rule',
+    basedOn: [a.basedOn],
+    link:
+      a.id === 'a-games-backup'
+        ? { page: 'backups' }
+        : a.id === 'a-exposed'
+          ? { page: 'network' }
+          : { page: 'host', id: a.host },
+  }));
+}
+
+export function collectors(set: DemoSet = 'typical'): CollectorStatus[] {
+  const every = (s: string): number => {
+    const m = /^(\d+)\s*(s|min|h)/.exec(s);
+    if (!m) return 0;
+    return Number(m[1]) * (m[2] === 'h' ? 3600 : m[2] === 'min' ? 60 : 1);
+  };
+  return demoLab[set].collectors.map((c) => ({
+    id: c.id,
+    name: c.name,
+    kind: c.kind,
+    target: c.target,
+    intervalSeconds: every(c.every),
+    status: c.status === 'ok' ? 'ok' : 'warn',
+    items: c.items,
+  }));
+}
+
+export function overview(set: DemoSet = 'typical'): OverviewView {
+  const L = demoLab[set];
+  const hs = hosts(set);
+  const bk = backups(set).items;
+  const fw = L.network.forwards;
+  return {
+    mode: 'demo',
+    generatedAt: new Date().toISOString(),
+    hosts: { up: L.headline.up, total: L.headline.total },
+    offsite: { covered: bk.filter((b) => b.cloud).length, total: bk.length },
+    ports: { ok: fw.filter((f) => f.risk === 'ok').length, total: fw.length },
+    findings: findings(set),
+    drifts: drifts(set),
+    groups: [
+      { id: 'pve', name: 'pve', hostIds: hs.filter((h) => h.id === 'pve' || h.parentId === 'pve').map((h) => h.id) },
+      { id: 'storage', name: 'storage', hostIds: hs.filter((h) => h.kind === 'nas').map((h) => h.id) },
+      {
+        id: 'network',
+        name: 'network',
+        hostIds: hs.filter((h) => h.kind === 'router' || h.kind === 'device').map((h) => h.id),
+      },
+    ],
+    hostSummaries: hs,
+  };
+}

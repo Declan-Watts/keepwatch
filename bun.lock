@@ -13,6 +13,9 @@
     "packages/fixtures": {
       "name": "@keepwatch/fixtures",
       "version": "0.1.0",
+      "dependencies": {
+        "@keepwatch/shared": "workspace:*",
+      },
     },
     "packages/shared": {
       "name": "@keepwatch/shared",
