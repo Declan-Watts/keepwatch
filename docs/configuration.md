@@ -29,6 +29,8 @@ Value types used below:
 | `server.port` | 1–65535 | `8762` | Port for the API, web UI and HTTP MCP. |
 | `server.data_dir` | path | `./data` | SQLite databases and history. Demo mode uses `<data_dir>/demo`. |
 | `server.public_url` | url | none | Where you open Keepwatch. Notification links point here. |
+| `server.trusted_proxies` | list of IPs | `[]` | Reverse proxies on other machines whose HTTPS requests are accepted (a proxy on this machine is trusted already). Needs an owner password. |
+| `server.allowed_hosts` | list of names | `[]` | Host names those proxies may forward, for example `keepwatch.example.test`. |
 
 ## `auth`
 
