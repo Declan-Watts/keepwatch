@@ -1,6 +1,7 @@
 import type { BackupDestination, BackupItem, BackupJob } from '@keepwatch/shared';
 import { useMemo, useState } from 'react';
 import { useBackups, useHostDetail, useHosts } from '../api/queries';
+import { type CloudBackupControls, CloudSwitch, SyncNow, useCloudBackup } from '../components/actions/CloudBackup';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { Ring, StatusIcon } from '../components/Ring';
@@ -23,7 +24,7 @@ function destIconByName(name: string): IconName {
   return 'db';
 }
 
-function BackupCard({ item }: { item: BackupItem }) {
+function BackupCard({ item, cloud }: { item: BackupItem; cloud: CloudBackupControls }) {
   const local = item.localCopies.length > 0;
   const tone = item.status === 'ok' ? 'ok' : item.status === 'unknown' ? 'off' : 'warn';
   return (
@@ -36,19 +37,7 @@ function BackupCard({ item }: { item: BackupItem }) {
           <b>{item.name === 'homeassistant' ? 'home' : item.name}</b>
           <small>{formatBytes(item.sizeBytes)}</small>
         </span>
-        <span className="sw-wrap" title="Cloud backup isn't set up yet">
-          <button
-            type="button"
-            className={`sw${item.cloud ? ' on' : ''}`}
-            role="switch"
-            aria-checked={item.cloud}
-            aria-label={`Cloud backup for ${item.name} (not set up)`}
-            disabled
-          >
-            <i />
-          </button>
-          <span className="sw-hint">Not set up</span>
-        </span>
+        <CloudSwitch item={item} cloud={cloud} />
       </div>
       <div className="bbot">
         <span className={`pip${local ? ' on' : ''}`} title="Local copy">
@@ -59,6 +48,7 @@ function BackupCard({ item }: { item: BackupItem }) {
           <Icon name="cloud" size={15} />
           <i />
         </span>
+        <SyncNow item={item} cloud={cloud} />
         <span className="nights" title="Last 14 nights">
           {[...item.nights].map((n, idx) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: 14 sequential nights
@@ -102,6 +92,7 @@ export function BackupsPage() {
   const { data: nasDetail } = useHostDetail(nasHost?.id);
   const [tab, setTab] = useState<BackupsTab>('items');
   const [raidOpen, setRaidOpen] = useState(false);
+  const cloud = useCloudBackup();
 
   const items = data?.items ?? [];
   const jobs = data?.jobs ?? [];
@@ -263,7 +254,7 @@ export function BackupsPage() {
                 </h3>
                 <div className={`bgrid ${list.length >= 5 ? 'c5' : 'c4'}`}>
                   {list.map((b) => (
-                    <BackupCard key={b.id} item={b} />
+                    <BackupCard key={b.id} item={b} cloud={cloud} />
                   ))}
                 </div>
               </div>
@@ -387,6 +378,8 @@ export function BackupsPage() {
           })}
         </div>
       )}
+
+      {cloud.sheet}
 
       {/* Read-only RAID 0 explanation sheet */}
       <Sheet open={raidOpen} onClose={() => setRaidOpen(false)} ariaLabel="RAID 0 details">
