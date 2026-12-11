@@ -240,8 +240,6 @@ export interface ActionRoutes {
   'GET /api/approvals': Approval[];
   /** Body: { decision: 'approve' | 'deny' }. */
   'POST /api/approvals/:id': Approval;
-  /** Body: { enabled }. Turning cloud backup on/off for one item (owner action, plans + runs). */
-  'POST /api/backups/:id/cloud': ActionRun;
   'GET /api/assistant': AssistantView;
   /** Body: { enabled }. */
   'PATCH /api/assistant/tools/:name': McpTool;

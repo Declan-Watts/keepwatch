@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { clampView, defaultView, fitView, PHONE_MIN_SCALE, zoomAt } from './mapView';
+import { clampView, defaultView, fitView, fitWidthView, PHONE_MIN_SCALE, zoomAt } from './mapView';
 
 const world = { w: 1280, h: 744 };
 const phone = { w: 360, h: 440 };
@@ -39,5 +39,17 @@ describe('map view', () => {
     const far = clampView({ s: 0.7, x: -5000, y: 5000 }, phone, world);
     expect(far.x).toBeGreaterThanOrEqual(phone.w - world.w * 0.7 - 60);
     expect(far.y).toBeLessThanOrEqual(60);
+  });
+
+  it('fits the phone column to the width and starts at the top', () => {
+    const column = { w: 360, h: 1400 };
+    const v = fitWidthView(phone, column);
+    expect(v.s).toBeCloseTo((phone.w - 8) / 360);
+    expect(column.w * v.s).toBeLessThanOrEqual(phone.w);
+    expect(v.y).toBeLessThan(10);
+    // A short column is centred vertically.
+    const short = fitWidthView(phone, { w: 360, h: 300 });
+    expect(short.y).toBeGreaterThan(0);
+    expect(short.y + 300 * short.s).toBeLessThan(phone.h);
   });
 });

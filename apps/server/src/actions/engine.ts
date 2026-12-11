@@ -60,6 +60,8 @@ export interface EngineDeps {
   changed(): void;
   /** Every audit line also goes to the log store. */
   audit?(line: LogLine): void;
+  /** Demo: a simulated `cloud-backup` run finished `done`. Flips the demo switch; returns the run's result line. */
+  demoCloud?(plan: ActionPlan, startedAt: string, finishedAt: string): string | undefined;
 }
 
 /** Test seams. Live defaults come from config (Proxmox writer + guest agent); demo never uses them. */
@@ -263,17 +265,23 @@ export class ActionEngine {
   }
 
   private demoPlanned(input: PlanInput): Omit<Planned, 'createdBy'> {
-    const plan = demoPlan(input.runbookId, input.hostId, this.deps.demoSet());
+    const plan = demoPlan(input.runbookId, input.hostId, this.deps.demoSet(), input.params);
+    let startedAt: string | undefined;
     const steps = plan.steps.map(
       (step): ExecStep => ({
         ...step,
         run: async (ctx) => {
+          startedAt ??= this.iso();
           await sleep(this.demoStepMs, ctx.signal);
           ctx.log(`${step.label}: simulated`);
         },
       }),
     );
-    return { plan, steps, result: async () => 'Simulated · nothing changed', hosts: [] };
+    // Only a finished (done) run asks for its result: that is when a demo cloud sync flips the switch.
+    const result = async () =>
+      (plan.runbookId === 'cloud-backup' && this.deps.demoCloud?.(plan, startedAt ?? this.iso(), this.iso())) ||
+      'Simulated · nothing changed';
+    return { plan, steps, result, hosts: [] };
   }
 
   /* --------------------------------------------------------------- run */

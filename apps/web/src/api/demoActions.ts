@@ -15,6 +15,7 @@ import type {
   RunbookId,
 } from '@keepwatch/shared';
 import { simulateRun } from '../lib/runFlow';
+import { demoCloudPlan, demoCloudRunbook, finishDemoCloud } from './demoCloud';
 
 /** What each demo step would run, shown mono in the plan preview. Invented ids and paths. */
 const DEMO_COMMANDS: Partial<Record<RunbookId, string[]>> = {
@@ -55,6 +56,8 @@ interface DemoRun {
   run: ActionRun;
   plan: ActionPlan;
   startedMs: number;
+  /** Set once the run's demo side effects (cloud switch, job row) were applied. */
+  settled?: boolean;
 }
 
 interface DemoActionsState {
@@ -87,13 +90,21 @@ function current(set: DemoSet, id: string, nowMs: number): ActionRun | undefined
   const r = state[set].runs.get(id);
   if (!r) return undefined;
   r.run = simulateRun(r.run, r.plan, r.startedMs, nowMs);
+  if (!r.settled && r.run.status === 'done' && r.plan.runbookId === 'cloud-backup') {
+    r.settled = true;
+    const result = finishDemoCloud(set, r.plan, r.run);
+    if (result) r.run = { ...r.run, result };
+  }
   return r.run;
 }
 
 export function getDemoActions(set: DemoSet, nowMs = Date.now()): ActionsView {
   const view = fixtures.actions(set);
   const mine = [...state[set].runs.keys()].reverse().flatMap((id) => current(set, id, nowMs) ?? []);
-  return { ...view, runs: [...mine, ...view.runs] };
+  const runbooks = view.runbooks.some((r) => r.id === 'cloud-backup')
+    ? view.runbooks
+    : [...view.runbooks, demoCloudRunbook(set)];
+  return { ...view, runbooks, runs: [...mine, ...view.runs] };
 }
 
 export function planDemoAction(
@@ -101,17 +112,24 @@ export function planDemoAction(
   input: { runbookId: RunbookId; hostId: string; params: ActionPlan['params'] },
   nowMs = Date.now(),
 ): ActionPlan {
-  const base = fixtures.plan(input.runbookId, input.hostId, set);
-  const cmds = DEMO_COMMANDS[input.runbookId] ?? [];
   const s = state[set];
   s.seq += 1;
-  const plan: ActionPlan = {
-    ...base,
-    id: `${base.id}-${s.seq}`,
-    params: input.params,
-    steps: base.steps.map((step, i) => ({ ...step, command: cmds[i] })),
-    expiresAt: new Date(nowMs + 10 * 60_000).toISOString(),
-  };
+  const expiresAt = new Date(nowMs + 10 * 60_000).toISOString();
+  const id = `plan-${input.runbookId}-${input.hostId}-${s.seq}`;
+  let plan: ActionPlan;
+  if (input.runbookId === 'cloud-backup') {
+    plan = { ...demoCloudPlan(set, input.hostId, input.params), id, expiresAt };
+  } else {
+    const base = fixtures.plan(input.runbookId, input.hostId, set);
+    const cmds = DEMO_COMMANDS[input.runbookId] ?? [];
+    plan = {
+      ...base,
+      id,
+      params: input.params,
+      steps: base.steps.map((step, i) => ({ ...step, command: cmds[i] })),
+      expiresAt,
+    };
+  }
   s.plans.set(plan.id, plan);
   return plan;
 }
@@ -121,6 +139,7 @@ export function runDemoPlan(set: DemoSet, planId: string, nowMs = Date.now()): A
   const plan = s.plans.get(planId);
   if (!plan) throw new DemoActionError('Unknown plan', 404);
   if (Date.parse(plan.expiresAt) <= nowMs) throw new DemoActionError('Plan expired', 409);
+  if (plan.blockers?.length) throw new DemoActionError(plan.blockers[0] ?? 'Blocked', 409);
   s.plans.delete(planId);
   const run: ActionRun = {
     id: `demo-run-${s.seq}-${s.runs.size + 1}`,

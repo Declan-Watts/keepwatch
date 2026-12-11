@@ -3,10 +3,13 @@ import type { DemoSet } from '@keepwatch/fixtures';
 import { agents as demoAgents } from '@keepwatch/fixtures/actions';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
+  ActionPlan,
   AgentsView,
   ApiRoutes,
   App,
   AssistantView,
+  BackupItem,
+  BackupJob,
   BackupsView,
   CollectorStatus,
   Drift,
@@ -21,7 +24,7 @@ import type {
 } from '@keepwatch/shared';
 import { ActionEngine } from '../actions/engine';
 import { runbooks } from '../actions/runbooks';
-import { cloudRunbooks } from '../actions/runbooks/cloud';
+import { cloudRunbooks, formatBytes } from '../actions/runbooks/cloud';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
 import { Assistant } from '../assistant';
 import { CloudBackup } from '../cloud';
@@ -133,6 +136,8 @@ export class Keepwatch {
   private readonly configured: App[];
   private snapshot: Snapshot;
   private set: DemoSet = 'typical';
+  /** Demo cloud backup: switches flipped and syncs run this session. Only for the current demo set. */
+  private demoCloud = { on: new Map<string, boolean>(), jobs: [] as BackupJob[] };
   private lastMaintenance = -Infinity;
   private readonly logStore: LogStore;
   readonly actions: ActionEngine;
@@ -172,6 +177,7 @@ export class Keepwatch {
           if (this.snapshot) this.publish(new Date());
         },
         audit: (line) => this.logStore.add([line]),
+        demoCloud: (plan, startedAt, finishedAt) => this.finishDemoCloud(plan, startedAt, finishedAt),
       },
       {
         passive: option.actionsPassive,
@@ -334,9 +340,34 @@ export class Keepwatch {
     return this.set;
   }
 
+  /** A finished demo `cloud-backup` run: flip the switch and add a job row (nothing real runs). */
+  private finishDemoCloud(plan: ActionPlan, startedAt: string, finishedAt: string): string | undefined {
+    const itemId = String(plan.params.item ?? '');
+    const { mode } = plan.params;
+    if (mode === 'disable') {
+      this.demoCloud.on.set(itemId, false);
+      return 'Off · cloud copy kept';
+    }
+    if (mode !== 'enable' && mode !== 'run-now') return undefined;
+    this.demoCloud.on.set(itemId, true);
+    const bytes = plan.dryRun?.[0]?.bytes;
+    this.demoCloud.jobs.unshift({
+      id: `cloud:demo:${this.demoCloud.jobs.length}`,
+      time: finishedAt,
+      item: this.snapshot.backups.items.find((item) => item.id === itemId)?.name ?? itemId,
+      destination: 'Google Drive',
+      sizeBytes: bytes,
+      durationSeconds: Math.max(1, Math.round((Date.parse(finishedAt) - Date.parse(startedAt)) / 1000)),
+      status: 'ok',
+    });
+    const synced = bytes ? `${formatBytes(bytes)} synced` : 'Synced';
+    return mode === 'enable' ? `On · ${synced}` : synced;
+  }
+
   switchDemo(set: DemoSet) {
     if (this.config.mode !== 'demo') return false;
     this.set = set;
+    this.demoCloud = { on: new Map(), jobs: [] };
     this.publish(new Date());
     return true;
   }
@@ -492,14 +523,22 @@ export class Keepwatch {
         collectors,
       } = demoSnapshot(this.set);
       const apps = mergeApps(this.configured, fixture, this.history, []);
+      const { on, jobs } = this.demoCloud;
+      const withCloud = (item: BackupItem): BackupItem => ({ ...item, cloud: on.get(item.id) ?? item.cloud });
+      const items = backups.items.map(withCloud);
       return {
-        overview: { ...view, generatedAt, findings },
+        overview: {
+          ...view,
+          generatedAt,
+          findings,
+          offsite: { covered: items.filter(({ cloud }) => cloud).length, total: items.length },
+        },
         hosts: view.hostSummaries,
-        details,
+        details: details.map((detail) => ({ ...detail, backups: detail.backups?.map(withCloud) })),
         services,
         apps: { apps, suggestions: visibleSuggestions(suggestions, apps, ignored, details, services) },
         monitors: { monitors, drifts: view.drifts },
-        backups,
+        backups: { ...backups, items, jobs: [...jobs, ...backups.jobs] },
         findings,
         collectors,
       };

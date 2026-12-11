@@ -1,7 +1,7 @@
 import type { KeepwatchEvent, LogsQuery } from '@keepwatch/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { runPollInterval } from '../lib/runFlow';
+import { isRunActive, runPollInterval } from '../lib/runFlow';
 import { actionsApi, type PlanRequest } from './actionsClient';
 import { apiClient } from './client';
 import type { CreateAppInput, PatchAppInput } from './demoStore';
@@ -201,9 +201,17 @@ export function useRun(id: string | null) {
     refetchInterval: (q) => runPollInterval(q.state.data, q.state.dataUpdateCount),
   });
   const status = query.data?.status;
+  const runbookId = query.data?.runbookId;
   useEffect(() => {
-    if (status) void qc.invalidateQueries({ queryKey: queryKeys.actions, exact: true });
-  }, [status, qc]);
+    if (!status) return;
+    void qc.invalidateQueries({ queryKey: queryKeys.actions, exact: true });
+    // A finished cloud sync changes the switch, the off-site count and Jobs (SSE does this too when a server runs).
+    if (runbookId === 'cloud-backup' && !isRunActive({ status })) {
+      for (const queryKey of [queryKeys.backups, queryKeys.hosts, queryKeys.overview]) {
+        void qc.invalidateQueries({ queryKey });
+      }
+    }
+  }, [status, runbookId, qc]);
   return query;
 }
 

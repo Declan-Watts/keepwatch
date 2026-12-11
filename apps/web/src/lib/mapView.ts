@@ -37,6 +37,16 @@ export function defaultView(box: Size, world: Size, minScale?: number): MapView 
   return clampView({ s, x: 12, y: (box.h - world.h * s) / 2 }, box, world);
 }
 
+/**
+ * Phone column view: the whole width visible, top first; taller maps scroll vertically (drag). The column is ~360
+ * world px, so on a phone the scale lands near 1 and labels keep their size.
+ */
+export function fitWidthView(box: Size, world: Size, pad = 8): MapView {
+  const s = Math.min(1.2, (box.w - pad) / world.w);
+  const h = world.h * s;
+  return { s, x: (box.w - world.w * s) / 2, y: h <= box.h ? (box.h - h) / 2 : pad / 2 };
+}
+
 export function scaleLimits(box: Size, world: Size): { min: number; max: number } {
   const fit = fitScale(box, world);
   return { min: fit * 0.65, max: Math.max(MAX_SCALE * fit, 1.6) };

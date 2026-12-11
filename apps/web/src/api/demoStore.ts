@@ -4,6 +4,8 @@ import * as fixturesNetwork from '@keepwatch/fixtures/network';
 import type {
   App,
   AppSuggestion,
+  BackupItem,
+  BackupJob,
   BackupsView,
   CollectorStatus,
   Drift,
@@ -53,8 +55,31 @@ const SUGG_GROUPS: Record<string, string> = {
   dns: 'Sites',
 };
 
+/** Browser-demo cloud backup state: switched items and the simulated sync jobs (see demoCloud.ts). */
+interface DemoCloud {
+  on: Map<string, boolean>;
+  jobs: BackupJob[];
+}
+
+const clouds: Record<DemoSet, DemoCloud> = {
+  typical: { on: new Map(), jobs: [] },
+  incident: { on: new Map(), jobs: [] },
+};
+
+export function setDemoCloud(set: DemoSet, itemId: string, on: boolean, job?: BackupJob): void {
+  clouds[set].on.set(itemId, on);
+  if (job) clouds[set].jobs.unshift(job);
+}
+
+const withCloud = (set: DemoSet, item: BackupItem): BackupItem => ({
+  ...item,
+  cloud: clouds[set].on.get(item.id) ?? item.cloud,
+});
+
 export function getDemoOverview(set: DemoSet): OverviewView {
-  return fixturesApi.overview(set);
+  const view = fixturesApi.overview(set);
+  const items = getDemoBackups(set).items;
+  return { ...view, offsite: { covered: items.filter((b) => b.cloud).length, total: items.length } };
 }
 
 export function getDemoHosts(set: DemoSet): HostSummary[] {
@@ -62,7 +87,8 @@ export function getDemoHosts(set: DemoSet): HostSummary[] {
 }
 
 export function getDemoHostDetail(id: string, set: DemoSet): HostDetail | undefined {
-  return fixturesApi.hostDetail(id, set);
+  const detail = fixturesApi.hostDetail(id, set);
+  return detail && { ...detail, backups: detail.backups?.map((b) => withCloud(set, b)) };
 }
 
 export function getDemoServices(set: DemoSet): ServiceSummary[] {
@@ -160,7 +186,12 @@ export function getDemoMonitors(set: DemoSet): { monitors: Monitor[]; drifts: Dr
 }
 
 export function getDemoBackups(set: DemoSet): BackupsView {
-  return fixturesApi.backups(set);
+  const view = fixturesApi.backups(set);
+  return {
+    ...view,
+    items: view.items.map((b) => withCloud(set, b)),
+    jobs: [...clouds[set].jobs, ...view.jobs],
+  };
 }
 
 export function getDemoFindings(set: DemoSet): Finding[] {

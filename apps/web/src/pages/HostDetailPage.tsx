@@ -2,6 +2,7 @@ import type { BackupItem, HostDetail, ServiceSummary } from '@keepwatch/shared';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useActions, useFindings, useHostDetail, useHosts, useLogs, useMonitors, useNetwork } from '../api/queries';
 import { ActionsBoard } from '../components/actions/ActionsBoard';
+import { type CloudBackupControls, CloudSwitch, SyncNow, useCloudBackup } from '../components/actions/CloudBackup';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { LogList } from '../components/logs/LogList';
@@ -107,7 +108,7 @@ function ContainerCard({ svc }: { svc: ServiceSummary }) {
   );
 }
 
-function HostBackupCard({ item }: { item: BackupItem }) {
+function HostBackupCard({ item, cloud }: { item: BackupItem; cloud: CloudBackupControls }) {
   const local = item.localCopies.length > 0;
   const tone = item.status === 'ok' ? 'ok' : item.status === 'unknown' ? 'off' : 'warn';
   return (
@@ -120,19 +121,7 @@ function HostBackupCard({ item }: { item: BackupItem }) {
           <b>{item.name === 'homeassistant' ? 'home' : item.name}</b>
           <small>{formatBytes(item.sizeBytes)}</small>
         </span>
-        <span className="sw-wrap" title="Cloud backup isn't set up yet">
-          <button
-            type="button"
-            className={`sw${item.cloud ? ' on' : ''}`}
-            role="switch"
-            aria-checked={item.cloud}
-            aria-label={`Cloud backup for ${item.name} (not set up)`}
-            disabled
-          >
-            <i />
-          </button>
-          <span className="sw-hint">Not set up</span>
-        </span>
+        <CloudSwitch item={item} cloud={cloud} />
       </div>
       <div className="bbot">
         <span className={`pip${local ? ' on' : ''}`} title="Local copy">
@@ -143,6 +132,7 @@ function HostBackupCard({ item }: { item: BackupItem }) {
           <Icon name="cloud" size={15} />
           <i />
         </span>
+        <SyncNow item={item} cloud={cloud} />
         <span className="nights" title="Last 14 nights">
           {[...item.nights].map((n, idx) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: 14 sequential night slots
@@ -172,6 +162,7 @@ export function HostDetailPage() {
   const { data: host, isLoading, isError } = useHostDetail(id);
   const { data: allHosts = [] } = useHosts();
   const { data: actionsView } = useActions();
+  const cloud = useCloudBackup();
   const { data: allFindings = [] } = useFindings();
   const { data: monitorsData } = useMonitors();
   const { data: networkRes } = useNetwork();
@@ -644,10 +635,11 @@ export function HostDetailPage() {
         {hostBackups.length > 0 && (
           <div className="bgrid c4">
             {hostBackups.map((item) => (
-              <HostBackupCard key={item.id} item={item} />
+              <HostBackupCard key={item.id} item={item} cloud={cloud} />
             ))}
           </div>
         )}
+        {cloud.sheet}
         {host.snapshots && host.snapshots.length > 0 && (
           <div className="tile jrows">
             {host.snapshots.map((snap) => (

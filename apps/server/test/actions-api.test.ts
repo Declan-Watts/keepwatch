@@ -19,7 +19,6 @@ const mutating: [string, unknown][] = [
   ['/api/actions/runs/run-x/rollback', {}],
   ['/api/actions/runs/run-x/cancel', {}],
   ['/api/approvals/approval-x', { decision: 'approve' }],
-  ['/api/backups/backup:pve:qemu:701/cloud', { enabled: true }],
 ];
 
 test('live actions are refused until an owner password is set', async () => {
@@ -65,24 +64,11 @@ collectors: {checks: {enabled: false}}`),
         ...post(body),
         headers: { 'Content-Type': 'application/json', cookie },
       });
-      // Past the owner check: the engine answers (unknown host, plan, run or approval; cloud backup off in config).
-      expect([404, 409]).toContain(response.status);
+      // Past the owner check: the engine answers (unknown host, plan, run or approval).
+      expect(response.status).toBe(404);
     }
   } finally {
     await watch.close();
     await rm(dir, { recursive: true });
-  }
-});
-
-test('the cloud switch runs a simulated cloud-backup in demo mode', async () => {
-  const watch = new Keepwatch(parseConfig(''), { memory: true });
-  const api = createApi(watch);
-  try {
-    const response = await api.request('/api/backups/backup:demo/cloud', post({ enabled: true }));
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ runbookId: 'cloud-backup', requestedBy: 'owner' });
-    expect((await api.request('/api/backups/backup:demo/cloud', post({ enabled: 'yes' }))).status).toBe(400);
-  } finally {
-    await watch.close();
   }
 });
