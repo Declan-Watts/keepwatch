@@ -1,26 +1,111 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import metadata from '../package.json';
+import { type ActionEngine, ActionError } from './actions/engine';
+import { type Assistant, type McpToolName, mcpTools } from './assistant';
 import type { Keepwatch } from './store/snapshot';
 
-const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+/** What MCP reads from the store. The `Keepwatch` store satisfies it; tests pass a fake action engine. */
+export type McpLab = Pick<Keepwatch, 'read' | 'host' | 'metrics'> & {
+  actions: Pick<ActionEngine, 'view' | 'plan' | 'run'>;
+};
+
+export interface McpOptions {
+  /** Switches and call log. Without one, read tools run unlogged and write tools stay off. */
+  assistant?: Assistant;
+  /** Bearer token label for HTTP, "stdio" for stdio. */
+  client?: string;
+}
+
 const id = z.string().min(1).max(200);
 const none = z.object({}).strict();
+const runbookId = z.enum([
+  'apply-pending',
+  'grow-disk',
+  'free-space',
+  'update-containers',
+  'restart-container',
+  'run-command',
+  'power-schedule',
+  'start-guest',
+  'stop-guest',
+  'snapshot',
+  'cloud-backup',
+]);
+const params = z
+  .record(z.string(), z.union([z.string().max(2000), z.number(), z.array(z.string().max(200)).max(50)]))
+  .default({});
 const result = (value: unknown): CallToolResult => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
+const failure = (text: string): CallToolResult => ({ content: [{ type: 'text', text }], isError: true });
+const waiting = 'Waiting for the owner to approve it in Keepwatch. Nothing has changed yet.';
 
-export function createMcp(watch: Keepwatch) {
+/** Write tools: start/snapshot only add; anything that can stop a guest or run a runbook is destructive. */
+const destructive: Partial<Record<McpToolName, boolean>> = {
+  'actions.request': true,
+  'vm.stop': true,
+  'vm.start': false,
+  'vm.snapshot': false,
+};
+
+function annotations(name: McpToolName): ToolAnnotations {
+  if (name === 'notes.add') return { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+  if (mcpTools[name] === 'read') return { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+  return {
+    readOnlyHint: false,
+    destructiveHint: destructive[name] ?? true,
+    idempotentHint: false,
+    openWorldHint: false,
+  };
+}
+
+export function createMcp(watch: McpLab, options: McpOptions = {}) {
+  const { assistant } = options;
+  const client = options.client ?? 'stdio';
   const server = new McpServer({ name: 'keepwatch', version: metadata.version });
+
+  /** Refuse switched-off tools and log every call (args redacted by the assistant). */
+  const guard =
+    <T>(name: McpToolName, handler: (args: T) => CallToolResult | Promise<CallToolResult>) =>
+    async (args: T): Promise<CallToolResult> => {
+      const started = performance.now();
+      const enabled = assistant ? assistant.enabled(name) : mcpTools[name] === 'read';
+      let outcome: CallToolResult;
+      try {
+        outcome = enabled ? await handler(args) : failure('Tool is switched off in Keepwatch');
+      } catch (error) {
+        outcome = failure(error instanceof ActionError ? error.message : 'Tool failed');
+      }
+      assistant?.log({
+        client,
+        tool: name,
+        args,
+        durationMs: performance.now() - started,
+        result: !enabled ? 'denied' : outcome.isError ? 'error' : mcpTools[name] === 'write' ? 'waiting' : 'ok',
+      });
+      return outcome;
+    };
+
+  /** Every write ends here: the engine records an assistant run that waits for the owner's approval. */
+  const request = async (planId: string) => {
+    const run = await watch.actions.run(planId, 'assistant', client);
+    return { run, message: waiting };
+  };
+  const planAndRequest = async (input: Parameters<McpLab['actions']['plan']>[0]) => {
+    const plan = await watch.actions.plan(input);
+    if (plan.blockers?.length) return failure(`Plan blocked: ${plan.blockers.join('; ')}`);
+    return result({ plan, ...(await request(plan.id)) });
+  };
 
   server.registerTool(
     'hosts.list',
     {
       description: 'List hosts and virtual guests with their current status.',
       inputSchema: none,
-      annotations: readOnly,
+      annotations: annotations('hosts.list'),
     },
-    () => result(watch.read().hosts),
+    guard('hosts.list', () => result(watch.read().hosts)),
   );
 
   server.registerTool(
@@ -28,12 +113,12 @@ export function createMcp(watch: Keepwatch) {
     {
       description: 'Get one host, including storage, pending changes and history.',
       inputSchema: z.object({ id }),
-      annotations: readOnly,
+      annotations: annotations('hosts.get'),
     },
-    ({ id }) => {
+    guard('hosts.get', ({ id }) => {
       const host = watch.host(id);
-      return host ? result(host) : { content: [{ type: 'text', text: 'Host not found' }], isError: true };
-    },
+      return host ? result(host) : failure('Host not found');
+    }),
   );
 
   server.registerTool(
@@ -50,12 +135,12 @@ export function createMcp(watch: Keepwatch) {
         .refine(
           ({ resolution, samples }) => samples <= (resolution === 'day' ? 730 : resolution === 'hour' ? 2160 : 2880),
         ),
-      annotations: readOnly,
+      annotations: annotations('metrics.query'),
     },
-    ({ hostId, metric, resolution, samples }) => {
+    guard('metrics.query', ({ hostId, metric, resolution, samples }) => {
       const steps = { minute: 60, hour: 3600, day: 86400 } as const;
       return result(watch.metrics(hostId, metric, steps[resolution], samples));
-    },
+    }),
   );
 
   server.registerTool(
@@ -63,9 +148,9 @@ export function createMcp(watch: Keepwatch) {
     {
       description: 'Search launcher apps by name, group, host, port or URL.',
       inputSchema: z.object({ query: z.string().trim().max(200).default('') }),
-      annotations: readOnly,
+      annotations: annotations('apps.search'),
     },
-    ({ query }) => {
+    guard('apps.search', ({ query }) => {
       const term = query.toLowerCase();
       const snapshot = watch.read();
       return result(
@@ -80,7 +165,7 @@ export function createMcp(watch: Keepwatch) {
           ].some((value) => value?.toLowerCase().includes(term)),
         ),
       );
-    },
+    }),
   );
 
   server.registerTool(
@@ -88,9 +173,9 @@ export function createMcp(watch: Keepwatch) {
     {
       description: 'List uptime monitors and recent drifts.',
       inputSchema: none,
-      annotations: readOnly,
+      annotations: annotations('monitors.list'),
     },
-    () => result(watch.read().monitors),
+    guard('monitors.list', () => result(watch.read().monitors)),
   );
 
   server.registerTool(
@@ -98,9 +183,9 @@ export function createMcp(watch: Keepwatch) {
     {
       description: 'List backup coverage, recent job runs and destinations.',
       inputSchema: none,
-      annotations: readOnly,
+      annotations: annotations('backups.list'),
     },
-    () => result(watch.read().backups),
+    guard('backups.list', () => result(watch.read().backups)),
   );
 
   server.registerTool(
@@ -108,9 +193,11 @@ export function createMcp(watch: Keepwatch) {
     {
       description: 'List current findings and their evidence.',
       inputSchema: z.object({ severity: z.enum(['info', 'warn', 'crit']).optional() }),
-      annotations: readOnly,
+      annotations: annotations('findings.list'),
     },
-    ({ severity }) => result(watch.read().findings.filter((finding) => !severity || finding.severity === severity)),
+    guard('findings.list', ({ severity }) =>
+      result(watch.read().findings.filter((finding) => !severity || finding.severity === severity)),
+    ),
   );
 
   server.registerTool(
@@ -118,17 +205,95 @@ export function createMcp(watch: Keepwatch) {
     {
       description: 'Report collector health and the last collection result.',
       inputSchema: none,
-      annotations: readOnly,
+      annotations: annotations('collectors.status'),
     },
-    () => result(watch.read().collectors),
+    guard('collectors.status', () => result(watch.read().collectors)),
+  );
+
+  server.registerTool(
+    'actions.list',
+    {
+      description: 'List runbooks Keepwatch can run, pending changes, recent runs and whether actions are enabled.',
+      inputSchema: none,
+      annotations: annotations('actions.list'),
+    },
+    guard('actions.list', () => result(watch.actions.view())),
+  );
+
+  server.registerTool(
+    'actions.plan',
+    {
+      description: 'Preview a runbook on one host: the exact steps, risk and blockers. Changes nothing.',
+      inputSchema: z.object({ runbookId, hostId: id, params }),
+      annotations: annotations('actions.plan'),
+    },
+    guard('actions.plan', async (input) => result(await watch.actions.plan(input))),
+  );
+
+  server.registerTool(
+    'notes.add',
+    {
+      description: 'Leave a short note for the owner on the Assistant page. Changes nothing in the lab.',
+      inputSchema: z.object({
+        text: z.string().trim().min(1).max(120),
+        basedOn: z.array(z.string().min(1).max(200)).max(10).default([]),
+      }),
+      annotations: annotations('notes.add'),
+    },
+    guard('notes.add', ({ text, basedOn }) =>
+      assistant ? result(assistant.addNote({ text, basedOn, client })) : failure('Notes are not available here'),
+    ),
+  );
+
+  server.registerTool(
+    'actions.request',
+    {
+      description:
+        'Ask the owner to run a plan from actions.plan. Nothing runs until the owner approves it in Keepwatch.',
+      inputSchema: z.object({ planId: id }),
+      annotations: annotations('actions.request'),
+    },
+    guard('actions.request', async ({ planId }) => result(await request(planId))),
+  );
+
+  server.registerTool(
+    'vm.start',
+    {
+      description: 'Plan starting a stopped guest and ask the owner to approve it.',
+      inputSchema: z.object({ hostId: id }),
+      annotations: annotations('vm.start'),
+    },
+    guard('vm.start', ({ hostId }) => planAndRequest({ runbookId: 'start-guest', hostId, params: {} })),
+  );
+
+  server.registerTool(
+    'vm.stop',
+    {
+      description: 'Plan shutting down a running guest and ask the owner to approve it. force adds a hard stop.',
+      inputSchema: z.object({ hostId: id, force: z.boolean().default(false) }),
+      annotations: annotations('vm.stop'),
+    },
+    guard('vm.stop', ({ hostId, force }) =>
+      planAndRequest({ runbookId: 'stop-guest', hostId, params: { force: force ? 'yes' : 'no' } }),
+    ),
+  );
+
+  server.registerTool(
+    'vm.snapshot',
+    {
+      description: 'Plan a Keepwatch snapshot of a guest and ask the owner to approve it.',
+      inputSchema: z.object({ hostId: id }),
+      annotations: annotations('vm.snapshot'),
+    },
+    guard('vm.snapshot', ({ hostId }) => planAndRequest({ runbookId: 'snapshot', hostId, params: {} })),
   );
 
   return server;
 }
 
-export async function handleMcpHttp(watch: Keepwatch, request: Request) {
+export async function handleMcpHttp(watch: McpLab, request: Request, options: McpOptions = {}) {
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-  const server = createMcp(watch);
+  const server = createMcp(watch, { client: 'http', ...options });
   try {
     await server.connect(transport);
     return await transport.handleRequest(request);
