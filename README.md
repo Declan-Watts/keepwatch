@@ -9,6 +9,8 @@
   <a href="https://github.com/Declan-Watts/keepwatch/pkgs/container/keepwatch"><img src="https://img.shields.io/badge/image-ghcr.io-2496ED?logo=docker&logoColor=white" alt="Container image"></a>
 </p>
 
+<p align="center"><b><a href="https://declan-watts.github.io/keepwatch/">Try the live demo</a></b> · runs in your browser on a made-up lab, nothing to install</p>
+
 # Keepwatch
 
 Keepwatch is an open-source control room for a home lab. It puts your hosts, VMs, containers, apps, backups, network
@@ -33,7 +35,7 @@ Open <http://127.0.0.1:8762>. The demo keeps its data in memory and is gone when
 (host networking). On macOS or Windows, use
 [Docker Compose](docs/install.md#docker) or [Bun](#bare-metal-with-bun).
 
-Or try it in your browser, no install: [live demo](DEMO_URL).
+Or try it in your browser, no install: [live demo](https://declan-watts.github.io/keepwatch/).
 
 ## Tour
 
