@@ -2684,10 +2684,10 @@ html.rm .gl .hlink i {
   background: #c9d5f7;
 }
 
-/* Phone map: readable scale inside a pannable viewport; every control is a 44 px target */
+/* Phone map: the column fits the width and scrolls vertically, so it gets most of the screen; 44 px targets */
 @media (max-width: 639px) {
   .maptile {
-    height: min(520px, calc(100dvh - 250px));
+    height: calc(100dvh - 210px);
     min-height: 400px;
   }
 
@@ -2709,4 +2709,47 @@ html.rm .gl .hlink i {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+}
+
+/* Phone map: the vertical column layout (`layoutTopologyVertical`) */
+.mn.netpill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-radius: 999px;
+  color: var(--sky);
+  background: radial-gradient(circle at 40% 30%, #fff, #e3eafd);
+  box-shadow:
+    0 10px 22px -12px rgba(108, 142, 230, 0.7),
+    inset 0 0 0 1px #fff;
+}
+
+.netpill-label {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.mapc.vert .mdoor {
+  padding: 0 8px 0 6px;
+  border-radius: 12px;
+}
+
+.mapc.vert .mdoor:hover {
+  transform: none;
+}
+
+.mapc.vert .mn.vm {
+  padding: 12px 10px;
+}
+
+.mapc.vert .mn.vm .mhd {
+  gap: 7px;
+}
+
+.mapc.vert .mports {
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
