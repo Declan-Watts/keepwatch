@@ -211,6 +211,8 @@ export interface BackupItem {
   noRedundancy?: boolean;
   /** Calendar spec(s) of the jobs that cover it, comma-separated ("sat 03:00, 02:00"). */
   schedule?: string;
+  /** Listed for cloud backup in config, so its cloud switch works (runbook `cloud-backup`). */
+  cloudReady?: boolean;
   note?: string;
 }
 

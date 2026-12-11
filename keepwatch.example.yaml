@@ -68,3 +68,14 @@ mcp:
   http_path: /mcp
   # Required for HTTP MCP with owner login. Manage the 0600 file with cli.ts mcp-token.
   # tokens_file: ~/.config/keepwatch/mcp-tokens.json
+# Cloud backup with rclone (off by default). rclone runs on a Proxmox QEMU guest with the guest agent; Keepwatch
+# syncs only the folders listed here, only into its own prefix, and moves files gone from the source to
+# <remote>/_removed/ instead of deleting them. Each item's switch lives on the Backups page.
+cloud_backup:
+  enabled: false
+  # runner: pve:qemu:120
+  remote: gdrive:keepwatch
+  items: []
+  #  - { id: 'backup:pve:qemu:101', source: /srv/backups/vm-101 }
+  schedule: daily 02:00
+  # bandwidth: 20M

@@ -77,6 +77,8 @@ export interface EngineOptions {
    * doesn't recover (mark the server's runs interrupted), sweep, run, decide, roll back or cancel.
    */
   passive?: boolean;
+  /** Schedule requests the owner approved in advance (cloud backup: switching an item on). Default: none. */
+  preApproved?: (plan: ActionPlan) => boolean;
 }
 
 interface Planned {
@@ -147,6 +149,7 @@ export class ActionEngine {
   private readonly audit: LogLine[] = [];
   private readonly sweepTimer?: ReturnType<typeof setInterval>;
   private readonly passive: boolean;
+  private readonly preApproved: (plan: ActionPlan) => boolean;
   private sweeping?: Promise<number>;
   private lastSweep = Number.NEGATIVE_INFINITY;
   private lastPing = 0;
@@ -169,6 +172,7 @@ export class ActionEngine {
       options.proxmox ?? (pve.enabled ? createProxmoxWriter(pve) : refusingWriter('Proxmox is not configured'));
     this.guest = options.guest ?? (pve.enabled ? createGuestExec(pve) : noGuest);
     this.passive = options.passive ?? false;
+    this.preApproved = options.preApproved ?? (() => false);
     if (this.passive) return;
     this.store.recover(this.iso());
     if (!this.demo && config.actions.enabled) {
@@ -289,7 +293,9 @@ export class ActionEngine {
       throw new ActionError('The assistant made this plan: approve its request instead', 403);
     }
     if (plan.blockers?.length) throw new ActionError(plan.blockers[0] ?? 'Plan is blocked', 409);
-    if (requestedBy === 'owner') this.mustBeFree(planned.hosts);
+    // The owner's own click, or a schedule the owner approved in advance, starts now; anything else waits.
+    const startNow = requestedBy === 'owner' || (requestedBy === 'schedule' && this.preApproved(plan));
+    if (startNow) this.mustBeFree(planned.hosts);
     // A plan runs (or is requested) once.
     this.plans.delete(planId);
     const run: ActionRun = {
@@ -297,15 +303,15 @@ export class ActionEngine {
       planId,
       runbookId: plan.runbookId,
       hostId: plan.hostId,
-      status: requestedBy === 'owner' ? 'running' : 'awaiting-approval',
+      status: startNow ? 'running' : 'awaiting-approval',
       requestedBy,
       client: requestedBy === 'assistant' ? client : undefined,
       createdAt: this.iso(),
       steps: plan.steps.map((step) => ({ label: step.label, state: 'pending' })),
       progress: 0,
     };
-    if (requestedBy === 'owner') {
-      this.start(run, planned, planned.hosts, 'started by owner');
+    if (startNow) {
+      this.start(run, planned, planned.hosts, requestedBy === 'owner' ? 'started by owner' : 'started by schedule');
       return structuredClone(run);
     }
     const approval: Approval = {

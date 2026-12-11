@@ -175,7 +175,7 @@ export function cloudBackupRunbook(cloud: CloudBackup): RunbookImpl {
       ];
       const dryRun = [
         { label: 'To upload', count: stats.files, bytes: stats.bytes },
-        ...(stats.deletes ? [{ label: 'Removed from cloud copy', count: stats.deletes }] : []),
+        ...(stats.deletes ? [{ label: 'Moved to _removed', count: stats.deletes }] : []),
       ];
       return {
         plan: planned(info, hostId, clean, steps, {

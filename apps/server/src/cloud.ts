@@ -69,7 +69,7 @@ export const cloudBackupSchema = z
     const folders = new Set<string>();
     for (const [index, item] of value.items.entries()) {
       const folder = itemFolder(item.id);
-      if (!segment.test(folder) || folders.has(folder)) {
+      if (!segment.test(folder) || folders.has(folder) || folder === '_removed') {
         ctx.addIssue({ code: 'custom', path: ['items', index, 'id'], message: 'Duplicate or unusable item id' });
       }
       folders.add(folder);
@@ -82,6 +82,10 @@ export type CloudItem = CloudConfig['items'][number];
 /** Where an item's copy lives: always inside Keepwatch's prefix. */
 export const destination = (config: CloudConfig, item: CloudItem) => `${config.remote}/${itemFolder(item.id)}`;
 
+/** Where a sync moves files that are gone from the source: a sibling of the copy, inside Keepwatch's prefix. */
+export const removedFolder = (config: CloudConfig, item: CloudItem) =>
+  `${config.remote}/_removed/${itemFolder(item.id)}`;
+
 /** The exact rclone argv. The dry run is the same sync plus `--dry-run`, so the preview matches what runs. */
 export function syncArgv(config: CloudConfig, item: CloudItem, dryRun = false) {
   return [
@@ -89,6 +93,9 @@ export function syncArgv(config: CloudConfig, item: CloudItem, dryRun = false) {
     'sync',
     item.source,
     destination(config, item),
+    // Files gone from the source are moved aside on the remote, never deleted.
+    '--backup-dir',
+    removedFolder(config, item),
     '--fast-list',
     '--transfers',
     '4',
@@ -133,7 +140,10 @@ export function parseSync(output: string, truncated = false): SyncStats {
   const stats = lines.map((line) => /NOTICE:\s+[\d.]+\s*\S+\s*\/\s*([\d.]+\s*\S+),/.exec(line)?.[1]).findLast(Boolean);
   const count = (what: string) =>
     truncated ? undefined : lines.filter((line) => line.includes(`Skipped ${what} as --dry-run is set`)).length;
-  return { bytes: stats ? rcloneBytes(stats) : undefined, files: count('copy'), deletes: count('delete') };
+  // With --backup-dir a file gone from the source is moved aside ("move"); older rclone may still log "delete".
+  const removed = [count('delete'), count('move')];
+  const deletes = removed.some((n) => n === undefined) ? undefined : removed.reduce((a = 0, b = 0) => a + b, 0);
+  return { bytes: stats ? rcloneBytes(stats) : undefined, files: count('copy'), deletes };
 }
 
 /* ----------------------------------------------------------------------------------------------- store */
@@ -311,7 +321,10 @@ export class CloudBackup {
     );
     return {
       ...view,
-      items: view.items.map((item) => (this.enabled(item.id) ? { ...item, cloud: true } : item)),
+      items: view.items.map((item) => {
+        const ready = Boolean(this.config.enabled && this.config.runner && this.item(item.id));
+        return { ...item, cloud: this.enabled(item.id) || item.cloud, ...(ready ? { cloudReady: true } : {}) };
+      }),
       jobs: [...jobs, ...view.jobs],
     };
   }

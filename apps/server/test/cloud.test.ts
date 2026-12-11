@@ -33,7 +33,7 @@ const config = (overrides: Partial<Record<string, unknown>> = {}): CloudConfig =
   });
 
 const SYNC_101 =
-  'rclone sync /srv/backups/vm-101 fakedrive:keepwatch/backup-pve-qemu-101 --fast-list --transfers 4 --bwlimit 20M --stats-one-line --stats-log-level NOTICE';
+  'rclone sync /srv/backups/vm-101 fakedrive:keepwatch/backup-pve-qemu-101 --backup-dir fakedrive:keepwatch/_removed/backup-pve-qemu-101 --fast-list --transfers 4 --bwlimit 20M --stats-one-line --stats-log-level NOTICE';
 const DRY_101 = SYNC_101.replace('--bwlimit 20M', '--bwlimit 20M --dry-run');
 const FIND_101 = 'find /srv/backups/vm-101 -mindepth 1 -maxdepth 1 -print -quit';
 const DRY_OUT = [
@@ -150,7 +150,7 @@ describe('cloud-backup runbook', () => {
     expect(planned.plan.blockers).toBeUndefined();
     expect(planned.plan.dryRun).toEqual([
       { label: 'To upload', count: 2, bytes: Math.round(1.5 * 1024 ** 3) },
-      { label: 'Removed from cloud copy', count: 1 },
+      { label: 'Moved to _removed', count: 1 },
     ]);
     expect(planned.plan.steps).toEqual([
       { label: 'Turn on daily sync', where: 'keepwatch' },
