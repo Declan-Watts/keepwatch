@@ -11,8 +11,10 @@ import {
   mapDoors,
   mapWorldSize,
   type NodeBox,
+  nasCardHeight,
   nodeDisplayName,
   nodeGlyph,
+  placeEdgeLabels,
   pointOnBezier,
   type RenderedEdge,
   routerDoorSlot,
@@ -81,6 +83,7 @@ export function NetworkMap({
   const [dragging, setDragging] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [legendOpen, setLegendOpen] = useState(false);
+  const [hoverEdgeId, setHoverEdgeId] = useState<string | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
   const suppressClickRef = useRef(false);
 
@@ -102,16 +105,25 @@ export function NetworkMap({
   const primaryPool = pveDetail?.pools?.[1] ?? pveDetail?.pools?.[0];
   const hasPool = Boolean(primaryPool && network.nodes.some((n) => n.kind === 'hypervisor'));
 
-  const boxes = useMemo(
-    () =>
-      (vertical ? layoutTopologyVertical : layoutTopology)(network.nodes, network.forwards, {
-        hasHypervisorPool: hasPool,
-        extraDoors: hiddenDoors ? 1 : 0,
-        compactNas:
-          !network.nodes.some((n) => n.id === 'nas') && !nasDetail?.disks?.length && !nasDetail?.volumes?.length,
-      }),
-    [network.nodes, network.forwards, hasPool, nasDetail, hiddenDoors, vertical],
-  );
+  const boxes = useMemo(() => {
+    const demoNas = network.nodes.some((n) => n.id === 'nas');
+    const vol = nasDetail?.volumes?.[0];
+    // Desktop: the NAS card is as tall as what it shows (phone keeps its fixed column card).
+    const nasHeight = vertical
+      ? undefined
+      : nasCardHeight({
+          bays: Boolean(nasDetail?.disks?.length),
+          bar: Boolean(vol && vol.usage.total > 0),
+          raid: Boolean(vol && !vol.redundancy),
+          shares: demoNas ? DEMO_NAS_SHARES.length : (nasDetail?.volumes?.length ?? 0),
+        });
+    return (vertical ? layoutTopologyVertical : layoutTopology)(network.nodes, network.forwards, {
+      hasHypervisorPool: hasPool,
+      extraDoors: hiddenDoors ? 1 : 0,
+      compactNas: !demoNas && !nasDetail?.disks?.length && !nasDetail?.volumes?.length,
+      nasHeight,
+    });
+  }, [network.nodes, network.forwards, hasPool, nasDetail, hiddenDoors, vertical]);
   const world = useMemo(() => mapWorldSize(boxes, vertical), [boxes, vertical]);
 
   const traceTargetPort = useMemo(() => {
@@ -273,6 +285,16 @@ export function NetworkMap({
     return { focus: activeFocus, litEdges, nearNodes };
   }, [focusNodeId, selectedNodeId, tracedPath, edges]);
 
+  // Port pills: phone shows every visible edge's; desktop only the traced, focused or hovered ones, never piled up.
+  const labelSpots = useMemo(() => {
+    const lit = tracedEdgeSet ?? focusedSets?.litEdges;
+    const ids = new Set<string>();
+    for (const e of edges) {
+      if (vertical ? !lit || lit.has(e.id) : lit?.has(e.id) || e.id === hoverEdgeId) ids.add(e.id);
+    }
+    return placeEdgeLabels(edges, ids);
+  }, [edges, vertical, tracedEdgeSet, focusedSets, hoverEdgeId]);
+
   const defaultTrace = useMemo(() => findDefaultTraceTarget(network), [network]);
 
   const selectedNode: TopologyNode | undefined = useMemo(
@@ -346,20 +368,25 @@ export function NetworkMap({
       .filter(Boolean)
       .join(' ');
 
-    const labelPt = edge.label && edge.pts && !isOff ? pointOnBezier(edge.pts, edge.labelT ?? 0.5) : null;
-    const labelW = edge.label ? edge.label.length * 7 + 16 : 0;
+    const spot = labelSpots.get(edge.id);
     const xMark =
       !isOff && (edge.mark ?? (edge.cut && edge.pts ? pointOnBezier(edge.pts, edge.label ? 0.25 : 0.5) : null));
 
     return (
       <g key={edge.id} className={cls}>
-        <path className="mh" d={edge.d} strokeWidth={edge.width + 10} />
+        <path
+          className="mh"
+          d={edge.d}
+          strokeWidth={edge.width + 10}
+          onPointerEnter={edge.label ? () => setHoverEdgeId(edge.id) : undefined}
+          onPointerLeave={edge.label ? () => setHoverEdgeId((id) => (id === edge.id ? null : id)) : undefined}
+        />
         <path className="ml" d={edge.d} strokeWidth={edge.width} />
-        {labelPt && edge.label && (
-          <g className="mlbl" transform={`translate(${labelPt[0]} ${labelPt[1]})`}>
-            <rect x={-labelW / 2} y={-10.5} width={labelW} height={21} rx={10.5} />
+        {spot && (
+          <g className="mlbl" transform={`translate(${spot.x} ${spot.y})`}>
+            <rect x={-spot.w / 2} y={-10.5} width={spot.w} height={21} rx={10.5} />
             <text textAnchor="middle" y={4.2}>
-              {edge.label}
+              {spot.text}
             </text>
           </g>
         )}
@@ -552,14 +579,16 @@ export function NetworkMap({
               {vol.layout || 'RAID 0'}
             </span>
           )}
-          <span className="mshares">
-            {shares.slice(0, 4).map((sh) => (
-              <span key={sh}>
-                <Icon name="folder" size={13} />
-                {sh}
-              </span>
-            ))}
-          </span>
+          {shares.length > 0 && (
+            <span className="mshares">
+              {shares.slice(0, 4).map((sh) => (
+                <span key={sh}>
+                  <Icon name="folder" size={13} />
+                  {sh}
+                </span>
+              ))}
+            </span>
+          )}
         </button>
       );
     }

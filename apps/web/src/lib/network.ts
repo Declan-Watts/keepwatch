@@ -144,6 +144,8 @@ export function layoutTopology(
     hasHypervisorPool?: boolean;
     /** A NAS with nothing to show inside gets a short card. */
     compactNas?: boolean;
+    /** Desktop NAS card height sized to its content (see `nasCardHeight`); wins over `compactNas`. */
+    nasHeight?: number;
     /** Room for a "+N" door below the drawn ones. */
     extraDoors?: number;
   } = {},
@@ -190,7 +192,8 @@ export function layoutTopology(
       const h = Math.max(180, 102 + doorCount * 36 - 8);
       boxes[n.id] = { id: n.id, x: 194, y: 252, w: 128, h, shape: 'router' };
     } else if (n.kind === 'nas') {
-      boxes[n.id] = { id: n.id, x: 920, y: 152, w: 186, h: options.compactNas ? 96 : 326, shape: 'nas' };
+      const h = options.nasHeight ?? (options.compactNas ? 96 : 326);
+      boxes[n.id] = { id: n.id, x: 920, y: 152, w: 186, h, shape: 'nas' };
     } else if (n.kind === 'device') {
       const row = allocRow(lane, n.row);
       const y = row >= 4 ? 500 : rowY(row);
@@ -247,6 +250,35 @@ export function layoutTopology(
   if (late.length > 0) separateColumns(boxes, new Set(late.map((b) => b.id)));
 
   return boxes;
+}
+
+/** What a NAS card draws inside, top to bottom. */
+export interface NasCardParts {
+  bays: boolean;
+  bar: boolean;
+  raid: boolean;
+  shares: number;
+}
+
+/**
+ * Height of the desktop NAS card from what it shows (CSS `.mn.nasn`: 12 px padding, 9 px gaps, 34 px header, 26 px
+ * bays, 8 px bar, 26 px RAID chip, 28 px share rows 6 px apart). Never shorter than the compact card.
+ */
+export function nasCardHeight(parts: NasCardParts): number {
+  const shares = Math.min(parts.shares, 4);
+  const rows = [34];
+  if (parts.bays) rows.push(26);
+  if (parts.bar) rows.push(8);
+  if (parts.raid) rows.push(26);
+  if (shares > 0) rows.push(shares * 28 + (shares - 1) * 6);
+  const content = rows.reduce((a, b) => a + b, 0) + (rows.length - 1) * 9;
+  return Math.max(96, 24 + content + 4);
+}
+
+/** Where LAN edges land on the NAS card, as a fraction of its height (the demo lab's hand-placed anchors). */
+function nasAnchorY(box: NodeBox, from: string): number {
+  const frac = from === 'devbox' ? 0.25 : from === 'media' ? 0.45 : from === 'rclone' ? 0.85 : 0.5;
+  return Math.round(box.y + box.h * frac);
 }
 
 const COLUMN_GAP = 20;
@@ -497,6 +529,34 @@ export function pointOnBezier(
   return [r1(x), r1(y)];
 }
 
+/** A port pill drawn on an edge: centre point and width in world px (21 px tall). */
+export interface EdgeLabelSpot {
+  x: number;
+  y: number;
+  w: number;
+  text: string;
+}
+
+const LABEL_H = 21;
+
+/**
+ * Port pills for the edges in `ids` (in order), one per edge, skipping any that would overlap one already placed so
+ * the map never shows a pile of numbers.
+ */
+export function placeEdgeLabels(edges: RenderedEdge[], ids: ReadonlySet<string>): Map<string, EdgeLabelSpot> {
+  const placed = new Map<string, EdgeLabelSpot>();
+  for (const e of edges) {
+    if (!e.label || !e.pts || !ids.has(e.id)) continue;
+    const [x, y] = pointOnBezier(e.pts, e.labelT ?? 0.5);
+    const spot = { x, y, w: e.label.length * 7 + 16, text: e.label };
+    const hit = [...placed.values()].some(
+      (o) => Math.abs(o.x - spot.x) * 2 < o.w + spot.w + 4 && Math.abs(o.y - spot.y) < LABEL_H + 2,
+    );
+    if (!hit) placed.set(e.id, spot);
+  }
+  return placed;
+}
+
 function shortPortLabel(ports: string): string {
   const first = ports.split(',')[0]?.trim() ?? ports;
   if (first.includes('5173')) return '5173+';
@@ -622,8 +682,9 @@ export function buildMapEdges(
 
     // Special case: outbound rclone → internet visually renders as nas → drive cloud sync arc (matching Glance mock)
     if (e.from === 'rclone' && e.to === 'internet' && nasBox && driveBox) {
-      const from = vertical ? anchor(nasBox, 'b') : anchor(nasBox, 'r', nasBox.y + 148);
-      const targetPt = circleEdgePoint(driveBox, vertical ? from : [nasBox.x + nasBox.w, nasBox.y + 148]);
+      const syncY = nasAnchorY(nasBox, 'media');
+      const from = vertical ? anchor(nasBox, 'b') : anchor(nasBox, 'r', syncY);
+      const targetPt = circleEdgePoint(driveBox, vertical ? from : [nasBox.x + nasBox.w, syncY]);
       const c = vertical ? makeCurve(from, 'b', targetPt.p, targetPt.n) : makeCurve(from, 'r', targetPt.p, 'l');
       out.push({
         id: 'out-nas-drive',
@@ -765,14 +826,7 @@ export function buildMapEdges(
       // Same column with gap (e.g., edge → media): bow nicely around the right side
       c = makeCurve(anchor(fromBox, 'r', fromBox.y + 54), 'r', anchor(toBox, 'r', toBox.y + 34), 'r', 30);
     } else if (e.to === 'nas') {
-      const nasY =
-        e.from === 'devbox'
-          ? toBox.y + 80
-          : e.from === 'media'
-            ? toBox.y + 148
-            : e.from === 'rclone'
-              ? toBox.y + 278
-              : toBox.y + toBox.h / 2;
+      const nasY = nasAnchorY(toBox, e.from);
       const srcY = e.from === 'media' ? fromBox.y + 50 : fromBox.y + fromBox.h / 2;
       c = makeCurve(anchor(fromBox, 'r', srcY), 'r', anchor(toBox, 'l', nasY), 'l');
       if (e.from === 'media') labelT = 0.62;
