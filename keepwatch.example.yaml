@@ -1,5 +1,6 @@
 # Keepwatch configuration example. Copy to keepwatch.yaml (git-ignored) and edit.
 # Secrets are never written here: reference a file (`*_file:`) or an environment variable (`env:NAME`).
+# Every key is described in docs/configuration.md; what each collector needs is in docs/collectors.md.
 
 # demo: run on the built-in synthetic lab (no access to anything real). live: use the collectors below.
 mode: demo
@@ -51,6 +52,42 @@ collectors:
     extra:
       - { name: Internet, kind: ping, target: 1.1.1.1 }
 
+  # Synology DSM: storage, shares, Hyper Backup tasks, system log. JSON {"username": "...", "password": "..."}.
+  # synology:
+  #   enabled: true
+  #   url: https://nas.example.test:5001
+  #   credentials_file: ~/.config/keepwatch/synology.json
+  #   interval: 5m
+
+  # ASUS router: port forwards, UPnP mappings, traffic. JSON {"username": "...", "password": "..."}.
+  # asus:
+  #   enabled: true
+  #   url: https://router.example.test:8443
+  #   credentials_file: ~/.config/keepwatch/asus.json
+  #   upnp: true
+  #   interval: 10m
+
+  # Outside probe: your own Cloudflare Worker (apps/probe-worker). It only probes the caller's IP.
+  # probe:
+  #   enabled: true
+  #   url: https://keepwatch-probe.example.workers.dev
+  #   secret_file: ~/.config/keepwatch/probe-secret
+  #   interval: 1h
+
+  # AI agent runs and scheduled jobs on this machine. Metadata and secret NAMES only, never values or prompts.
+  # agents:
+  #   enabled: true
+  #   sources:
+  #     - { kind: claude-code, path: ~/.claude/projects }
+  #     - { kind: systemd-user-timers, path: ~/.config/systemd/user }
+  #   secret_dirs: [~/.secrets]
+  #   interval: 2m
+
+# Allow Keepwatch to change the lab. Off by default; every run still needs your approval.
+# actions:
+#   enabled: false
+#   plan_ttl: 30m
+
 # Apps you want in the launcher that discovery can't find.
 apps:
   - name: Router
@@ -64,7 +101,7 @@ apps:
 
 mcp:
   enabled: true
-  # Phase 1 exposes read-only tools only.
+  # Read tools start on, write tools start off (switch them on the Assistant page). Writes always wait for approval.
   http_path: /mcp
   # Required for HTTP MCP with owner login. Manage the 0600 file with cli.ts mcp-token.
   # tokens_file: ~/.config/keepwatch/mcp-tokens.json

@@ -36,5 +36,5 @@ SQLite in `data_dir`: `metrics(host, metric, ts, value)` raw for 48 h, hourly fo
 
 ## MCP
 
-Read-only tools in phase 1: `hosts.list`, `hosts.get`, `metrics.query`, `apps.search`, `monitors.list`,
-`backups.list`, `findings.list`, `collectors.status`. Every finding records what it is based on.
+Read tools (hosts, metrics, apps, monitors, backups, findings, collectors, action plans) and approval-gated write
+tools. Every finding records what it is based on. The full tool list and client setup are in [mcp.md](mcp.md).
