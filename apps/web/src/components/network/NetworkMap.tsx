@@ -96,8 +96,13 @@ export function NetworkMap({
   const hasPool = Boolean(primaryPool && network.nodes.some((n) => n.kind === 'hypervisor'));
 
   const boxes = useMemo(
-    () => layoutTopology(network.nodes, network.forwards, { hasHypervisorPool: hasPool }),
-    [network.nodes, network.forwards, hasPool],
+    () =>
+      layoutTopology(network.nodes, network.forwards, {
+        hasHypervisorPool: hasPool,
+        compactNas:
+          !network.nodes.some((n) => n.id === 'nas') && !nasDetail?.disks?.length && !nasDetail?.volumes?.length,
+      }),
+    [network.nodes, network.forwards, hasPool, nasDetail],
   );
   const world = useMemo(() => mapWorldSize(boxes), [boxes]);
 

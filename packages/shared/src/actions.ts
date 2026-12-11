@@ -217,6 +217,8 @@ export interface SecretMeta {
 }
 
 export interface AgentsView {
+  /** False when the agents collector is switched off in config. */
+  enabled?: boolean;
   runs: AgentRun[];
   /** Runs started per hour over the last 24 h. */
   activity: Series;

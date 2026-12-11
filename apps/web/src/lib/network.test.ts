@@ -204,3 +204,11 @@ describe('layoutTopology with live data', () => {
     for (const b of Object.values(boxes)) expect(b.y + b.h).toBeLessThanOrEqual(world.h);
   });
 });
+
+describe('compact NAS', () => {
+  it('gives a NAS with nothing inside a short card', () => {
+    const nodes = [{ id: 'nas:box', label: 'box', kind: 'nas' as const, status: 'ok' as const, lane: 4, row: 1 }];
+    expect(layoutTopology(nodes, [], { compactNas: true })['nas:box']?.h).toBe(96);
+    expect(layoutTopology(nodes, [])['nas:box']?.h).toBe(326);
+  });
+});

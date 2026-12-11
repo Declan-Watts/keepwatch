@@ -260,12 +260,15 @@ export function AgentsPage() {
   const { data, isLoading } = useAgents();
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') === 'secrets' ? 'secrets' : 'activity';
+  // Older servers don't send `enabled`: fall back to "nothing collected".
   const empty =
-    data &&
-    data.runs.length === 0 &&
-    data.bots.length === 0 &&
-    data.secrets.length === 0 &&
-    !data.activity.values.some(Boolean);
+    data?.enabled === false ||
+    (data &&
+      data.enabled === undefined &&
+      data.runs.length === 0 &&
+      data.bots.length === 0 &&
+      data.secrets.length === 0 &&
+      !data.activity.values.some(Boolean));
   const tabs = (
     <nav className="seg" aria-label="Agents tabs">
       <button type="button" className={tab === 'activity' ? 'on' : ''} onClick={() => setParams({}, { replace: true })}>

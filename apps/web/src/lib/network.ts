@@ -140,7 +140,10 @@ const DEFAULT_LANE_BY_KIND: Record<NodeKind, number> = {
 export function layoutTopology(
   nodes: TopologyNode[],
   forwards: PortForward[],
-  options: { hasHypervisorPool?: boolean } = {},
+  options: {
+    hasHypervisorPool?: boolean /** A NAS with nothing to show inside gets a short card. */;
+    compactNas?: boolean;
+  } = {},
 ): Record<string, NodeBox> {
   const boxes: Record<string, NodeBox> = {};
   const colA = 396;
@@ -184,7 +187,7 @@ export function layoutTopology(
       const h = Math.max(180, 102 + doorCount * 36 - 8);
       boxes[n.id] = { id: n.id, x: 194, y: 252, w: 128, h, shape: 'router' };
     } else if (n.kind === 'nas') {
-      boxes[n.id] = { id: n.id, x: 920, y: 152, w: 186, h: 326, shape: 'nas' };
+      boxes[n.id] = { id: n.id, x: 920, y: 152, w: 186, h: options.compactNas ? 96 : 326, shape: 'nas' };
     } else if (n.kind === 'device') {
       const row = allocRow(lane, n.row);
       const y = row >= 4 ? 500 : rowY(row);

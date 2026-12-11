@@ -121,24 +121,53 @@ export function actions(set: DemoSet = 'typical'): ActionsView {
   };
 }
 
+/** What each demo step would run, shown in the plan preview (invented, never executed). */
+function demoCommand(label: string, vmid: number, kind: string): string | undefined {
+  const pve = kind === 'lxc' ? 'pct' : 'qm';
+  const commands: Record<string, string> = {
+    'Snapshot the VM': `${pve} snapshot ${vmid} kw-20261210-214000-a1b2`,
+    'Resize disk in Proxmox': `qm resize ${vmid} scsi0 1000G`,
+    'growpart inside the guest': 'growpart /dev/sda 3',
+    'pvresize + lvextend': 'pvresize /dev/sda3; lvextend -l +100%FREE /dev/vg0/root',
+    'Grow the filesystem': 'resize2fs /dev/vg0/root',
+    'Check free space': 'df -B1 --output=avail /',
+    'Shut down gracefully': `${pve} shutdown ${vmid} --timeout 120`,
+    'Start with new hardware': `${pve} start ${vmid}`,
+    'Trim disks (fstrim)': 'fstrim -av',
+    'Dry run: list what goes': "docker system df --format '{{json .}}'",
+    'Remove dangling images': 'docker image prune -af --filter until=168h',
+    'Prune build cache': 'docker builder prune -af',
+    'Vacuum logs to 7 days': 'journalctl --vacuum-time=7d',
+    'Pull new images': 'docker compose -p media pull',
+    'Recreate containers': 'docker compose -p media up -d',
+    Restart: 'docker restart jellyfin',
+  };
+  return commands[label];
+}
+
 /** A demo plan for any runbook (the free-space one carries the dry-run list). */
 export function plan(runbookId: RunbookId, hostId: string, set: DemoSet = 'typical'): ActionPlan {
   const L = demoLab[set];
   const raw = L.runbooks.find((r) => IDS[r.id] === runbookId);
   const dry = (raw as { dry?: { what: string; n: number; gb: number }[] } | undefined)?.dry;
+  const host = L.hosts.find((h) => h.id === hostId) as { vmid?: number; kind?: string } | undefined;
   return {
     id: `plan-${runbookId}-${hostId}`,
     runbookId,
     hostId,
     params: {},
-    steps: (raw?.steps ?? ['Run']).map((label) => ({
-      label,
-      where: /guest|inside|growpart|pvresize|filesystem|fstrim|prune|vacuum|images|cache|volumes|logs|dry run/i.test(
+    steps: (raw?.steps ?? ['Run']).map((label) => {
+      const command = demoCommand(label, host?.vmid ?? 100, host?.kind ?? 'vm');
+      return {
         label,
-      )
-        ? 'guest'
-        : 'hypervisor',
-    })),
+        where: /guest|inside|growpart|pvresize|filesystem|fstrim|prune|vacuum|images|cache|volumes|logs|dry run/i.test(
+          label,
+        )
+          ? 'guest'
+          : 'hypervisor',
+        ...(command ? { command } : {}),
+      };
+    }),
     dryRun: dry?.map((d) => ({ label: d.what, count: d.n, bytes: Math.round(d.gb * 1024 ** 3) })),
     risk: 'low',
     estimate: 90,

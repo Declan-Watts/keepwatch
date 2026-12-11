@@ -241,15 +241,17 @@ export class Keepwatch {
   }
 
   agents(): AgentsView {
-    if (this.config.mode === 'demo') return demoAgents(this.set);
-    return (
-      this.collection.get('agents')?.agents ?? {
+    if (this.config.mode === 'demo') return { ...demoAgents(this.set), enabled: true };
+    const enabled = this.config.collectors.agents.enabled;
+    return {
+      ...(this.collection.get('agents')?.agents ?? {
         runs: [],
         activity: { stepSeconds: 3600, values: [] },
         bots: [],
         secrets: [],
-      }
-    );
+      }),
+      enabled,
+    };
   }
 
   assistant(): AssistantView {
