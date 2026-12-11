@@ -1482,3 +1482,14 @@ button.hrow2:disabled {
     border-radius: 12px;
   }
 }
+
+/* Weekday chips: at least 44 px wide on phones (seven fit in a 390 px sheet). */
+@media (max-width: 639px) {
+  .hpick.days {
+    gap: 4px;
+  }
+  .hpick.days button {
+    min-width: 44px;
+    flex: 1 1 44px;
+  }
+}

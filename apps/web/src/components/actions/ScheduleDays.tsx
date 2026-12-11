@@ -18,7 +18,7 @@ const NAME: Record<Weekday, string> = {
  */
 export function ScheduleDays({ value, onChange }: { value: string[]; onChange: (days: string[]) => void }) {
   return (
-    <div className="hpick">
+    <div className="hpick days">
       {WEEKDAYS.map((day) => {
         const on = value.includes(day);
         return (

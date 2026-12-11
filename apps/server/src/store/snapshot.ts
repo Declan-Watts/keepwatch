@@ -46,6 +46,7 @@ import type { Collection, Collector } from '../collectors/types';
 import type { AppInput, AppPatch, Config } from '../config';
 import { buildNetworkView } from '../network';
 import { createNotifier, type Notifier } from '../notify';
+import { notifySchema } from '../notify/config';
 import { linearDrift, ruleFindings } from '../rules';
 import { type DriftTrend, driftFindings, drifts, scheduleSeconds } from '../rules-drift';
 import { nasFindings } from '../rules-nas';
@@ -208,7 +209,19 @@ export class Keepwatch {
     }
     if (config.mode === 'demo') this.schedules.seed(demoSchedules(this.set));
     this.notifies = !option.actionsPassive;
-    this.notifier = createNotifier(config.notify, {
+    // Demo mode shows notifications working on invented channels (sends are simulated, nothing is contacted).
+    const notify =
+      config.mode === 'demo' && !config.notify.channels.length
+        ? notifySchema.parse({
+            enabled: true,
+            quiet_hours: '22:00-07:00',
+            channels: [
+              { kind: 'ntfy', url: 'https://ntfy.example.test', topic: 'homelab' },
+              { kind: 'webhook', url: 'https://hooks.example.test/keepwatch' },
+            ],
+          })
+        : config.notify;
+    this.notifier = createNotifier(notify, {
       dataDir,
       memory: option.memory,
       timezone: config.lab.timezone,
