@@ -1,7 +1,7 @@
 import { request as http } from 'node:http';
 import { request as https } from 'node:https';
 import { connect, isIP } from 'node:net';
-import type { TLSSocket } from 'node:tls';
+import { connect as tlsConnect } from 'node:tls';
 import type { App, Monitor, Status } from '@keepwatch/shared';
 import { stableKey } from '../apps';
 import { type Config, httpUrl } from '../config';
@@ -24,32 +24,60 @@ function appSpecs(app: App): Spec[] {
   }));
 }
 
+/** Days until the TLS certificate expires, from a separate bounded handshake (Bun's https responses don't expose it). */
+function certDaysOf(target: URL, signal: AbortSignal, now: Date): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    const port = Number(target.port || 443);
+    const socket = tlsConnect({
+      host: target.hostname,
+      port,
+      servername: isIP(target.hostname) ? undefined : target.hostname,
+      rejectUnauthorized: false,
+    });
+    const done = (days?: number) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      socket.destroy();
+      resolve(days);
+    };
+    const abort = () => done();
+    const timer = setTimeout(() => done(), 5000);
+    signal.addEventListener('abort', abort, { once: true });
+    socket.once('error', () => done());
+    socket.once('secureConnect', () => {
+      try {
+        const expiry = Date.parse(socket.getPeerCertificate()?.valid_to ?? '');
+        done(Number.isFinite(expiry) ? Math.floor((expiry - now.getTime()) / (DAY * 1000)) : undefined);
+      } catch {
+        done();
+      }
+    });
+  });
+}
+
 function checkHttp(target: string, signal: AbortSignal, now: Date): Promise<Probe> {
   const parsed = httpUrl.safeParse(target);
   if (!parsed.success) return Promise.resolve({ status: 'unknown' });
-  return new Promise((resolve) => {
+  const url = new URL(target);
+  const secure = url.protocol === 'https:';
+  const reach = new Promise<Omit<Probe, 'certDays'>>((resolve) => {
     const start = performance.now();
-    const secure = new URL(target).protocol === 'https:';
     const request = (secure ? https : http)(
       target,
       {
         method: 'GET',
         signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
         agent: false,
+        // Reachability only: LAN admin UIs often use self-signed certificates. Expiry is checked separately.
+        rejectUnauthorized: false,
       },
       (response) => {
-        const certificate = secure ? (response.socket as TLSSocket).getPeerCertificate() : undefined;
-        const expiry = Date.parse(certificate?.valid_to ?? '');
-        const certDays = Number.isFinite(expiry) ? Math.floor((expiry - now.getTime()) / (DAY * 1000)) : undefined;
         const code = response.statusCode ?? 0;
         const responseMs = Math.round(performance.now() - start);
-        const status =
-          code < 200 || code >= 500
-            ? 'down'
-            : (code >= 400 && code !== 401 && code !== 403) || (certDays !== undefined && certDays < 14)
-              ? 'warn'
-              : 'ok';
-        resolve({ status, responseMs, certDays });
+        resolve({
+          status: code < 200 || code >= 500 ? 'down' : code >= 400 && code !== 401 && code !== 403 ? 'warn' : 'ok',
+          responseMs,
+        });
         // Uptime and latency only need the headers. Avoid downloading the response body.
         response.destroy();
       },
@@ -57,6 +85,13 @@ function checkHttp(target: string, signal: AbortSignal, now: Date): Promise<Prob
     request.on('error', () => resolve({ status: 'down' }));
     request.end();
   });
+  return Promise.all([reach, secure ? certDaysOf(url, signal, now) : Promise.resolve(undefined)]).then(
+    ([probe, certDays]) => ({
+      ...probe,
+      certDays,
+      status: probe.status === 'ok' && certDays !== undefined && certDays < 14 ? 'warn' : probe.status,
+    }),
+  );
 }
 
 function checkTcp(target: string, signal: AbortSignal): Promise<Probe> {
