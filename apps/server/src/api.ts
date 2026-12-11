@@ -76,12 +76,28 @@ function hostname(url: URL) {
   return url.hostname.replace(/^\[|\]$/g, '');
 }
 
-function requestOrigin(request: Request, bindHost: string, clientIp: string, configured: boolean) {
+/** HTTPS reverse proxies Keepwatch trusts: one on this machine, or one listed in `server.trusted_proxies`. */
+export interface ProxyTrust {
+  proxies: string[];
+  /** Host names a remote proxy may forward (`server.allowed_hosts`). */
+  hosts: string[];
+}
+
+function requestOrigin(
+  request: Request,
+  bindHost: string,
+  clientIp: string,
+  configured: boolean,
+  trust: ProxyTrust = { proxies: [], hosts: [] },
+) {
   const url = new URL(request.url);
   const host = request.headers.get('host') ?? url.host;
   if (!authority.test(host) || URL.parse(`${url.protocol}//${host}`)?.host !== url.host) return;
   const name = hostname(url);
-  const proxyHttps = configured && isLoopback(clientIp) && request.headers.get('x-forwarded-proto') === 'https';
+  // A remote proxy is trusted only from its listed address and only for the listed host names.
+  const remoteProxy = trust.proxies.includes(clientIp) && trust.hosts.includes(name.toLowerCase());
+  const proxyHttps =
+    configured && (isLoopback(clientIp) || remoteProxy) && request.headers.get('x-forwarded-proto') === 'https';
   if (!isLoopback(name) && name !== bindHost && !proxyHttps) {
     const wild = bindHost === '0.0.0.0' || bindHost === '::';
     if (
@@ -126,6 +142,10 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   const configured = passwordHash !== undefined;
   const host = watch.config.server.host;
   const bindHost = host.includes(':') ? hostname(new URL(`http://[${host}]`)) : host.toLowerCase();
+  const proxyTrust: ProxyTrust = {
+    proxies: watch.config.server.trusted_proxies,
+    hosts: watch.config.server.allowed_hosts.map((h) => h.toLowerCase()),
+  };
   const takeLoginAttempt = loginLimiter();
   const cookie = { httpOnly: true, sameSite: 'Strict' as const, path: '/', maxAge: sessionSeconds };
   const sessionHash = (credential: string | undefined) =>
@@ -146,7 +166,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     cors({ origin: devOrigins, credentials: true, allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'] }),
   );
   api.use('/api/*', async (c, next) => {
-    const source = requestOrigin(c.req.raw, bindHost, c.env?.clientIp ?? '', configured);
+    const source = requestOrigin(c.req.raw, bindHost, c.env?.clientIp ?? '', configured, proxyTrust);
     if (!source) return c.json({ error: 'Request origin is not allowed' }, 403);
     c.set('secure', source.secure);
     c.set('clientIp', source.clientIp);
@@ -386,7 +406,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   api.all('/api/*', (c) => c.json(notFound, 404));
   api.use(watch.config.mcp.http_path, async (c, next) => {
     if (!watch.config.mcp.enabled) return c.json(notFound, 404);
-    if (!requestOrigin(c.req.raw, bindHost, c.env?.clientIp ?? '', configured))
+    if (!requestOrigin(c.req.raw, bindHost, c.env?.clientIp ?? '', configured, proxyTrust))
       return c.json({ error: 'Request origin is not allowed' }, 403);
     const client = configured ? bearerName(watch.config.mcp.tokens_file, c.req.header('authorization')) : undefined;
     if (configured && !client) {

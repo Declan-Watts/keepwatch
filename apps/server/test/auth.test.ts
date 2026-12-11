@@ -265,3 +265,35 @@ test('manages hashed bearer tokens with the CLI and revokes HTTP MCP access imme
     await rm(dir, { recursive: true });
   }
 });
+
+test('a remote HTTPS proxy is trusted only from its listed address and only for the listed host names', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'keepwatch-proxy-'));
+  const password = await passwordFile(dir);
+  const config =
+    parseConfig(`server: {host: localhost, data_dir: ${dir}, trusted_proxies: [100.64.0.9], allowed_hosts: [keepwatch.example.test]}
+auth: {password_hash_file: ${join(dir, 'password.hash')}}`);
+  const watch = new Keepwatch(config, { memory: true });
+  const api = createApi(watch);
+  const login = (clientIp: string, host: string, proto = 'https') =>
+    api.request(
+      `http://${host}/api/auth/login`,
+      loginPayload(password, {
+        'X-Forwarded-Proto': proto,
+        'X-Forwarded-For': '198.51.100.7',
+        Origin: `https://${host}`,
+      }),
+      { clientIp },
+    );
+  try {
+    const ok = await login('100.64.0.9', 'keepwatch.example.test');
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('set-cookie')).toContain('Secure');
+    // Wrong proxy address, an unlisted host name, or plain HTTP: refused at the origin check.
+    expect((await login('100.64.0.10', 'keepwatch.example.test')).status).toBe(403);
+    expect((await login('100.64.0.9', 'other.example.test')).status).toBe(403);
+    expect((await login('100.64.0.9', 'keepwatch.example.test', 'http')).status).toBe(403);
+  } finally {
+    await watch.close();
+    await rm(dir, { recursive: true });
+  }
+});

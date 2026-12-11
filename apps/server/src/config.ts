@@ -105,6 +105,12 @@ const configSchema = z
         data_dir: path.prefault('./data'),
         /** Base URL people open Keepwatch at; notification links point here. */
         public_url: httpUrl.optional(),
+        /**
+         * Reverse proxies on other machines (IP addresses) whose HTTPS requests Keepwatch accepts, and the host names
+         * they may forward. A proxy on this machine (loopback) is trusted already. Needs an owner password.
+         */
+        trusted_proxies: z.array(z.string().refine((value) => isIP(value) !== 0, 'Expected an IP address')).default([]),
+        allowed_hosts: z.array(z.string().regex(/^[a-z0-9][a-z0-9.-]*$/i)).default([]),
       })
       .prefault({}),
     auth: z.object({ password_hash_file: path.optional() }).prefault({}),
