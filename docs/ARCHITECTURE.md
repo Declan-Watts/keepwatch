@@ -1,40 +1,52 @@
 # Architecture
 
-```
- collectors (pull / push)                 keepwatch server (one process)                     clients
- ─────────────────────────                ────────────────────────────────                   ───────
- Proxmox API (token)      ──┐             config (keepwatch.yaml, zod-validated)
- Beszel hub (metrics)     ──┤  scheduler  snapshot store (latest state, in memory + SQLite)  ── web UI (/)
- nginx confs (apps)       ──┼───────────▶ history (SQLite, 1 min → 1 h → 1 day rollups)      ── REST /api/*  + SSE /api/events
- uptime checks (built-in) ──┤             rules → findings ("needs you")                     ── MCP /mcp (+ stdio)
- phase 2: agent, NAS,     ──┘             demo mode: synthetic lab from packages/fixtures
- router, outside probe
-```
+![Sources feed collectors in one Keepwatch server, which serves the web UI, the REST API with live events, and MCP](images/architecture.svg)
+
+Keepwatch is one Bun process. Collectors read your lab on a schedule. The server merges what they find into one
+snapshot, keeps history, and turns it into findings. The web UI, the REST API, live events and MCP all read that same
+snapshot. Anything that changes the lab goes through the action engine, as a plan you approve.
 
 ## Principles
 
-- **Config-driven.** `keepwatch.yaml` names every source; secrets are file or env references. The repo holds no lab
-  details. `mode: demo` runs on the synthetic lab.
-- **One snapshot, many views.** Collectors write partial snapshots; the server merges them into the latest state,
-  records metrics into history, and runs rules into findings. REST, SSE and MCP all read the same state.
-- **Read-only first.** Phase 1 never changes anything in the lab. Phase 3 adds actions behind an approval flow
-  (preview → approve → run → result), with snapshots and rollback where possible; MCP write tools are opt-in per tool
-  and always need approval in the UI.
-- **Small dependencies.** Bun runtime, Hono for HTTP, `bun:sqlite`, zod, the MCP SDK; React, Vite, Tailwind and
+- **Config-driven.** `keepwatch.yaml` names every source. Secrets are file paths or `env:` names. The repo holds no
+  lab details. `mode: demo` runs on the synthetic lab in `packages/fixtures`.
+- **One snapshot, many views.** Collectors return partial snapshots. The server merges them into the latest state,
+  records metrics into history and runs the rules. REST, SSE and MCP all read the same state.
+- **Read-only first.** Collectors never change anything. Actions are off unless `actions.enabled` is set, and every
+  action is a plan that you approve (plan, approve, run, result), with snapshots and rollback where possible. MCP
+  write tools are opt-in per tool and always wait for your approval.
+- **Small dependencies.** Bun, Hono, `bun:sqlite`, zod and the MCP SDK on the server. React, Vite, Tailwind and
   TanStack Query in the UI.
 
 ## Collectors
 
-A collector is `{ id, kind, interval, run(ctx) }`. `run` returns a partial snapshot (hosts, services, apps, backups,
-monitors, metrics) and never throws past the scheduler: failures are recorded in its status (Settings page) and the
-last good data stays visible, marked stale.
+A collector is `{ id, kind, intervalSeconds, run(ctx) }` (`apps/server/src/collectors/types.ts`). `run` returns a
+partial snapshot: hosts, services, apps, backups, network facts, logs and metrics. A failure never stops the
+scheduler. It shows on the Settings page, and the last good data stays visible, marked stale.
+
+Most collectors pull. `keepwatch-agent` pushes one report per interval to `POST /api/agent/report` with a per-host
+token, and may only describe its own host. The outside probe is a Cloudflare Worker you deploy, which only probes the
+address that calls it.
+
+## Findings and drift
+
+Rules turn the snapshot into findings ("needs you"). Each finding records the evidence it is based on. The drift
+engine fits trends over history to say when something will run out ("full in ~9 days").
+
+## Actions
+
+The action engine plans with a writer that refuses every call, so planning can't change anything. A plan lists each
+step and the exact command. It expires (30 minutes by default) and runs once. Runs on the same host never overlap.
+If a step fails, finished steps are undone in reverse order. Plans from the assistant, MCP or a schedule wait under
+Needs you until you approve or deny them.
 
 ## Storage
 
-SQLite in `data_dir`: `metrics(host, metric, ts, value)` raw for 48 h, hourly for 90 days, daily for 2 years;
-`apps` (manual entries and accepted discoveries); `collector_runs`; `findings`. Schema migrations run at start.
+SQLite in `data_dir`: metrics (raw for 48 h, hourly for 90 days, daily for 2 years), apps (manual entries and
+accepted discoveries), collector runs, findings, action history. Migrations run at start. Demo mode uses its own
+database.
 
 ## MCP
 
 Read tools (hosts, metrics, apps, monitors, backups, findings, collectors, action plans) and approval-gated write
-tools. Every finding records what it is based on. The full tool list and client setup are in [mcp.md](mcp.md).
+tools, over HTTP at `/mcp` or over stdio. The full tool list and client setup are in [mcp.md](mcp.md).

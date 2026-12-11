@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-label="Keepwatch architecture: sources feed collectors in one server process, which serves the web UI, the REST API with live events, and MCP">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#8c8f9b"/>
+    </marker>
+    <style>
+      text { font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif; fill: #232631; }
+      .h { font-size: 15px; font-weight: 700; }
+      .t { font-size: 13px; font-weight: 500; }
+      .s { font-size: 11.5px; fill: #8c8f9b; }
+      .box { fill: #ffffff; stroke: #e9e8ee; stroke-width: 1.5; }
+      .core { fill: #f2eefe; stroke: #8c70e6; stroke-width: 1.5; }
+      .safe { fill: #fbf1e0; stroke: #d39947; stroke-width: 1.5; }
+      .line { stroke: #8c8f9b; stroke-width: 1.5; fill: none; }
+    </style>
+  </defs>
+  <rect width="960" height="520" rx="20" fill="#f4f3f7"/>
+
+  <!-- Sources -->
+  <text x="40" y="46" class="h">Your lab</text>
+  <text x="40" y="64" class="s">read on a schedule</text>
+  <g>
+    <rect x="40" y="80" width="200" height="40" rx="10" class="box"/><text x="56" y="105" class="t">Proxmox VE</text>
+    <rect x="40" y="128" width="200" height="40" rx="10" class="box"/><text x="56" y="153" class="t">Beszel metrics</text>
+    <rect x="40" y="176" width="200" height="40" rx="10" class="box"/><text x="56" y="201" class="t">nginx configs (apps)</text>
+    <rect x="40" y="224" width="200" height="40" rx="10" class="box"/><text x="56" y="249" class="t">Synology DSM</text>
+    <rect x="40" y="272" width="200" height="40" rx="10" class="box"/><text x="56" y="297" class="t">ASUS router + UPnP</text>
+    <rect x="40" y="320" width="200" height="40" rx="10" class="box"/><text x="56" y="345" class="t">Uptime checks</text>
+    <rect x="40" y="368" width="200" height="40" rx="10" class="box"/><text x="56" y="393" class="t">AI agents and timers</text>
+    <rect x="40" y="416" width="200" height="40" rx="10" class="box"/><text x="56" y="441" class="t">Outside probe (Worker)</text>
+    <rect x="40" y="464" width="200" height="40" rx="10" class="box"/><text x="56" y="489" class="t">keepwatch-agent</text><text x="192" y="489" class="s">push</text>
+  </g>
+  <path d="M248 292 H300" class="line" marker-end="url(#arrow)"/>
+
+  <!-- Server -->
+  <rect x="310" y="40" width="380" height="464" rx="18" class="box"/>
+  <text x="332" y="72" class="h">Keepwatch server</text>
+  <text x="332" y="90" class="s">one Bun process, config in keepwatch.yaml</text>
+
+  <rect x="332" y="108" width="336" height="44" rx="10" class="core"/>
+  <text x="348" y="135" class="t">Collectors</text><text x="440" y="135" class="s">read-only, failures stay visible</text>
+  <path d="M500 152 V170" class="line" marker-end="url(#arrow)"/>
+  <rect x="332" y="174" width="336" height="44" rx="10" class="core"/>
+  <text x="348" y="201" class="t">Snapshot</text><text x="440" y="201" class="s">latest state of the whole lab</text>
+  <path d="M420 218 V240" class="line" marker-end="url(#arrow)"/>
+  <path d="M580 218 V240" class="line" marker-end="url(#arrow)"/>
+  <rect x="332" y="244" width="160" height="58" rx="10" class="box"/>
+  <text x="348" y="268" class="t">History</text><text x="348" y="287" class="s">SQLite rollups</text>
+  <rect x="508" y="244" width="160" height="58" rx="10" class="box"/>
+  <text x="524" y="268" class="t">Findings + drift</text><text x="524" y="287" class="s">with evidence</text>
+
+  <rect x="332" y="324" width="336" height="160" rx="12" class="safe"/>
+  <text x="348" y="350" class="t">Actions (off unless enabled)</text>
+  <text x="348" y="380" class="t">Plan</text>
+  <path d="M384 376 H404" class="line" marker-end="url(#arrow)"/>
+  <text x="410" y="380" class="t">Approve</text>
+  <path d="M468 376 H488" class="line" marker-end="url(#arrow)"/>
+  <text x="494" y="380" class="t">Run</text>
+  <path d="M526 376 H546" class="line" marker-end="url(#arrow)"/>
+  <text x="552" y="380" class="t">Result</text>
+  <text x="348" y="410" class="s">Every change is a plan with the exact commands.</text>
+  <text x="348" y="428" class="s">You approve it. One run per host.</text>
+  <text x="348" y="446" class="s">Failed steps roll back. Secrets are never stored.</text>
+  <text x="348" y="464" class="s">Runbooks, cloud backup (rclone), MCP write tools.</text>
+
+  <!-- Clients -->
+  <text x="760" y="46" class="h">You and your tools</text>
+  <text x="760" y="64" class="s">one port</text>
+  <rect x="760" y="100" width="160" height="56" rx="10" class="box"/>
+  <text x="776" y="124" class="t">Web UI</text><text x="776" y="143" class="s">desktop and phone</text>
+  <rect x="760" y="172" width="160" height="56" rx="10" class="box"/>
+  <text x="776" y="196" class="t">REST + SSE</text><text x="776" y="215" class="s">/api, /api/events</text>
+  <rect x="760" y="244" width="160" height="56" rx="10" class="box"/>
+  <text x="776" y="268" class="t">MCP</text><text x="776" y="287" class="s">HTTP and stdio</text>
+  <rect x="760" y="352" width="160" height="56" rx="10" class="safe"/>
+  <text x="776" y="376" class="t">Needs you</text><text x="776" y="395" class="s">approve or deny</text>
+  <path d="M698 128 H752" class="line" marker-end="url(#arrow)"/>
+  <path d="M698 200 H752" class="line" marker-end="url(#arrow)"/>
+  <path d="M698 272 H752" class="line" marker-end="url(#arrow)"/>
+  <path d="M752 380 H698" class="line" marker-end="url(#arrow)"/>
+</svg>
