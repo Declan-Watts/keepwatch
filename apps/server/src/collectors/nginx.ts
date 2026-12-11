@@ -2,6 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stableKey } from '../apps';
 import type { Config } from '../config';
+import { type NetworkFacts, type ProxyVhost, splitHostPort } from '../network';
 import { type Collector, CollectorError, type Discovery } from './types';
 
 type NginxConfig = Extract<Config['collectors']['nginx'], { enabled: true }>;
@@ -10,6 +11,19 @@ interface ServerBlock {
   names: string[];
   listeners: string[][];
   backends: string[];
+  login: boolean;
+}
+
+/** A hostname the proxy serves, before the proxy itself is known. */
+export type NginxVhost = Omit<ProxyVhost, 'proxy'>;
+
+/** Directives that put a login in front of a server block: basic auth, auth_request or a known auth proxy. */
+const AUTH_PROXY = /authelia|authentik|oauth2[-_]?proxy|vouch|pomerium|keycloak|tinyauth|zitadel/i;
+
+function requiresLogin(name: string | undefined, args: string[]) {
+  if (name === 'auth_basic') return args[0] !== 'off';
+  if (name === 'auth_request' || name === 'auth_jwt') return args[0] !== 'off';
+  return [name, ...args].some((token) => token && AUTH_PROXY.test(token));
 }
 
 function unquote(token: string) {
@@ -17,6 +31,11 @@ function unquote(token: string) {
 }
 
 export function parseNginx(source: string): Discovery[] {
+  return parseNginxConfig(source).suggestions;
+}
+
+/** App suggestions plus, per hostname, the proxied upstream and whether a login guards it. */
+export function parseNginxConfig(source: string): { suggestions: Discovery[]; vhosts: NginxVhost[] } {
   // Quoted strings, comments and nginx variables can contain structural characters.
   const tokens =
     source.match(/#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[;{}]|(?:\$\{[^}]+\}|\\.|[^\s#{};'"])+/g) ?? [];
@@ -25,6 +44,7 @@ export function parseNginx(source: string): Discovery[] {
   let upstream: string[] | undefined;
   let upstreamDepth = 0;
   const stack: string[] = [];
+  const locations: string[] = [];
   let block: ServerBlock | undefined;
   let serverDepth = 0;
   let directive: string[] = [];
@@ -33,14 +53,18 @@ export function parseNginx(source: string): Discovery[] {
     const [name, ...args] = directive;
     if (token === '{') {
       stack.push(name ?? '');
+      if (name === 'location') locations.push(args.at(-1) ?? '');
       if (name === 'upstream' && args[0] && !block) {
         upstream = [];
         upstreams.set(args[0].toLowerCase(), upstream);
         upstreamDepth = stack.length;
       }
       if (name === 'server' && !block && !upstream) {
-        block = { names: [], listeners: [], backends: [] };
+        block = { names: [], listeners: [], backends: [], login: false };
         serverDepth = stack.length;
+      } else if (block && requiresLogin(name, args)) {
+        // A `location /authelia { … }` inside the server block.
+        block.login = true;
       }
     } else if (token === '}') {
       if (block && stack.length === serverDepth) {
@@ -48,14 +72,20 @@ export function parseNginx(source: string): Discovery[] {
         block = undefined;
       }
       if (upstream && stack.length === upstreamDepth) upstream = undefined;
-      stack.pop();
+      if (stack.pop() === 'location') locations.pop();
     } else if (token === ';') {
       if (block && stack.length === serverDepth && name === 'server_name') block.names.push(...args);
       if (block && stack.length === serverDepth && name === 'listen') block.listeners.push(args);
       if (upstream && stack.length === upstreamDepth && name === 'server' && args[0] && !args.includes('backup')) {
         upstream.push(args[0]);
       }
-      if (block && name === 'proxy_pass' && args[0]) block.backends.push(args[0]);
+      // The site's own upstream is the one serving `location /` (others may be an auth endpoint).
+      if (block && name === 'proxy_pass' && args[0]) {
+        if (locations.at(-1) === '/') block.backends.unshift(args[0]);
+        else block.backends.push(args[0]);
+      }
+      // `include snippets/authentik.conf;` counts as well as auth_basic and auth_request.
+      if (block && requiresLogin(name, args)) block.login = true;
     } else {
       directive.push(unquote(token));
       continue;
@@ -64,6 +94,7 @@ export function parseNginx(source: string): Discovery[] {
   }
 
   const discovered = new Map<string, Discovery>();
+  const vhosts = new Map<string, NginxVhost>();
   for (const server of servers) {
     const route = parseBackend(server.backends[0]);
     const upstream = route && upstreams.get(route.host);
@@ -96,10 +127,32 @@ export function parseNginx(source: string): Discovery[] {
         (suggestion.upstream && !previous.upstream && secure === previous.url?.startsWith('https:'))
       ) {
         discovered.set(name, suggestion);
+        if (backend) {
+          const host = backend.host.includes(':') ? `[${backend.host}]` : backend.host;
+          vhosts.set(name, { host: name, upstream: `${host}:${backend.port}`, login: server.login, port });
+        } else vhosts.delete(name);
       }
     }
   }
-  return [...discovered.values()];
+  return { suggestions: [...discovered.values()], vhosts: [...vhosts.values()] };
+}
+
+const LOOPBACK = /^(?:localhost|127\.\d+\.\d+\.\d+|::1)$/i;
+
+/** Network facts for the proxy at `proxy` (a host ref): its hostnames and an edge to each upstream host. */
+export function nginxNetwork(vhosts: NginxVhost[], proxy: string): NetworkFacts {
+  const upstreamHost = (upstream: string) => {
+    const { host, port } = splitHostPort(upstream);
+    return { host: LOOPBACK.test(host) ? proxy : host, port };
+  };
+  return {
+    vhosts: vhosts.map((v) => ({ ...v, proxy })),
+    edges: vhosts.flatMap((v) => {
+      const { host, port } = upstreamHost(v.upstream);
+      if (host === proxy) return [];
+      return [{ id: `nginx:${v.host}`, from: proxy, to: host, ports: String(port ?? ''), allowed: true, via: 'LAN' }];
+    }),
+  };
 }
 
 function parseBackend(value: string | undefined) {
@@ -167,8 +220,10 @@ export function nginxCollector(config: NginxConfig): Collector {
     intervalSeconds: config.interval,
     async run({ signal }) {
       const source = config.ssh ? await sshConfigs(config.ssh, signal) : await localConfigs(config.conf_dir ?? '');
-      const suggestions = parseNginx(source);
-      return { suggestions, items: `${suggestions.length} proxy hosts` };
+      const { suggestions, vhosts } = parseNginxConfig(source);
+      const proxy = config.host ?? config.ssh?.host;
+      const network = proxy ? nginxNetwork(vhosts, proxy) : undefined;
+      return { suggestions, network, items: `${suggestions.length} proxy hosts` };
     },
   };
 }
