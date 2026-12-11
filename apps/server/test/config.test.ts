@@ -9,7 +9,7 @@ test('missing config enables an offline demo with defaults', async () => {
   try {
     const config = await loadConfig(join(dir, 'missing.yaml'));
     expect(config.mode).toBe('demo');
-    expect(config.server).toEqual({ port: 8762, data_dir: './data' });
+    expect(config.server).toEqual({ host: '127.0.0.1', port: 8762, data_dir: './data' });
     expect(config.collectors.proxmox.enabled).toBe(false);
     expect(config.mcp.http_path).toBe('/mcp');
   } finally {

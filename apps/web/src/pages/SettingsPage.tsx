@@ -1,5 +1,7 @@
 import type { CollectorStatus } from '@keepwatch/shared';
-import { useCollectors } from '../api/queries';
+import { useMutation } from '@tanstack/react-query';
+import { apiClient, redirectToLogin } from '../api/client';
+import { useCollectors, useSession } from '../api/queries';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { Ring, StatusIcon } from '../components/Ring';
@@ -23,8 +25,14 @@ function collectorIcon(c: CollectorStatus): IconName {
 }
 
 export function SettingsPage() {
-  const { mode, demoSet, setDemoSet } = useAppContext();
+  const { mode, demoSet, setDemoSet, showToast } = useAppContext();
   const { data: collectors = [], isLoading } = useCollectors();
+  const { data: session } = useSession();
+  const logout = useMutation({
+    mutationFn: apiClient.logout,
+    onSuccess: () => redirectToLogin(false),
+    onError: () => showToast('alert', 'Could not sign out'),
+  });
 
   const okCount = collectors.filter((c) => c.status === 'ok').length;
 
@@ -68,6 +76,16 @@ export function SettingsPage() {
           </div>
 
           <section className="col side">
+            {session?.configured && (
+              <button
+                className="btn soft settings-logout"
+                type="button"
+                disabled={logout.isPending}
+                onClick={() => logout.mutate()}
+              >
+                {logout.isPending ? 'Signing out…' : 'Sign out'}
+              </button>
+            )}
             <div className="tile healthy">
               <div className="rwell">
                 <Ring

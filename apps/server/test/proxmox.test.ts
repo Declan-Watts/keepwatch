@@ -46,7 +46,7 @@ test('collects synthetic Proxmox data using GET, per-source TLS, and a token hea
       id: 'pve:qemu:701',
       kind: 'vm',
       status: 'ok',
-      ip: '192.0.2.71',
+      ip: '10.240.71.15',
       pending: [
         { hostId: 'pve:qemu:701', key: 'memory', from: '6144', to: '8192', label: 'Memory 6 → 8 GB' },
         { hostId: 'pve:qemu:701', key: 'cipassword', label: 'Configuration change pending' },
@@ -54,7 +54,7 @@ test('collects synthetic Proxmox data using GET, per-source TLS, and a token hea
       snapshots: [{ name: 'before-test', time: '2026-10-15T02:30:00.000Z' }],
     });
     expect(JSON.stringify(result)).not.toContain('fixture-placeholder');
-    expect(result.hosts?.[2]).toMatchObject({ kind: 'lxc', status: 'down', ip: '192.0.2.72' });
+    expect(result.hosts?.[2]).toMatchObject({ kind: 'lxc', status: 'down', ip: '10.240.72.15' });
     expect(result.metrics).toContainEqual({
       hostId: 'pve:qemu:701',
       metric: 'cpu',
@@ -79,6 +79,48 @@ test('collects synthetic Proxmox data using GET, per-source TLS, and a token hea
       localCopies: [],
       note: 'Scheduled backup to archive-test (daily)',
     });
+  } finally {
+    delete process.env.KEEPWATCH_FAKE_PVE;
+  }
+});
+
+test.each([true, false])('guest networking stays optional with QEMU agent enabled=%s', async (enabled) => {
+  const { proxmox } = parseConfig(`
+    collectors:
+      proxmox:
+        enabled: true
+        url: https://orbit.example.test
+        token_file: env:KEEPWATCH_FAKE_PVE
+  `).collectors;
+  if (!proxmox.enabled) throw new Error('Invalid fixture config');
+  process.env.KEEPWATCH_FAKE_PVE = `example@pve!observer=${crypto.randomUUID()}`;
+  let agentRequests = 0;
+  const fetcher: Fetch = async (target, options) => {
+    expect(options?.method).toBe('GET');
+    const url = new URL(target);
+    const path = url.pathname.slice('/api2/json'.length) + url.search;
+    if (path.endsWith('/agent/network-get-interfaces')) {
+      agentRequests++;
+      return new Response(null, { status: 403 });
+    }
+    if (path.endsWith('/interfaces')) return new Response(null, { status: 403 });
+    if (path.endsWith('/qemu/701/config'))
+      return Response.json({
+        data: { agent: enabled ? '1,fstrim_cloned_disks=1' : '0', ipconfig0: 'ip=172.20.71.8/24' },
+      });
+    const fixtures: Record<string, unknown> = recorded;
+    return Response.json({ data: fixtures[path] });
+  };
+  try {
+    const result = await proxmoxCollector(proxmox, 'UTC', fetcher).run({
+      now: new Date('2026-10-15T11:00:00Z'),
+      signal: new AbortController().signal,
+      hosts: () => [],
+      apps: () => [],
+    });
+    expect(agentRequests).toBe(enabled ? 1 : 0);
+    expect(result.hosts?.[1]?.ip).toBe('172.20.71.8');
+    expect(result.hosts?.[2]?.ip).toBe('10.240.72.8');
   } finally {
     delete process.env.KEEPWATCH_FAKE_PVE;
   }

@@ -1,10 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import { ApiError } from './api/client';
+import { useSession } from './api/queries';
+import { Hoot } from './components/Hoot';
 import { AppProvider } from './context/AppContext';
 import { AppsPage } from './pages/AppsPage';
 import { BackupsPage } from './pages/BackupsPage';
 import { HostDetailPage } from './pages/HostDetailPage';
 import { HostsPage } from './pages/HostsPage';
+import { LoginPage, LoginSurface } from './pages/LoginPage';
 import { LogsPage } from './pages/LogsPage';
 import { MonitorsPage } from './pages/MonitorsPage';
 import { NetworkPage } from './pages/NetworkPage';
@@ -22,12 +26,40 @@ const queryClient = new QueryClient({
   },
 });
 
+function AuthGate() {
+  const { data, error, refetch } = useSession();
+  if (data) {
+    return (
+      <AppProvider>
+        <Outlet />
+      </AppProvider>
+    );
+  }
+  const unavailable = error && !(error instanceof ApiError && error.status === 401);
+  return (
+    <LoginSurface>
+      {unavailable ? (
+        <div className="tile login-card">
+          <Hoot mood="concerned" size={96} />
+          <p>Could not check your session.</p>
+          <button className="btn primary" type="button" onClick={() => void refetch()}>
+            Try again
+          </button>
+        </div>
+      ) : (
+        <Hoot mood="sleepy" size={96} />
+      )}
+    </LoginSurface>
+  );
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <AppProvider>
-          <Routes>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route element={<AuthGate />}>
             <Route path="/" element={<OverviewPage />} />
             <Route path="/apps" element={<AppsPage />} />
             <Route path="/hosts" element={<HostsPage />} />
@@ -45,8 +77,8 @@ export function App() {
             <Route path="/assistant" element={<PlaceholderPage title="Assistant" phase={4} />} />
 
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </AppProvider>
+          </Route>
+        </Routes>
       </BrowserRouter>
     </QueryClientProvider>
   );

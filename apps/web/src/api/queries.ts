@@ -6,6 +6,7 @@ import type { CreateAppInput, PatchAppInput } from './demoStore';
 import { networkApiClient } from './networkClient';
 
 export const queryKeys = {
+  session: ['session'] as const,
   overview: ['overview'] as const,
   hosts: ['hosts'] as const,
   host: (id: string) => ['hosts', id] as const,
@@ -18,6 +19,15 @@ export const queryKeys = {
   network: ['network'] as const,
   logs: (query: LogsQuery) => ['logs', query] as const,
 };
+
+export function useSession() {
+  return useQuery({
+    queryKey: queryKeys.session,
+    queryFn: apiClient.getSession,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
 
 export function useOverview() {
   return useQuery({
@@ -206,6 +216,10 @@ export function useKeepwatchEvents(mode: RuntimeMode): void {
     es.addEventListener('message', handleMessage);
     es.addEventListener('snapshot', handleMessage);
     es.addEventListener('collector', handleMessage);
+    es.onerror = () => {
+      // EventSource hides HTTP status codes, so check whether a reconnect failed due to sign-out.
+      void apiClient.checkSession().catch(() => undefined);
+    };
 
     return () => {
       es.close();

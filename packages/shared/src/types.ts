@@ -299,6 +299,9 @@ export type KeepwatchEvent =
 /* -------------------------------------------------------------------- api */
 
 export interface ApiRoutes {
+  'POST /api/auth/login': { ok: true };
+  'POST /api/auth/logout': { ok: true };
+  'GET /api/auth/me': { configured: boolean; authenticated: true };
   'GET /api/overview': OverviewView;
   'GET /api/hosts': HostSummary[];
   'GET /api/hosts/:id': HostDetail;

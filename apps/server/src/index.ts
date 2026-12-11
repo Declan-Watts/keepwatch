@@ -7,10 +7,10 @@ async function main() {
   const watch = new Keepwatch(config);
   const api = createApi(watch);
   const server = Bun.serve({
-    hostname: '127.0.0.1',
+    hostname: config.server.host,
     port: config.server.port,
     idleTimeout: 0,
-    fetch: api.fetch,
+    fetch: (request, server) => api.fetch(request, { clientIp: server.requestIP(request)?.address }),
   });
   watch.start();
   console.log(`Keepwatch (${config.mode}) listening at ${server.url.origin}`);

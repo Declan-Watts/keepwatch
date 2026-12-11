@@ -23,6 +23,8 @@ export type RuntimeMode = 'live' | 'demo';
 const FORCE_DEMO = import.meta.env.VITE_DEMO === '1';
 
 let fallbackDemo = FORCE_DEMO;
+let authConfigured = false;
+let redirecting = false;
 let currentDemoSet: DemoSet = 'typical';
 const listeners = new Set<() => void>();
 
@@ -53,6 +55,23 @@ export function isForcedDemo(): boolean {
   return FORCE_DEMO;
 }
 
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    url: string,
+  ) {
+    super(`API ${status} for ${url}`);
+  }
+}
+
+export function redirectToLogin(remember = true) {
+  if (redirecting || /^\/login\/?$/i.test(window.location.pathname)) return;
+  redirecting = true;
+  const { pathname, search, hash } = window.location;
+  const next = remember ? `?next=${encodeURIComponent(pathname + search + hash)}` : '';
+  window.location.replace(`/login${next}`);
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -62,9 +81,13 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
       ...init?.headers,
     },
   });
+  if (res.status === 401 && url !== '/api/auth/login') {
+    authConfigured = true;
+    redirectToLogin();
+  }
   const contentType = res.headers.get('content-type') ?? '';
   if (!res.ok || !contentType.includes('application/json')) {
-    throw new Error(`API ${res.status} for ${url}`);
+    throw new ApiError(res.status, url);
   }
   return (await res.json()) as T;
 }
@@ -75,7 +98,8 @@ async function withFallback<T>(liveCall: () => Promise<T>, demoCall: () => T): P
   }
   try {
     return await liveCall();
-  } catch {
+  } catch (error) {
+    if (authConfigured || (error instanceof ApiError && error.status === 403)) throw error;
     if (!fallbackDemo) {
       fallbackDemo = true;
       notifyModeChange();
@@ -85,6 +109,29 @@ async function withFallback<T>(liveCall: () => Promise<T>, demoCall: () => T): P
 }
 
 export const apiClient = {
+  getSession(): Promise<ApiRoutes['GET /api/auth/me']> {
+    return withFallback(
+      async () => {
+        const session = await fetchJson<ApiRoutes['GET /api/auth/me']>('/api/auth/me');
+        authConfigured = session.configured;
+        return session;
+      },
+      () => ({ configured: false, authenticated: true }),
+    );
+  },
+
+  async checkSession() {
+    await fetchJson('/api/auth/me');
+  },
+
+  login(password: string): Promise<ApiRoutes['POST /api/auth/login']> {
+    return fetchJson('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) });
+  },
+
+  logout(): Promise<ApiRoutes['POST /api/auth/logout']> {
+    return fetchJson('/api/auth/logout', { method: 'POST' });
+  },
+
   getHealth(): Promise<ApiRoutes['GET /api/health']> {
     return withFallback(
       () => fetchJson<ApiRoutes['GET /api/health']>('/api/health'),

@@ -1,24 +1,75 @@
 import { existsSync } from 'node:fs';
+import { isIP } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ApiRoutes, KeepwatchEvent } from '@keepwatch/shared';
+import type { ApiRoutes } from '@keepwatch/shared';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { serveStatic } from 'hono/bun';
+import { getCookie, setCookie } from 'hono/cookie';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import metadata from '../package.json';
+import {
+  credentialHash,
+  isCredential,
+  isLoopback,
+  loginLimiter,
+  maxPasswordLength,
+  newCredential,
+  readPasswordHash,
+  sessionCookie,
+  sessionSeconds,
+  validBearer,
+} from './auth';
 import { appInput, appPatch } from './config';
 import { handleMcpHttp } from './mcp';
 import type { Keepwatch } from './store/snapshot';
 
 const devOrigins = ['http://localhost:8763', 'http://127.0.0.1:8763', 'http://[::1]:8763'];
 const demoInput = z.object({ set: z.enum(['typical', 'incident']) });
+const loginInput = z.object({ password: z.string().min(1).max(maxPasswordLength) });
 const webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url));
-const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+const authority = /^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::\d+)?$/i;
 const notFound = { error: 'Not found' };
 const invalid = { error: 'Invalid request body' };
+const unauthorized = { error: 'Authentication required' };
+const wrongPassword = { error: 'Incorrect password' };
+
+type RequestEnv = {
+  Bindings: { clientIp?: string };
+  Variables: { secure: boolean; clientIp: string; sessionHash?: string };
+};
+
+function hostname(url: URL) {
+  return url.hostname.replace(/^\[|\]$/g, '');
+}
+
+function requestOrigin(request: Request, bindHost: string, clientIp: string, configured: boolean) {
+  const url = new URL(request.url);
+  const host = request.headers.get('host') ?? url.host;
+  if (!authority.test(host) || URL.parse(`${url.protocol}//${host}`)?.host !== url.host) return;
+  const name = hostname(url);
+  const proxyHttps = configured && isLoopback(clientIp) && request.headers.get('x-forwarded-proto') === 'https';
+  if (!isLoopback(name) && name !== bindHost && !proxyHttps) {
+    const wild = bindHost === '0.0.0.0' || bindHost === '::';
+    if (
+      !wild ||
+      !Object.values(networkInterfaces()).some((interfaces) => interfaces?.some(({ address }) => address === name))
+    )
+      return;
+  }
+  const ownOrigin = proxyHttps ? URL.parse(`https://${host}`)?.origin : url.origin;
+  const origin = request.headers.get('origin');
+  if (origin && origin !== ownOrigin && !(isLoopback(name) && devOrigins.includes(origin))) return;
+  const forwardedIp = proxyHttps ? request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() : undefined;
+  return {
+    secure: proxyHttps || url.protocol === 'https:',
+    clientIp: forwardedIp && isIP(forwardedIp) ? forwardedIp : clientIp,
+  };
+}
 
 async function json(request: Request): Promise<unknown> {
   if (request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return;
@@ -29,20 +80,71 @@ async function json(request: Request): Promise<unknown> {
   }
 }
 
-export function createApi(watch: Keepwatch, dist = webRoot) {
-  const api = new Hono();
-  const checkOrigin = (request: Request) => {
-    const origin = request.headers.get('origin');
-    return !origin || devOrigins.includes(origin) || origin === new URL(request.url).origin;
-  };
-  const checkHost = (request: Request) => localHost.test(request.headers.get('host') ?? new URL(request.url).host);
-  api.use('/api/*', cors({ origin: devOrigins, allowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS'] }));
+export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
+  const api = new Hono<RequestEnv>();
+  const passwordHash = readPasswordHash(watch.config);
+  const configured = passwordHash !== undefined;
+  const host = watch.config.server.host;
+  const bindHost = host.includes(':') ? hostname(new URL(`http://[${host}]`)) : host.toLowerCase();
+  const takeLoginAttempt = loginLimiter();
+  const cookie = { httpOnly: true, sameSite: 'Strict' as const, path: '/', maxAge: sessionSeconds };
+  const sessionHash = (credential: string | undefined) =>
+    credential && isCredential(credential) ? credentialHash(credential) : undefined;
+  const expiresAt = (at: number) => at + sessionSeconds * 1000;
+  const authAction = (method: string, path: string) =>
+    method === 'POST' && (path === '/api/auth/login' || path === '/api/auth/logout');
+
+  api.use('/api/*', cors({ origin: devOrigins, credentials: true, allowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS'] }));
   api.use('/api/*', async (c, next) => {
-    const request = c.req.raw;
-    if (!checkHost(request) || !checkOrigin(request)) return c.json({ error: 'Request origin is not allowed' }, 403);
+    const source = requestOrigin(c.req.raw, bindHost, c.env?.clientIp ?? '', configured);
+    if (!source) return c.json({ error: 'Request origin is not allowed' }, 403);
+    c.set('secure', source.secure);
+    c.set('clientIp', source.clientIp);
+    c.header('Cache-Control', 'no-store');
+    if (configured && !authAction(c.req.method, c.req.path)) {
+      const credential = getCookie(c, sessionCookie);
+      const hash = sessionHash(credential);
+      const at = now();
+      if (!credential || !hash || !watch.sessions.renewSession(hash, at, expiresAt(at)))
+        return c.json(unauthorized, 401);
+      c.set('sessionHash', hash);
+      setCookie(c, sessionCookie, credential, { ...cookie, secure: source.secure });
+    }
     await next();
+    c.header('Cache-Control', 'no-store');
   });
   api.use('/api/*', bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'Request is too large' }, 413) }));
+
+  api.post('/api/auth/login', async (c) => {
+    if (!passwordHash) return c.json({ error: 'Owner login is disabled' }, 404);
+    const retryAfter = takeLoginAttempt(c.get('clientIp'), now());
+    if (retryAfter) {
+      c.header('Retry-After', String(retryAfter));
+      return c.json({ error: 'Too many sign-in attempts' }, 429);
+    }
+    const body = loginInput.safeParse(await json(c.req.raw));
+    if (!body.success) return c.json(invalid, 400);
+    if (!(await Bun.password.verify(body.data.password, passwordHash, 'argon2id'))) return c.json(wrongPassword, 401);
+
+    const credential = newCredential();
+    const at = now();
+    watch.sessions.createSession(
+      credentialHash(credential),
+      at,
+      expiresAt(at),
+      c.req.header('user-agent')?.slice(0, 1024) ?? '',
+      sessionHash(getCookie(c, sessionCookie)),
+    );
+    setCookie(c, sessionCookie, credential, { ...cookie, secure: c.get('secure') });
+    return c.json({ ok: true } satisfies ApiRoutes['POST /api/auth/login']);
+  });
+  api.post('/api/auth/logout', (c) => {
+    const hash = sessionHash(getCookie(c, sessionCookie));
+    if (hash) watch.sessions.deleteSession(hash);
+    setCookie(c, sessionCookie, '', { ...cookie, maxAge: 0, secure: c.get('secure') });
+    return c.json({ ok: true } satisfies ApiRoutes['POST /api/auth/logout']);
+  });
+  api.get('/api/auth/me', (c) => c.json({ configured, authenticated: true } satisfies ApiRoutes['GET /api/auth/me']));
 
   api.get('/api/health', (c) =>
     c.json({
@@ -91,13 +193,18 @@ export function createApi(watch: Keepwatch, dist = webRoot) {
   api.get('/api/collectors', (c) => c.json(watch.read().collectors));
   api.get('/api/events', (c) => {
     c.header('X-Accel-Buffering', 'no');
+    const hash = c.get('sessionHash');
     return streamSSE(c, async (stream) => {
-      const send = (event: KeepwatchEvent) => stream.writeSSE({ data: JSON.stringify(event) });
+      const stillSignedIn = () => {
+        if (!hash || watch.sessions.hasSession(hash, now())) return true;
+        stream.abort();
+        return false;
+      };
       const unsubscribe = watch.subscribe((event) => {
-        void send(event).catch(() => stream.abort());
+        if (stillSignedIn()) void stream.writeSSE({ data: JSON.stringify(event) }).catch(() => stream.abort());
       });
       const heartbeat = setInterval(() => {
-        void stream.write(': keepalive\n\n').catch(() => stream.abort());
+        if (stillSignedIn()) void stream.write(': keepalive\n\n').catch(() => stream.abort());
       }, 15_000);
       try {
         await new Promise<void>((resolve) => {
@@ -111,12 +218,17 @@ export function createApi(watch: Keepwatch, dist = webRoot) {
     });
   });
   api.all('/api/*', (c) => c.json(notFound, 404));
-  api.all(watch.config.mcp.http_path, bodyLimit({ maxSize: 256 * 1024 }), (c) => {
+  api.use(watch.config.mcp.http_path, async (c, next) => {
     if (!watch.config.mcp.enabled) return c.json(notFound, 404);
-    if (!checkHost(c.req.raw) || !checkOrigin(c.req.raw))
+    if (!requestOrigin(c.req.raw, bindHost, c.env?.clientIp ?? '', configured))
       return c.json({ error: 'Request origin is not allowed' }, 403);
-    return handleMcpHttp(watch, c.req.raw);
+    if (configured && !validBearer(watch.config.mcp.tokens_file, c.req.header('authorization'))) {
+      c.header('WWW-Authenticate', 'Bearer');
+      return c.json(unauthorized, 401);
+    }
+    await next();
   });
+  api.all(watch.config.mcp.http_path, bodyLimit({ maxSize: 256 * 1024 }), (c) => handleMcpHttp(watch, c.req.raw));
   if (existsSync(join(dist, 'index.html'))) {
     api.get('*', serveStatic({ root: dist }));
     api.get('*', async (c) => {

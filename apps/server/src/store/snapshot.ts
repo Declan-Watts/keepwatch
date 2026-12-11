@@ -24,6 +24,7 @@ import type { AppInput, AppPatch, Config } from '../config';
 import { linearDrift, ruleFindings } from '../rules';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
+import { mergeLiveHosts, uniqueHost } from './live-hosts';
 
 type EventAreas = Extract<KeepwatchEvent, { type: 'snapshot' }>['changed'];
 const eventAreas: EventAreas = ['hosts', 'services', 'apps', 'monitors', 'backups', 'findings', 'collectors'];
@@ -38,12 +39,23 @@ type Snapshot = {
   backups: BackupsView;
   findings: ApiRoutes['GET /api/findings'];
   collectors: CollectorStatus[];
+  metricIds?: Map<string, string>;
 };
 
 const hasValues = (series: Series) => series.values.some((value) => value !== null);
 const nonEmpty = (series: Series) => (hasValues(series) ? series : undefined);
 const hostUp = (host: HostSummary) => host.status !== 'down' && host.status !== 'unknown';
 const emptyBackup: BackupsView = { items: [], jobs: [], destinations: [] };
+
+function monitorHost(check: Monitor, hosts: HostDetail[]) {
+  const target =
+    check.kind === 'ping'
+      ? check.target
+      : URL.parse(check.kind === 'tcp' ? `tcp://${check.target}` : check.target)?.hostname.replace(/^\[|\]$/g, '');
+  if (!target) return;
+  const address = target.toLowerCase();
+  return uniqueHost(hosts, (host) => host.ip === address || host.name.toLowerCase() === address)?.id;
+}
 
 function groups(hosts: HostSummary[]) {
   const byId = new Map<string, { id: string; name: string; hostIds: string[] }>();
@@ -81,6 +93,7 @@ function summarize(detail: HostDetail): HostSummary {
 
 export class Keepwatch {
   private readonly history: History;
+  readonly sessions: Pick<History, 'createSession' | 'renewSession' | 'hasSession' | 'deleteSession'>;
   private readonly scheduler: Scheduler;
   private readonly collection = new Map<string, Collection>();
   private readonly statuses = new Map<string, CollectorStatus>();
@@ -98,6 +111,7 @@ export class Keepwatch {
       config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir,
       option.memory,
     );
+    this.sessions = this.history;
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
     if (config.mode === 'live') {
@@ -126,7 +140,7 @@ export class Keepwatch {
     this.snapshot = this.build(new Date());
     this.scheduler = new Scheduler(
       enabled,
-      { hosts: () => this.snapshot.details, apps: () => this.snapshot.apps.apps },
+      { hosts: () => this.collection.get('proxmox')?.hosts ?? [], apps: () => this.snapshot.apps.apps },
       (status, part) => this.record(status, part),
     );
   }
@@ -197,7 +211,9 @@ export class Keepwatch {
   }
 
   metrics(id: string, metric: string, stepSeconds: 60 | 3600 | 86400, samples: number): Series {
-    if (this.config.mode === 'live') return this.history.series(id, metric, stepSeconds, samples, epoch(new Date()));
+    if (this.config.mode === 'live') {
+      return this.liveSeries(id, this.snapshot.metricIds?.get(id), metric, stepSeconds, samples, epoch(new Date()));
+    }
     const host = this.host(id);
     const series =
       stepSeconds === HOUR && metric === 'cpu'
@@ -209,6 +225,20 @@ export class Keepwatch {
             : undefined;
     const values = series?.values.slice(-samples) ?? [];
     return { stepSeconds, values: [...Array.from({ length: samples - values.length }, () => null), ...values] };
+  }
+
+  private liveSeries(
+    id: string,
+    metricId: string | undefined,
+    metric: string,
+    step: 60 | 3600 | 86400,
+    samples: number,
+    now: number,
+  ): Series {
+    const own = this.history.series(id, metric, step, samples, now);
+    if (!metricId) return own;
+    const beszel = this.history.series(metricId, metric, step, samples, now);
+    return { stepSeconds: step, values: own.values.map((value, index) => beszel.values[index] ?? value) };
   }
 
   private emit(event: KeepwatchEvent) {
@@ -230,10 +260,8 @@ export class Keepwatch {
       const merged = { ...previous, ...current };
       const allMetrics = [...(metrics ?? [])];
       if (part.hosts) {
-        const hosts = [...this.collection.entries()]
-          .filter(([id]) => id !== status.id)
-          .flatMap(([, data]) => data.hosts ?? [])
-          .concat(part.hosts);
+        const hostsFor = (id: string) => (id === status.id ? merged : this.collection.get(id))?.hosts ?? [];
+        const { hosts } = mergeLiveHosts(hostsFor('proxmox'), hostsFor('beszel'));
         allMetrics.push({ hostId: 'lab', metric: 'hostsUp', ts: epoch(now), value: hosts.filter(hostUp).length });
       }
       this.history.record(allMetrics, hourly ?? [], checkSamples ?? []);
@@ -297,35 +325,55 @@ export class Keepwatch {
 
     const at = epoch(now);
     const parts = [...this.collection.values()];
-    const services = parts.flatMap((part) => part.services ?? []);
-    const sources = [...new Map(parts.flatMap((part) => part.hosts ?? []).map((host) => [host.id, host])).values()];
+    const {
+      hosts: sources,
+      guestIds,
+      metricIds,
+    } = mergeLiveHosts(this.collection.get('proxmox')?.hosts ?? [], this.collection.get('beszel')?.hosts ?? []);
+    const canonicalHost = (hostId: string | undefined) => (hostId ? (guestIds.get(hostId) ?? hostId) : undefined);
+    const services = parts
+      .flatMap((part) => part.services ?? [])
+      .map((service) => ({
+        ...service,
+        hostId: guestIds.get(service.hostId) ?? service.hostId,
+      }));
     const backups = this.collection.get('proxmox')?.backups ?? emptyBackup;
     const checks = this.collection.get('checks')?.checks ?? [];
-    const apps = mergeApps(this.configured, [], this.history, checks);
+    const apps = mergeApps(this.configured, [], this.history, checks).map((app) => ({
+      ...app,
+      hostId: canonicalHost(app.hostId),
+    }));
+    const appsById = new Map(apps.map((app) => [app.id, app]));
     const activeChecks = checks.filter(
       (check) =>
         !check.appId || apps.some((app) => app.id === check.appId && app.urls.some(({ url }) => url === check.target)),
     );
     const days = recentDays(now, this.config.lab.timezone, 90);
-    const monitors: Monitor[] = activeChecks.map(({ appId, certDays: _certDays, ...check }) => ({
-      ...check,
-      name: apps.find(({ id }) => id === appId)?.name ?? check.name,
-      ...this.history.checks(check.id, days),
-      latency24h: nonEmpty(this.history.series(check.id, 'latencyMs', HOUR, 24, at)),
-    }));
-    const details = sources.map(
-      (host): HostDetail => ({
+    const monitors: Monitor[] = activeChecks.map(({ appId, certDays: _certDays, ...check }) => {
+      const app = appId ? appsById.get(appId) : undefined;
+      return {
+        ...check,
+        name: app?.name ?? check.name,
+        hostId: app?.hostId ?? canonicalHost(check.hostId) ?? monitorHost(check, sources),
+        ...this.history.checks(check.id, days),
+        latency24h: nonEmpty(this.history.series(check.id, 'latencyMs', HOUR, 24, at)),
+      };
+    });
+    const details = sources.map((host): HostDetail => {
+      const series = (metric: string, step: typeof HOUR | typeof DAY, length: number) =>
+        nonEmpty(this.liveSeries(host.id, metricIds.get(host.id), metric, step, length, at));
+      return {
         ...host,
         services: services.filter(({ hostId }) => host.id === hostId),
         backups: backups.items.filter(({ hostId }) => host.id === hostId),
-        cpu24h: nonEmpty(this.history.series(host.id, 'cpu', HOUR, 24, at)),
+        cpu24h: series('cpu', HOUR, 24),
         history: {
-          cpu: nonEmpty(this.history.series(host.id, 'cpu', DAY, 30, at)),
-          memoryPct: nonEmpty(this.history.series(host.id, 'memoryPct', DAY, 30, at)),
-          diskPct: nonEmpty(this.history.series(host.id, 'diskPct', DAY, 30, at)),
+          cpu: series('cpu', DAY, 30),
+          memoryPct: series('memoryPct', DAY, 30),
+          diskPct: series('diskPct', DAY, 30),
         },
-      }),
-    );
+      };
+    });
     const hosts = details.map(summarize);
     const drifts: Drift[] = [];
     for (const host of details) {
@@ -377,6 +425,7 @@ export class Keepwatch {
       backups,
       findings,
       collectors: [...this.statuses.values()],
+      metricIds,
     };
   }
 }
