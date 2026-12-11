@@ -103,6 +103,8 @@ const configSchema = z
         host: bindHost.default('127.0.0.1'),
         port: z.number().int().min(1).max(65535).default(8762),
         data_dir: path.prefault('./data'),
+        /** Base URL people open Keepwatch at; notification links point here. */
+        public_url: httpUrl.optional(),
       })
       .prefault({}),
     auth: z.object({ password_hash_file: path.optional() }).prefault({}),

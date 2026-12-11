@@ -23,6 +23,7 @@ import {
 import { Hoot } from '../Hoot';
 import { Icon } from '../Icon';
 import { Sheet } from '../Sheet';
+import { ScheduleDays } from './ScheduleDays';
 
 export interface SheetTarget {
   runbookId: Runbook['id'];
@@ -361,6 +362,8 @@ function ParamField({
         ))}
       </select>
     );
+  } else if (param.kind === 'days') {
+    input = <ScheduleDays value={Array.isArray(value) ? value : str.split(',').filter(Boolean)} onChange={onChange} />;
   } else if (param.kind === 'text') {
     input = <textarea id={id} value={str} spellCheck={false} onChange={(e) => onChange(e.target.value)} />;
   } else {
@@ -381,7 +384,7 @@ function ParamField({
   }
   return (
     <div className="field">
-      {param.kind === 'hosts' ? (
+      {param.kind === 'hosts' || param.kind === 'days' ? (
         <span className="flabel">{param.label}</span>
       ) : (
         <label htmlFor={id}>{param.label}</label>

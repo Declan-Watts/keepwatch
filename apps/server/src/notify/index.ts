@@ -9,29 +9,12 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Approval, Finding, Severity } from '@keepwatch/shared';
+import type { Approval, Finding, NotifyResult, NotifyView, Severity } from '@keepwatch/shared';
 import { type ChannelResult, channelHost, type Fetch, type Message, type MessageType, send } from './channels';
-import type { NotifyChannel, NotifyConfig } from './config';
+import type { NotifyConfig } from './config';
 
+export type { NotifyResult, NotifyView } from '@keepwatch/shared';
 export { type NotifyConfig, notifySchema } from './config';
-
-export interface NotifyResult {
-  at: string;
-  test: boolean;
-  ok: boolean;
-  channels: ChannelResult[];
-}
-
-/** `GET /api/notify`. Channels show kind and host only, never a topic, path or secret. */
-export interface NotifyView {
-  enabled: boolean;
-  minSeverity: Severity;
-  approvals: boolean;
-  resolved: boolean;
-  quietHours?: string;
-  channels: { kind: NotifyChannel['kind']; host?: string }[];
-  last?: NotifyResult;
-}
 
 export interface NotifierDeps {
   dataDir: string;

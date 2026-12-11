@@ -3,6 +3,23 @@
 All notable changes to Keepwatch. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- Notifications to ntfy, Discord or a signed webhook, with quiet hours and a rate limit. Settings shows where they go
+  and sends a test. Links point at the new `server.public_url`.
+- Power schedules: stop a guest at one time and start it at another on chosen days. Saving one is an approved plan;
+  its runs then start on time. Listed on Actions and each host's Actions tab, with pause, resume and delete.
+- Agent-only listener: `collectors.keepwatch_agent.listen` serves just the report route on its own address.
+- Live browser demo on GitHub Pages, on a made-up lab.
+
+### Changed
+
+- Outside probe findings: one per open port, and quiet port forwards grouped into one finding.
+- The container image starts with no config (demo on loopback) without a tmpfs mount.
+- Login redirects stay under the web app's base path.
+
 ## 0.1.0 (2026-12-11)
 
 First release.

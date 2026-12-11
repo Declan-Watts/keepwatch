@@ -1,4 +1,5 @@
-import { WEEKDAYS, type Weekday } from './ScheduleList';
+import type { Weekday } from '@keepwatch/shared';
+import { WEEKDAYS } from './ScheduleList';
 
 const SHORT: Record<Weekday, string> = { mon: 'M', tue: 'T', wed: 'W', thu: 'T', fri: 'F', sat: 'S', sun: 'S' };
 const NAME: Record<Weekday, string> = {

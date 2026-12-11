@@ -28,10 +28,10 @@ gives you one answer.
 Demo mode runs on a made-up lab and touches nothing real.
 
 ```sh
-docker run --rm --network host --tmpfs /app/data:uid=1000,gid=1000 ghcr.io/declan-watts/keepwatch:latest
+docker run --rm --network host ghcr.io/declan-watts/keepwatch:latest
 ```
 
-Open <http://127.0.0.1:8762>. The demo keeps its data in memory and is gone when you stop it. This needs Linux
+Open <http://127.0.0.1:8762>. The demo keeps its data inside the container and is gone when you stop it. This needs Linux
 (host networking). On macOS or Windows, use
 [Docker Compose](docs/install.md#docker) or [Bun](#bare-metal-with-bun).
 
@@ -157,7 +157,7 @@ Setup for each one is in [docs/collectors.md](docs/collectors.md).
 ### Docker
 
 ```sh
-docker run --rm --network host --tmpfs /app/data:uid=1000,gid=1000 ghcr.io/declan-watts/keepwatch:latest
+docker run --rm --network host ghcr.io/declan-watts/keepwatch:latest
 ```
 
 For your own lab, mount a config at `/config/keepwatch.yaml` and a volume at `/data`. See

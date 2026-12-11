@@ -24,8 +24,8 @@ FROM ${BUN_IMAGE}
 RUN apt-get update \
   && apt-get install -y --no-install-recommends iputils-ping openssh-client \
   && rm -rf /var/lib/apt/lists/* \
-  && mkdir -p /data /config \
-  && chown bun:bun /data
+  && mkdir -p /data /config /app/data \
+  && chown bun:bun /data /app/data
 WORKDIR /app
 COPY --from=deps /app ./
 COPY packages ./packages

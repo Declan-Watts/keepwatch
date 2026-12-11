@@ -4,7 +4,7 @@
  */
 import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { Severity } from '@keepwatch/shared';
+import type { NotifyChannelResult, Severity } from '@keepwatch/shared';
 import type { NotifyChannel } from './config';
 
 export type MessageType = 'finding' | 'resolved' | 'approval' | 'digest' | 'summary' | 'test';
@@ -20,12 +20,7 @@ export interface Message {
   at: string;
 }
 
-export interface ChannelResult {
-  kind: NotifyChannel['kind'];
-  host?: string;
-  ok: boolean;
-  error?: string;
-}
+export type ChannelResult = NotifyChannelResult;
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 

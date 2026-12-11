@@ -1,4 +1,4 @@
-import type { ActionsView } from '@keepwatch/shared';
+import type { ActionsView, PowerSchedule, Weekday } from '@keepwatch/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type CSSProperties, useState } from 'react';
 import { actionErrorText } from '../../api/actionsClient';
@@ -7,31 +7,7 @@ import { queryKeys, useHosts } from '../../api/queries';
 import { hostDisplayName } from '../../lib/format';
 import { Icon } from '../Icon';
 
-/* Mirrors the PowerSchedule contract proposed for @keepwatch/shared (apps/server/src/schedules.ts). */
-export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 export const WEEKDAYS: readonly Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-
-export interface ScheduleRun {
-  action: 'off' | 'on';
-  slot: string;
-  at: string;
-  status: 'running' | 'done' | 'skipped' | 'failed';
-  note?: string;
-  runId?: string;
-}
-
-export interface PowerSchedule {
-  id: string;
-  hostId: string;
-  off: string;
-  on: string;
-  days: Weekday[];
-  active: boolean;
-  createdAt: string;
-  nextOff?: string;
-  nextOn?: string;
-  lastRun?: ScheduleRun;
-}
 
 const title = (day: Weekday) => day[0]?.toUpperCase() + day.slice(1);
 
@@ -68,7 +44,6 @@ export function nextLabel(s: PowerSchedule): string {
 /** History rows have three cells; schedule rows add pause and delete. */
 const ROW: CSSProperties = { gridTemplateColumns: 'auto minmax(0, 1fr) auto auto auto' };
 
-type ViewWithSchedules = ActionsView & { schedules?: PowerSchedule[] };
 type Change = { id: string; verb: 'pause' | 'resume' | 'delete' };
 
 /** Pause, resume and delete are the owner's own clicks: no plan or approval (the schedule was approved when saved). */
@@ -79,7 +54,7 @@ function useScheduleControl() {
       const url = `/api/schedules/${encodeURIComponent(id)}`;
       if (isBrowserDemo()) {
         // Browser demo: change the cached list only.
-        qc.setQueryData<ViewWithSchedules>(queryKeys.actions, (view) =>
+        qc.setQueryData<ActionsView>(queryKeys.actions, (view) =>
           view
             ? {
                 ...view,
