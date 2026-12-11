@@ -124,14 +124,8 @@ const book = (id: string): RunbookImpl => {
   return found;
 };
 
-test('exports the five power runbooks', () => {
-  expect(powerRunbooks.map((r) => r.id)).toEqual([
-    'start-guest',
-    'stop-guest',
-    'snapshot',
-    'apply-pending',
-    'power-schedule',
-  ]);
+test('exports the four fixed power runbooks (power-schedule needs the schedules store)', () => {
+  expect(powerRunbooks.map((r) => r.id)).toEqual(['start-guest', 'stop-guest', 'snapshot', 'apply-pending']);
 });
 
 test('describe picks Proxmox guests by power state and pending changes', () => {
@@ -141,8 +135,6 @@ test('describe picks Proxmox guests by power state and pending changes', () => {
   expect(targets['stop-guest']).toEqual(['pve:qemu:101', 'pve:lxc:201']);
   expect(targets.snapshot).toEqual(['pve:qemu:101', 'pve:qemu:102', 'pve:lxc:201']);
   expect(targets['apply-pending']).toEqual(['pve:qemu:101']);
-  expect(targets['power-schedule']).toEqual([]);
-  expect(book('power-schedule').describe(ctx).unavailable).toBe('Needs schedules');
   expect(book('stop-guest').describe(ctx).risk).toBe('downtime');
   expect(book('apply-pending').describe(ctx).risk).toBe('downtime');
   expect(book('snapshot').describe(ctx).risk).toBe('none');
@@ -157,7 +149,6 @@ describe('planning is read-only', () => {
     ['stop-guest', 'pve:qemu:101', { force: 'yes' }],
     ['snapshot', 'pve:qemu:101', {}],
     ['apply-pending', 'pve:qemu:101', {}],
-    ['power-schedule', 'pve:qemu:101', {}],
   ];
   for (const [id, hostId, params] of cases) {
     test(id, async () => {
@@ -304,12 +295,5 @@ test('apply-pending blocks guests without pending changes', async () => {
   const { ctx } = fakeCtx();
   const p = await book('apply-pending').plan(ctx, 'pve:lxc:201', {});
   expect(p.plan.blockers).toContain('No pending changes');
-  expect(p.steps).toEqual([]);
-});
-
-test('power-schedule never plans runnable steps', async () => {
-  const { ctx } = fakeCtx();
-  const p = await book('power-schedule').plan(ctx, 'pve:qemu:101', {});
-  expect(p.plan.blockers).toEqual(['Needs schedules']);
   expect(p.steps).toEqual([]);
 });
