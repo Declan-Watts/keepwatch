@@ -292,7 +292,20 @@ export type KeepwatchEvent =
   | {
       type: 'snapshot';
       at: string;
-      changed: ('hosts' | 'services' | 'apps' | 'monitors' | 'backups' | 'findings' | 'collectors')[];
+      changed: (
+        | 'hosts'
+        | 'services'
+        | 'apps'
+        | 'monitors'
+        | 'backups'
+        | 'findings'
+        | 'collectors'
+        | 'network'
+        | 'logs'
+        | 'actions'
+        | 'assistant'
+        | 'agents'
+      )[];
     }
   | { type: 'collector'; at: string; status: CollectorStatus };
 

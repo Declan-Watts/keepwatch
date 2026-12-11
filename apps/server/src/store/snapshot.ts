@@ -45,7 +45,15 @@ import { mergeLiveHosts, uniqueHost } from './live-hosts';
 import { LogStore } from './logs';
 
 type EventAreas = Extract<KeepwatchEvent, { type: 'snapshot' }>['changed'];
-const eventAreas: EventAreas = ['hosts', 'services', 'apps', 'monitors', 'backups', 'findings', 'collectors'];
+const eventAreas = [
+  'hosts',
+  'services',
+  'apps',
+  'monitors',
+  'backups',
+  'findings',
+  'collectors',
+] as const satisfies EventAreas;
 
 type Snapshot = {
   overview: ApiRoutes['GET /api/overview'];
@@ -127,16 +135,18 @@ export class Keepwatch {
     readonly config: Config,
     option: { memory?: boolean } = {},
   ) {
-    this.history = new History(
-      config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir,
-      option.memory,
-    );
+    const dataDir = config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir;
+    this.history = new History(dataDir, option.memory);
     this.sessions = this.history;
-    this.actions = new ActionEngine(config, () => this.set);
-    this.logStore = new LogStore(
-      config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir,
-      option.memory,
-    );
+    this.actions = new ActionEngine(config, {
+      dataDir,
+      memory: option.memory,
+      demoSet: () => this.set,
+      details: () => this.snapshot.details,
+      services: () => this.snapshot.services,
+      changed: () => this.emit({ type: 'snapshot', at: new Date().toISOString(), changed: ['actions'] }),
+    });
+    this.logStore = new LogStore(dataDir, option.memory);
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
     if (config.mode === 'live') {

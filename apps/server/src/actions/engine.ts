@@ -6,7 +6,15 @@
 
 import type { DemoSet } from '@keepwatch/fixtures';
 import { actions as demoActions, plan as demoPlan } from '@keepwatch/fixtures/actions';
-import type { ActionPlan, ActionRun, ActionsView, Approval, RunbookId } from '@keepwatch/shared';
+import type {
+  ActionPlan,
+  ActionRun,
+  ActionsView,
+  Approval,
+  HostDetail,
+  RunbookId,
+  ServiceSummary,
+} from '@keepwatch/shared';
 import type { Config } from '../config';
 
 export class ActionError extends Error {
@@ -24,10 +32,22 @@ export interface PlanInput {
   params: Record<string, string | number | string[]>;
 }
 
+/** What the store hands the engine. Lead-owned seam: ask under "Lead wiring" if you need more. */
+export interface EngineDeps {
+  /** Directory for the engine's own SQLite file (runs, approvals). */
+  dataDir: string;
+  memory?: boolean;
+  demoSet(): DemoSet;
+  details(): HostDetail[];
+  services(): ServiceSummary[];
+  /** Tell the web (SSE) that actions changed. */
+  changed(): void;
+}
+
 export class ActionEngine {
   constructor(
     private readonly config: Config,
-    private readonly demoSet: () => DemoSet,
+    private readonly deps: EngineDeps,
   ) {}
 
   private live() {
@@ -36,12 +56,12 @@ export class ActionEngine {
   }
 
   view(): ActionsView {
-    if (this.config.mode === 'demo') return demoActions(this.demoSet());
+    if (this.config.mode === 'demo') return demoActions(this.deps.demoSet());
     return { runbooks: [], pending: [], runs: [], enabled: this.config.actions.enabled };
   }
 
   async plan(input: PlanInput): Promise<ActionPlan> {
-    if (!this.live()) return demoPlan(input.runbookId, input.hostId, this.demoSet());
+    if (!this.live()) return demoPlan(input.runbookId, input.hostId, this.deps.demoSet());
     throw new ActionError('Actions are not built yet', 501);
   }
 
