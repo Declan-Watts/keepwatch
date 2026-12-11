@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+
+# Local data and config: never commit these
+data/
+*.db
+*.db-wal
+*.db-shm
+keepwatch.yaml
+!keepwatch.example.yaml
+.env
+.env.*
+secrets/

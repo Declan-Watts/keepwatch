@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Keepwatch Hoot" overflow="visible"><defs><mask id="kws252-mask" maskUnits="userSpaceOnUse" x="-30" y="-30" width="124" height="124"><rect x="-30" y="-30" width="124" height="124" fill="#fff"/><g class="kw-face" transform="translate(0 0.07)">
+      <g style="fill:#000"><circle cx="24.6" cy="33.4" r="10.2"/><circle cx="39.4" cy="33.4" r="10.2"/></g>
+      <clipPath id="kws252m-fc"><circle cx="24.6" cy="33.4" r="10.2"/><circle cx="39.4" cy="33.4" r="10.2"/></clipPath>
+      <g clip-path="url(#kws252m-fc)"><clipPath id="kws252m-eL"><rect class="kw-ec" x="18.9" y="27.98" width="11.4" height="11.4" rx="5.7"/></clipPath>
+        <g class="kw-eye" data-s="L"><rect class="kw-pill" x="19.4" y="28.48" width="10.4" height="10.4" rx="5.2" opacity="1" style="fill:#fff"/>
+        <g clip-path="url(#kws252m-eL)"><rect class="kw-lt" x="11.2" y="4.68" width="26.8" height="23.8" transform="rotate(0 24.6 28.48)" style="fill:#000"/><ellipse class="kw-lb" cx="24.6" cy="45.33" rx="10.19" ry="6.45" style="fill:#000"/></g>
+        <path class="kw-arc" d="M18.15 34.93Q24.6 27.96 31.05 34.93" opacity="0" stroke-width="3.54" fill="none" stroke-linecap="round" style="stroke:#fff"/></g><clipPath id="kws252m-eR"><rect class="kw-ec" x="33.7" y="27.98" width="11.4" height="11.4" rx="5.7"/></clipPath>
+        <g class="kw-eye" data-s="R"><rect class="kw-pill" x="34.2" y="28.48" width="10.4" height="10.4" rx="5.2" opacity="1" style="fill:#fff"/>
+        <g clip-path="url(#kws252m-eR)"><rect class="kw-lt" x="26" y="4.68" width="26.8" height="23.8" transform="rotate(0 39.4 28.48)" style="fill:#000"/><ellipse class="kw-lb" cx="39.4" cy="45.33" rx="10.19" ry="6.45" style="fill:#000"/></g>
+        <path class="kw-arc" d="M32.95 34.93Q39.4 27.96 45.85 34.93" opacity="0" stroke-width="3.54" fill="none" stroke-linecap="round" style="stroke:#fff"/></g></g>
+      <path class="kw-fine" d="M29.2 41.4Q32 40.4 34.8 41.4L32.7 45.4Q32 46.5 31.3 45.4Z" fill="#000"/></g></mask></defs><g mask="url(#kws252-mask)" fill="#232631"><g class="kw-tuft kw-tuft-L"><path d="M15.5 25C12.4 19.4 10.4 12.6 10.2 5.8C13.6 7.4 17 9.6 19.6 11.4L21 9.6C22.8 11.6 24.6 13.8 26 16.2Z" fill="#232631"/></g>
+        <g class="kw-tuft kw-tuft-R"><path d="M48.5 25C51.6 19.4 53.6 12.6 53.8 5.8C50.4 7.4 47 9.6 44.4 11.4L43 9.6C41.2 11.6 39.4 13.8 38 16.2Z" fill="#232631"/></g><path d="M32 12C45.5 12 53 25 53 39.5C53 52.5 44 60 32 60C20 60 11 52.5 11 39.5C11 25 18.5 12 32 12Z" fill="#232631"/>
+        <ellipse class="kw-fine" cx="32" cy="51" rx="12.5" ry="7.2" fill="#FFFFFF" opacity="0"/>
+        <ellipse class="kw-fine" cx="26.6" cy="59.7" rx="3.4" ry="1.7" fill="#232631"/><ellipse class="kw-fine" cx="37.4" cy="59.7" rx="3.4" ry="1.7" fill="#232631"/></g></svg>

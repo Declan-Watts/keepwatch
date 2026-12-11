@@ -1,0 +1,316 @@
+/**
+ * Keepwatch API contract (phase 1). The server returns these shapes from /api/*; the web app and the MCP server read
+ * them. Change this file only through the lead: both apps build against it.
+ *
+ * Conventions: ids are stable strings; times are ISO 8601 strings; sizes are bytes; percentages are 0..100; series
+ * are evenly spaced samples, oldest first, with `stepSeconds` describing the spacing.
+ */
+
+export type Status = 'ok' | 'warn' | 'crit' | 'down' | 'unknown';
+export type Severity = 'info' | 'warn' | 'crit';
+
+export interface Series {
+  stepSeconds: number;
+  /** Oldest first. `null` = no sample (collector was down or the host was off). */
+  values: (number | null)[];
+}
+
+export interface Usage {
+  used: number;
+  total: number;
+}
+
+/* ------------------------------------------------------------------ hosts */
+
+export type HostKind = 'hypervisor' | 'vm' | 'lxc' | 'nas' | 'router' | 'device';
+
+export interface HostSummary {
+  id: string;
+  name: string;
+  kind: HostKind;
+  status: Status;
+  /** Why it isn't ok, short ("Disk 91%"). */
+  reason?: string;
+  ip?: string;
+  /** Parent host id (a VM's hypervisor). */
+  parentId?: string;
+  /** Proxmox VMID for guests. */
+  vmid?: number;
+  os?: string;
+  model?: string;
+  uptimeSeconds?: number;
+  cpuPct?: number;
+  memory?: Usage;
+  disk?: Usage;
+  /** Last 24 h CPU, for sparklines. */
+  cpu24h?: Series;
+  tags?: string[];
+}
+
+export interface StoragePool {
+  id: string;
+  name: string;
+  type: string;
+  usage: Usage;
+  status: Status;
+}
+
+export interface PendingChange {
+  hostId: string;
+  /** Short human label: "Memory 6 → 8 GB". */
+  label: string;
+  /** Raw key/value from the hypervisor, for the detail view. */
+  key: string;
+  from?: string;
+  to?: string;
+}
+
+export interface Disk {
+  id: string;
+  slot?: string;
+  model?: string;
+  sizeBytes?: number;
+  status: Status;
+  tempC?: number;
+  powerOnHours?: number;
+  /** SMART reallocated + pending sectors. */
+  badSectors?: number;
+  empty?: boolean;
+}
+
+export interface HostDetail extends HostSummary {
+  pools?: StoragePool[];
+  disks?: Disk[];
+  /** e.g. "RAID 0" with a status when it has no redundancy. */
+  volumes?: { id: string; name: string; layout?: string; redundancy: boolean; usage: Usage; status: Status }[];
+  pending?: PendingChange[];
+  services?: ServiceSummary[];
+  /** 30-day daily history. */
+  history?: { cpu?: Series; memoryPct?: Series; diskPct?: Series };
+  backups?: BackupItem[];
+  snapshots?: { name: string; time: string; description?: string }[];
+}
+
+/* --------------------------------------------------------------- services */
+
+export interface PortBinding {
+  /** Host port (what you connect to). */
+  port: number;
+  protocol: 'tcp' | 'udp';
+  /** True when the router forwards it to the internet (phase 2 fills this from the router collector). */
+  public?: boolean;
+}
+
+export interface ServiceSummary {
+  id: string;
+  hostId: string;
+  name: string;
+  image?: string;
+  state: 'running' | 'exited' | 'restarting' | 'paused' | 'unknown';
+  ports: PortBinding[];
+  cpuPct?: number;
+  memoryBytes?: number;
+  restarts?: number;
+  startedAt?: string;
+  source: 'docker' | 'beszel' | 'agent' | 'config' | 'demo';
+}
+
+/* ------------------------------------------------------------------- apps */
+
+export type AppUrlKind = 'lan' | 'tailnet' | 'public';
+
+export interface AppUrl {
+  kind: AppUrlKind;
+  url: string;
+}
+
+export type AppAuth = 'login' | 'public' | 'none' | 'whitelist' | 'unknown';
+export type AppSource = 'config' | 'nginx' | 'docker' | 'dns' | 'proxmox' | 'builder' | 'demo';
+
+export interface App {
+  id: string;
+  name: string;
+  group: string;
+  /** Short key the UI maps to a glyph ("plex", "home", "proxy"); unknown keys get a monogram. */
+  icon?: string;
+  /** Icon tile colour (#RRGGBB). */
+  tint?: string;
+  urls: AppUrl[];
+  hostId?: string;
+  port?: number;
+  status: Status;
+  responseMs?: number;
+  auth: AppAuth;
+  /** Days until the TLS certificate of the public URL expires. */
+  certDays?: number;
+  source: AppSource;
+  pinned: boolean;
+  /** Short warning ("open without login"). */
+  flag?: string;
+  note?: string;
+}
+
+export interface AppSuggestion {
+  id: string;
+  name: string;
+  hostId?: string;
+  port?: number;
+  url?: string;
+  source: AppSource;
+  why: string;
+}
+
+/* --------------------------------------------------------------- monitors */
+
+export interface Monitor {
+  id: string;
+  name: string;
+  kind: 'http' | 'tcp' | 'ping';
+  target: string;
+  hostId?: string;
+  status: Status;
+  /** Percent over the last 30 days. */
+  uptime30d?: number;
+  responseMs?: number | null;
+  /** Last 90 days, oldest first: 'u' up, 'd' degraded, 'x' down, '-' no data. */
+  days: string;
+  latency24h?: Series;
+}
+
+export interface Drift {
+  id: string;
+  hostId: string;
+  metric: string;
+  unit: string;
+  direction: 'worse' | 'better';
+  now: number;
+  series: Series;
+  /** Days until the threshold is crossed, when projected. */
+  etaDays?: number;
+  threshold?: number;
+  label: string;
+}
+
+/* ---------------------------------------------------------------- backups */
+
+export interface BackupItem {
+  id: string;
+  name: string;
+  group: string;
+  hostId?: string;
+  vmid?: number;
+  sizeBytes?: number;
+  /** Where copies live: e.g. ["sas pool"]; empty = no local copy. */
+  localCopies: string[];
+  cloud: boolean;
+  lastGood?: string;
+  status: Status;
+  /** Last 14 nights, oldest first: '1' copied, '0' not. */
+  nights: string;
+  /** True when it only lives on storage without redundancy. */
+  noRedundancy?: boolean;
+  note?: string;
+}
+
+export interface BackupJob {
+  id: string;
+  time: string;
+  item: string;
+  destination: string;
+  sizeBytes?: number;
+  durationSeconds?: number;
+  status: 'ok' | 'failed' | 'running';
+  note?: string;
+}
+
+export interface BackupDestination {
+  id: string;
+  name: string;
+  kind: 'cloud' | 'nas' | 'pve-storage' | 'other';
+  usage: Usage;
+  note?: string;
+}
+
+export interface BackupsView {
+  items: BackupItem[];
+  jobs: BackupJob[];
+  destinations: BackupDestination[];
+}
+
+/* ------------------------------------------------------------ findings */
+
+export interface Finding {
+  id: string;
+  severity: Severity;
+  /** ≤ 5 words ("Disk 2 wearing out"). */
+  title: string;
+  hostId?: string;
+  since?: string;
+  source: 'rule' | 'probe' | 'assistant';
+  /** Evidence the finding is based on, short labels. */
+  basedOn: string[];
+  /** Page + id the UI opens for it. */
+  link?: { page: 'host' | 'app' | 'backups' | 'monitors' | 'network'; id?: string };
+}
+
+/* ----------------------------------------------------------- collectors */
+
+export interface CollectorStatus {
+  id: string;
+  name: string;
+  kind: string;
+  target?: string;
+  intervalSeconds: number;
+  lastRunAt?: string;
+  lastDurationMs?: number;
+  status: 'ok' | 'warn' | 'error' | 'disabled';
+  error?: string;
+  /** Short summary of what it found ("1 host · 7 guests"). */
+  items?: string;
+}
+
+/* -------------------------------------------------------------- overview */
+
+export interface OverviewView {
+  mode: 'live' | 'demo';
+  generatedAt: string;
+  hosts: { up: number; total: number };
+  offsite: { covered: number; total: number };
+  ports?: { ok: number; total: number };
+  findings: Finding[];
+  drifts: Drift[];
+  hosts24h?: Series;
+  /** Hosts grouped for the "rooms" tiles: hypervisor guests, storage, network. */
+  groups: { id: string; name: string; hostIds: string[] }[];
+  hostSummaries: HostSummary[];
+}
+
+/* ----------------------------------------------------------------- events */
+
+/** Server-sent events on /api/events. */
+export type KeepwatchEvent =
+  | {
+      type: 'snapshot';
+      at: string;
+      changed: ('hosts' | 'services' | 'apps' | 'monitors' | 'backups' | 'findings' | 'collectors')[];
+    }
+  | { type: 'collector'; at: string; status: CollectorStatus };
+
+/* -------------------------------------------------------------------- api */
+
+export interface ApiRoutes {
+  'GET /api/overview': OverviewView;
+  'GET /api/hosts': HostSummary[];
+  'GET /api/hosts/:id': HostDetail;
+  'GET /api/services': ServiceSummary[];
+  'GET /api/apps': { apps: App[]; suggestions: AppSuggestion[] };
+  'POST /api/apps': App;
+  'PATCH /api/apps/:id': App;
+  'POST /api/apps/suggestions/:id/accept': App;
+  'POST /api/apps/suggestions/:id/ignore': { ok: true };
+  'GET /api/monitors': { monitors: Monitor[]; drifts: Drift[] };
+  'GET /api/backups': BackupsView;
+  'GET /api/findings': Finding[];
+  'GET /api/collectors': CollectorStatus[];
+  'GET /api/health': { ok: true; version: string; mode: 'live' | 'demo' };
+}

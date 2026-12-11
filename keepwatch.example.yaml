@@ -1,0 +1,61 @@
+# Keepwatch configuration example. Copy to keepwatch.yaml (git-ignored) and edit.
+# Secrets are never written here: reference a file (`*_file:`) or an environment variable (`env:NAME`).
+
+# demo: run on the built-in synthetic lab (no access to anything real). live: use the collectors below.
+mode: demo
+
+server:
+  port: 8762
+  # Where Keepwatch keeps its SQLite database and history.
+  data_dir: ./data
+
+lab:
+  name: Home lab
+  timezone: Pacific/Auckland
+
+collectors:
+  proxmox:
+    enabled: false
+    url: https://192.168.20.240:8006
+    # File containing "USER@REALM!TOKENID=SECRET" (Datacenter → Permissions → API Tokens).
+    token_file: ~/.config/keepwatch/proxmox-token
+    # Self-signed certificates are common on Proxmox; set to true to skip TLS verification for this host only.
+    insecure_tls: true
+    interval: 30s
+
+  beszel:
+    enabled: false
+    url: http://192.168.20.219:8090
+    # JSON file with {"email": "...", "password": "..."} for a read-only Beszel user.
+    credentials_file: ~/.config/keepwatch/beszel.json
+    interval: 60s
+
+  nginx:
+    enabled: false
+    # Read reverse-proxy hosts to discover apps. Either a local directory or a remote one over SSH (read-only `cat`).
+    conf_dir: /etc/nginx/sites-enabled
+    # ssh: { host: edge.example.net, user: keepwatch, paths: [/etc/nginx/sites-enabled] }
+    interval: 10m
+
+  checks:
+    enabled: true
+    interval: 60s
+    # Every app URL is checked automatically; add extra targets here.
+    extra:
+      - { name: Internet, kind: ping, target: 1.1.1.1 }
+
+# Apps you want in the launcher that discovery can't find.
+apps:
+  - name: Router
+    group: Infrastructure
+    icon: router
+    urls: [{ kind: lan, url: https://192.168.20.1 }]
+  - name: My site
+    group: Sites
+    urls: [{ kind: public, url: https://www.example.net }]
+    auth: public
+
+mcp:
+  enabled: true
+  # Phase 1 exposes read-only tools only.
+  http_path: /mcp

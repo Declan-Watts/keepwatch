@@ -1,0 +1,104 @@
+/* Keepwatch companion kit (r4). Posture, loops and one-shot gestures; the eyes, gaze and rings run in kit.js.
+   Group order inside each companion: pose (mood posture) > loop (idle motion) > pulse (one-shot) > float (Halo) > lean (JS). */
+
+.kw {
+  --kw-s: 40px;
+  --kw-spring: cubic-bezier(.2, 1.35, .35, 1);
+  --kw-out: cubic-bezier(.2, .8, .2, 1);
+  display: inline-block;
+  position: relative;
+  width: var(--kw-s);
+  height: var(--kw-s);
+  flex: none;
+  line-height: 0;
+  vertical-align: middle;
+  cursor: default;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  touch-action: manipulation;
+}
+.kw > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.kw-tone-light > svg { filter: drop-shadow(0 .5px .6px rgba(35, 38, 49, .22)) drop-shadow(0 2px 3px rgba(35, 38, 49, .08)); }
+
+.kw-pose, .kw-loop, .kw-pulse, .kw-float { transform-box: view-box; }
+.kw-pose { transition: transform .6s var(--kw-spring); }
+.kw-pill, .kw-light, .kw-sat { transition: fill .35s; }
+.kw-arc, .kw-ring, .kw-prog { transition: stroke .35s; }
+.kw-beam { transition: opacity .4s; }
+.kw-shadow { transform-box: fill-box; transform-origin: center; }
+
+/* ---------- posture per mood ---------- */
+.kw[data-mood="thinking"]   .kw-pose { transform: translateY(-.6px) rotate(4deg); }
+.kw[data-mood="scanning"]   .kw-pose { transform: translateY(-.8px); }
+.kw[data-mood="backing-up"] .kw-pose { transform: translateY(.8px) rotate(-2deg); }
+.kw[data-mood="needs-you"]  .kw-pose { transform: translateY(-.8px); }
+.kw[data-mood="alert"]      .kw-pose { transform: translateY(-1.6px) scale(1.03, 1.05); }
+.kw[data-mood="all-clear"]  .kw-pose { transform: translateY(-.6px); }
+.kw[data-mood="proud"]      .kw-pose { transform: translateY(-1.8px) scale(1.04); }
+.kw[data-mood="sleepy"]     .kw-pose { transform: translateY(1.6px) rotate(6deg) scale(1.02, .96); }
+.kw[data-mood="curious"]    .kw-pose { transform: rotate(-10deg); }
+.kw[data-mood="concerned"]  .kw-pose { transform: translateY(1px) rotate(-4deg) scale(.98); }
+.kw[data-mood="asking"]     .kw-pose { transform: translateY(-.6px); }
+.kw[data-mood="wink"]       .kw-pose { transform: rotate(5deg); }
+.kw[data-char="hoot"][data-mood="curious"] .kw-pose { transform: rotate(-15deg); }
+.kw[data-char="hoot"][data-mood="sleepy"]  .kw-pose { transform: translateY(2px) rotate(9deg) scale(1.03, .95); }
+.kw[data-char="halo"][data-mood="sleepy"]  .kw-pose { transform: translateY(4px) rotate(5deg); }
+.kw[data-char="halo"][data-mood="proud"]   .kw-pose { transform: translateY(-3px) scale(1.04); }
+
+/* ---------- idle motion per mood ---------- */
+.kw[data-mood="idle"] .kw-loop,
+.kw[data-mood="all-clear"] .kw-loop,
+.kw[data-mood="curious"] .kw-loop,
+.kw[data-mood="concerned"] .kw-loop { animation: kw-breathe 5.2s ease-in-out infinite; }
+.kw[data-char="hoot"][data-mood="idle"] .kw-loop { animation: kw-owl 11s ease-in-out infinite; }
+.kw[data-mood="thinking"] .kw-loop { animation: kw-sway 3.4s ease-in-out infinite; }
+.kw[data-mood="backing-up"] .kw-loop { animation: kw-work 1.4s ease-in-out infinite; }
+.kw[data-mood="needs-you"] .kw-loop { animation: kw-ask 5s var(--kw-out) infinite; }
+.kw[data-mood="sleepy"] .kw-loop { animation: kw-drowse 7.6s ease-in-out infinite; }
+
+/* Halo floats; its shadow breathes with it */
+.kw[data-char="halo"] .kw-float { animation: kw-float 3.8s ease-in-out infinite; }
+.kw[data-char="halo"] .kw-shadow { animation: kw-shadow 3.8s ease-in-out infinite; }
+.kw[data-char="halo"][data-mood="sleepy"] .kw-float,
+.kw[data-char="halo"][data-mood="sleepy"] .kw-shadow { animation-duration: 6.4s; }
+
+/* ---------- the status light (Keep's beacon, Hoot's chest dot; Halo's ring carries it) ---------- */
+.kw[data-fx="pulse"] .kw-light { animation: kw-lp 1.7s ease-in-out infinite; }
+.kw[data-fx="blink"] .kw-light { animation: kw-lp .9s steps(2, jump-none) infinite; }
+.kw[data-fx="fast"] .kw-light, .kw[data-fx="fast"] .kw-ring { animation: kw-lp 1.1s ease-in-out infinite; }
+.kw[data-fx="slow"] .kw-light { animation: kw-lp 2.6s ease-in-out infinite; }
+.kw[data-char="keep"][data-mood="idle"] .kw-light { animation: kw-beat 4.6s ease-in-out infinite; }
+
+/* ---------- one-shot gestures ---------- */
+.kw.kw-p-nod .kw-pulse { animation: kw-nod .75s var(--kw-out); }
+.kw.kw-p-hop .kw-pulse { animation: kw-hop .75s var(--kw-out); }
+.kw.kw-p-jolt .kw-pulse { animation: kw-jolt .6s var(--kw-out); }
+.kw.kw-p-bob .kw-pulse { animation: kw-bob .55s var(--kw-out); }
+.kw.kw-p-squash .kw-pulse { animation: kw-squash .55s var(--kw-out); }
+.kw.kw-p-pop .kw-pulse { animation: kw-pop .6s var(--kw-spring); }
+
+@keyframes kw-lp { 0%, 100% { opacity: .4; } 50% { opacity: 1; } }
+@keyframes kw-beat { 0%, 70%, 100% { opacity: 1; } 78% { opacity: .35; } 86% { opacity: 1; } }
+@keyframes kw-breathe { 0%, 100% { transform: none; } 50% { transform: scale(1.008, 1.018); } }
+@keyframes kw-owl { 0%, 34%, 100% { transform: none; } 40%, 52% { transform: rotate(-7deg); } 58% { transform: none; } 74%, 82% { transform: rotate(5deg); } 88% { transform: none; } }
+@keyframes kw-sway { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(2deg); } }
+@keyframes kw-work { 0%, 100% { transform: none; } 50% { transform: translateY(-.7px); } }
+@keyframes kw-ask { 0%, 80%, 100% { transform: none; } 85% { transform: scale(1.05, .93); } 90% { transform: translateY(-3.5px) scale(.98, 1.03); } 95% { transform: scale(1.03, .97); } }
+@keyframes kw-drowse { 0%, 100% { transform: none; } 55% { transform: translateY(.9px) rotate(2deg); } 78% { transform: translateY(1.1px) rotate(2.6deg); } 84% { transform: translateY(-.5px) rotate(-.6deg); } }
+@keyframes kw-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } }
+@keyframes kw-shadow { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.84); opacity: .7; } }
+@keyframes kw-nod { 0%, 100% { transform: none; } 30% { transform: translateY(2.6px) rotate(1deg); } 55% { transform: translateY(-1px); } 75% { transform: translateY(1.2px); } }
+@keyframes kw-hop { 0%, 100% { transform: none; } 15% { transform: scale(1.07, .9); } 42% { transform: translateY(-6px) scale(.96, 1.05); } 70% { transform: scale(1.06, .93); } 85% { transform: translateY(-.6px); } }
+@keyframes kw-jolt { 0%, 100% { transform: none; } 12% { transform: translateY(-3px) scale(.96, 1.06); } 30% { transform: translateX(-1.8px) rotate(-3deg); } 48% { transform: translateX(1.8px) rotate(3deg); } 66% { transform: translateX(-1px) rotate(-1.5deg); } 84% { transform: translateX(.4px); } }
+@keyframes kw-bob { 0%, 100% { transform: none; } 40% { transform: translateY(-2.4px); } 70% { transform: translateY(.5px); } }
+@keyframes kw-squash { 0%, 100% { transform: none; } 30% { transform: scale(1.08, .9); } 60% { transform: scale(.97, 1.05); } 82% { transform: scale(1.01, .99); } }
+@keyframes kw-pop { 0% { transform: scale(.6); } 60% { transform: scale(1.08); } 100% { transform: none; } }
+
+/* ---------- small sizes: fine detail drops, eyes grow (kit.js) ---------- */
+.kw-xs .kw-fine { display: none; }
+
+/* ---------- reduced motion: states change, nothing travels ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .kw, .kw * { animation: none !important; transition: none !important; }
+}
+html.rm .kw, html.rm .kw * { animation: none !important; transition: none !important; }
