@@ -274,6 +274,7 @@ export const growDisk: RunbookImpl = {
     return {
       plan: planned(growDiskInfo, hostId, clean, steps, { estimate: 120 }),
       steps,
+      snapshot: name,
       result: async () => `${current} → ${size} GB`,
     };
   },

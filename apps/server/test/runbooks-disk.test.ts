@@ -146,6 +146,7 @@ describe('grow-disk', () => {
     expect(f.execs).toEqual([`101: ${LSBLK.join(' ')}`, `101: ${FINDMNT.join(' ')}`]);
     expect(planned.plan.params).toEqual({ size: 1000 });
     expect(planned.plan.blockers).toBeUndefined();
+    expect(planned.snapshot).toBe('kw-20261102-0905');
     expect(planned.plan.steps.map((s) => [s.where, s.command])).toEqual([
       ['hypervisor', 'qm snapshot 101 kw-20261102-0905'],
       ['hypervisor', 'qm resize 101 scsi0 1000G'],
