@@ -5,8 +5,15 @@
  * (wrong power state, name clash) are plan blockers; malformed params throw ActionError 400.
  */
 import type { HostDetail, Runbook, RunbookId } from '@keepwatch/shared';
-import { ActionError } from '../engine';
-import type { ActionContext, ExecStep, GuestTarget, PlannedRunbook, RunbookImpl } from '../types';
+import { snapshotName } from '../proxmox-writer';
+import {
+  type ActionContext,
+  ActionError,
+  type ExecStep,
+  type GuestTarget,
+  type PlannedRunbook,
+  type RunbookImpl,
+} from '../types';
 
 type Params = Record<string, string | number | string[]>;
 type DescribeCtx = Pick<ActionContext, 'hosts' | 'services' | 'target'>;
@@ -62,7 +69,7 @@ function planned(
   params: Params,
   meta: Pick<Runbook, 'risk' | 'snapshot'>,
   steps: ExecStep[],
-  extra: { estimate?: number; blockers?: string[]; result?: PlannedRunbook['result']; snapshot?: string } = {},
+  extra: { estimate?: number; blockers?: string[]; result?: PlannedRunbook['result'] } = {},
 ): PlannedRunbook {
   const blockers = extra.blockers?.length ? extra.blockers : undefined;
   return {
@@ -78,14 +85,7 @@ function planned(
     },
     steps: blockers ? [] : steps,
     result: extra.result,
-    snapshot: extra.snapshot,
   };
-}
-
-/** `kw-yyyymmdd-hhmm` in UTC, so the name is the same however the server's time zone is set. */
-export function snapshotName(now: Date): string {
-  const iso = now.toISOString();
-  return `kw-${iso.slice(0, 10).replaceAll('-', '')}-${iso.slice(11, 16).replace(':', '')}`;
 }
 
 function snapshotStep(target: GuestTarget, name: string): ExecStep {
@@ -237,13 +237,11 @@ const snapshot: RunbookImpl = {
   id: 'snapshot',
   describe: (ctx) => ({ ...snapshotMeta, targets: targetsWhere(ctx, (h) => running(h) || stopped(h)), params: [] }),
   async plan(ctx, hostId, params) {
-    const { host, target } = guest(ctx, hostId);
+    const { target } = guest(ctx, hostId);
     const name = snapshotName(ctx.now());
-    const blockers = host.snapshots?.some((s) => s.name === name) ? ['Snapshot name taken; retry in a minute'] : [];
     const steps = [snapshotStep(target, name)];
     return planned('snapshot', hostId, params, snapshotMeta, steps, {
       estimate: 20,
-      blockers,
       result: async () => name,
     });
   },
@@ -274,7 +272,6 @@ const applyPending: RunbookImpl = {
     if (!running(host)) blockers.push('Guest is not running');
     if (!changes) blockers.push('No pending changes');
     const name = snapshotName(ctx.now());
-    if (host.snapshots?.some((s) => s.name === name)) blockers.push('Snapshot name taken; retry in a minute');
     const timeout = 120;
     const steps: ExecStep[] = [
       snapshotStep(target, name),
@@ -300,7 +297,6 @@ const applyPending: RunbookImpl = {
       estimate: 180,
       blockers,
       result,
-      snapshot: name,
     });
   },
 };

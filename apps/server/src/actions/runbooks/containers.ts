@@ -153,15 +153,26 @@ export function composeFiles(text: string | undefined, project: string) {
   return files?.length && files.every((file) => PATH.test(file)) ? files : undefined;
 }
 
-/** `docker compose images --format json` → image id + the repo:tag it had, for every valid row. */
+/**
+ * `docker compose images --format json` → image id + the repo:tag it had, one per service. Undefined when any row
+ * can't be restored later (odd id, untagged image), so an update never starts without a complete record.
+ */
 export function imageTags(text: string | undefined) {
-  return jsonRows(text).flatMap((value) => {
+  const images: { id: string; ref: string }[] = [];
+  for (const value of jsonRows(text)) {
     const row = composeImage.safeParse(value).data;
-    if (!row || !IMAGE_ID.test(row.ID) || !REF.test(row.Repository) || !REF.test(row.Tag)) return [];
-    if (row.Repository === '<none>' || row.Tag === '<none>') return [];
-    return [{ id: row.ID, ref: `${row.Repository}:${row.Tag}` }];
-  });
+    if (!row || !IMAGE_ID.test(row.ID) || !REF.test(row.Repository) || !REF.test(row.Tag)) return undefined;
+    if (row.Repository === '<none>' || row.Tag === '<none>') return undefined;
+    images.push({ id: row.ID, ref: `${row.Repository}:${row.Tag}` });
+  }
+  return images.length ? images : undefined;
 }
+
+/** Image ids compare without the `sha256:` prefix; compose may print them short. */
+const sameImage = (a: string, b: string) => {
+  const [x, y] = [a, b].map((id) => id.replace(/^sha256:/, ''));
+  return !!x && !!y && (x.startsWith(y) || y.startsWith(x));
+};
 
 /** Names of containers in the project that aren't running. */
 export function notRunning(text: string | undefined) {
@@ -197,6 +208,8 @@ export const updateContainers: RunbookImpl = {
     const compose = ['docker', 'compose', '-p', project, ...files.flatMap((file) => ['-f', file])];
     const images = [...compose, 'images', '--format', 'json'];
     const up = [...compose, 'up', '-d'];
+    // Undo uses only the images already on the guest: never pull or build on the way back.
+    const restore = [...up, '--pull', 'never', '--no-build'];
     const ps = [...compose, 'ps', '-a', '--format', 'json'];
     let recorded: { id: string; ref: string }[] = [];
     const steps: ExecStep[] = [
@@ -205,14 +218,19 @@ export const updateContainers: RunbookImpl = {
         where: 'guest',
         command: show(images),
         run: async (run) => {
-          recorded = imageTags(await exec(run, target, images, 60_000));
-          if (!recorded.length) throw new Error('No images to record');
+          const found = imageTags(await exec(run, target, images, 60_000));
+          if (!found) throw new Error('Cannot record every image');
+          recorded = found;
           run.log(`${recorded.length} images recorded`);
         },
         // Undone last, so any later failure re-tags the old images and brings the project back up on them.
         undo: async (run) => {
           for (const image of recorded) await exec(run, target, ['docker', 'tag', image.id, image.ref], 60_000);
-          await exec(run, target, up, 5 * 60_000);
+          await exec(run, target, restore, 5 * 60_000);
+          const now = imageTags(await exec(run, target, images, 60_000)) ?? [];
+          const wrong = now.filter((image) => !recorded.some((old) => sameImage(old.id, image.id)));
+          if (!now.length || wrong.length)
+            throw new Error(`Not on the old images: ${wrong.map((i) => i.ref).join(', ')}`);
         },
       },
       guestStep(target, 'Pull new images', [...compose, 'pull'], 15 * 60_000),
@@ -297,6 +315,7 @@ export const runCommand: RunbookImpl = {
     return {
       plan: planned(runInfo, hostId, clean, steps, { estimate: 10 * steps.length }),
       steps,
+      hosts,
       result: async () => `Ran on ${steps.length} ${steps.length === 1 ? 'host' : 'hosts'}`,
     };
   },

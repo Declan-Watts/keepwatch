@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { createProxmoxWriter } from '../src/actions/proxmox-writer';
-import type { GuestTarget } from '../src/actions/types';
+import { createProxmoxWriter, refusingWriter, rollbackTo, snapshotName } from '../src/actions/proxmox-writer';
+import type { GuestTarget, ProxmoxWriter } from '../src/actions/types';
 import type { Fetch } from '../src/collectors/http';
 import { parseConfig } from '../src/config';
 
@@ -19,6 +19,7 @@ process.env.KEEPWATCH_FAKE_PVE_WRITER = 'example@pve!writer=fixture-placeholder'
 const vm: GuestTarget = { node: 'orbit', kind: 'qemu', vmid: 701, hostId: 'pve:qemu:701', name: 'alpha' };
 const ct: GuestTarget = { node: 'orbit', kind: 'lxc', vmid: 702, hostId: 'pve:lxc:702', name: 'beta' };
 const UPID = 'UPID:orbit:00001234:00005678:65000000:qmstart:701:example@pve!writer:';
+const GIB = 1024 ** 3;
 
 interface Call {
   method: string;
@@ -78,18 +79,20 @@ test('refuses snapshots Keepwatch did not make', async () => {
 test('resize reads the current size and only grows', async () => {
   const config = { 'GET /nodes/orbit/qemu/701/config': { scsi0: 'local-lvm:vm-701-disk-0,size=750G,ssd=1' } };
   const { calls, writer } = recorder({ ...config, 'PUT /nodes/orbit/qemu/701/resize': null });
-  await writer.resizeDisk(vm, 'scsi0', '1000G');
-  await writer.resizeDisk(vm, 'scsi0', '+250G');
+  await writer.resizeDisk(vm, 'scsi0', '1000G', 750 * GIB);
+  await writer.resizeDisk(vm, 'scsi0', '+250G', 750 * GIB);
   expect(calls).toEqual([
     { method: 'GET', path: '/nodes/orbit/qemu/701/config' },
     { method: 'PUT', path: '/nodes/orbit/qemu/701/resize', body: { disk: 'scsi0', size: '1000G' } },
     { method: 'GET', path: '/nodes/orbit/qemu/701/config' },
     { method: 'PUT', path: '/nodes/orbit/qemu/701/resize', body: { disk: 'scsi0', size: '+250G' } },
   ]);
-  await expect(writer.resizeDisk(vm, 'scsi0', '500G')).rejects.toThrow('Disks only grow');
-  await expect(writer.resizeDisk(vm, 'scsi0', '750G')).rejects.toThrow('Disks only grow');
-  await expect(writer.resizeDisk(vm, 'scsi0', '-10G')).rejects.toThrow('Invalid disk size');
-  await expect(writer.resizeDisk(vm, 'net0', '+1G')).rejects.toThrow('Unknown disk');
+  await expect(writer.resizeDisk(vm, 'scsi0', '500G', 750 * GIB)).rejects.toThrow('Disks only grow');
+  await expect(writer.resizeDisk(vm, 'scsi0', '750G', 750 * GIB)).rejects.toThrow('Disks only grow');
+  await expect(writer.resizeDisk(vm, 'scsi0', '-10G', 750 * GIB)).rejects.toThrow('Invalid disk size');
+  await expect(writer.resizeDisk(vm, 'net0', '+1G', 750 * GIB)).rejects.toThrow('Unknown disk');
+  // The guest saw a 32 GB disk: scsi0 (750 GB) is some other disk, so nothing is resized.
+  await expect(writer.resizeDisk(vm, 'scsi0', '1000G', 32 * GIB)).rejects.toThrow('not the disk the guest sees');
   expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2);
 });
 
@@ -98,7 +101,7 @@ test('LXC resize waits for the returned task', async () => {
     'GET /nodes/orbit/lxc/702/config': { rootfs: 'local-lvm:vm-702-disk-0,size=8G' },
     [`GET /nodes/orbit/tasks/${encodeURIComponent(UPID)}/status`]: { status: 'stopped', exitstatus: 'OK' },
   });
-  await writer.resizeDisk(ct, 'rootfs', '16G');
+  await writer.resizeDisk(ct, 'rootfs', '16G', 8 * GIB);
   expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
     'GET /nodes/orbit/lxc/702/config',
     'PUT /nodes/orbit/lxc/702/resize',
@@ -147,4 +150,36 @@ test('rejects bad targets before any request', async () => {
   await expect(writer.start({ ...vm, vmid: -1 })).rejects.toThrow('Invalid VM ID');
   await expect(writer.shutdown(vm, 0)).rejects.toThrow('timeout');
   expect(calls).toEqual([]);
+});
+
+test('snapshot names are unique, UTC and fit the kw- pattern', () => {
+  const now = new Date('2026-12-11T09:05:07Z');
+  expect(snapshotName(now, 'a1b2')).toBe('kw-20261211-090507-a1b2');
+  const names = new Set(Array.from({ length: 50 }, () => snapshotName(now)));
+  expect(names.size).toBeGreaterThan(45);
+  for (const name of names) expect(name).toMatch(/^kw-\d{8}-\d{6}-[0-9a-f]{4}$/);
+});
+
+test('rollbackTo starts a guest that was running and fails if it does not come back', async () => {
+  const calls: string[] = [];
+  let startOk = true;
+  const writer: ProxmoxWriter = {
+    ...refusingWriter('Not in this test'),
+    rollback: async (_t: GuestTarget, name: string) => {
+      calls.push(`rollback ${name}`);
+      return 'UPID:rollback';
+    },
+    start: async () => {
+      calls.push('start');
+      return 'UPID:start';
+    },
+    waitTask: async (_node: string, id: string) =>
+      id === 'UPID:start' && !startOk ? { ok: false, exit: 'start failed' } : { ok: true, exit: 'OK' },
+  };
+  await rollbackTo(writer, vm, 'kw-x', true);
+  expect(calls).toEqual(['rollback kw-x', 'start']);
+  await rollbackTo(writer, vm, 'kw-x', false);
+  expect(calls).toEqual(['rollback kw-x', 'start', 'rollback kw-x']);
+  startOk = false;
+  await expect(rollbackTo(writer, vm, 'kw-x', true)).rejects.toThrow('the guest did not start');
 });

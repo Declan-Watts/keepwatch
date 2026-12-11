@@ -4,6 +4,8 @@
  *
  * Refuses: shrinking disks, snapshots without the `kw-` prefix, config keys outside the hardware allow-list.
  */
+import { randomBytes } from 'node:crypto';
+import type { HostDetail } from '@keepwatch/shared';
 import { z } from 'zod';
 import { type Fetch, sourceJson } from '../collectors/http';
 import type { ProxmoxConfig } from '../collectors/proxmox';
@@ -26,8 +28,31 @@ export interface PveOptions {
 const segment = encodeURIComponent;
 /** Keepwatch's own snapshots. Proxmox snapshot names: a letter, then letters, digits, `_` or `-`, max 40. */
 export const SNAPSHOT_PREFIX = 'kw-';
-const snapshotName = /^kw-[A-Za-z0-9_-]{1,37}$/;
+const ownName = /^kw-[A-Za-z0-9_-]{1,37}$/;
 const MAX_WAIT_MS = 30 * 60_000;
+const TASK_MS = 10 * 60_000;
+const START_MS = 2 * 60_000;
+
+/** A unique Keepwatch snapshot name, `kw-YYYYMMDD-HHMMSS-<4 hex>` in UTC (23 chars). */
+export function snapshotName(now: Date, suffix = randomBytes(2).toString('hex')) {
+  const iso = now.toISOString();
+  return `kw-${iso.slice(0, 10).replaceAll('-', '')}-${iso.slice(11, 19).replaceAll(':', '')}-${suffix}`;
+}
+
+/** Collector status that means the guest is up. */
+export const isRunning = (host: HostDetail) => host.status === 'ok' || host.status === 'warn' || host.status === 'crit';
+
+/**
+ * Roll back to a `kw-` snapshot. Keepwatch snapshots are disk-only, so the guest is stopped afterwards: start it again
+ * when it was running before, and fail if it doesn't come back.
+ */
+export async function rollbackTo(proxmox: ProxmoxWriter, target: GuestTarget, name: string, wasRunning: boolean) {
+  const rolled = await proxmox.waitTask(target.node, await proxmox.rollback(target, name), TASK_MS);
+  if (!rolled.ok) throw new Error(`Rollback failed: ${rolled.exit ?? 'unknown'}`);
+  if (!wasRunning) return;
+  const started = await proxmox.waitTask(target.node, await proxmox.start(target), START_MS);
+  if (!started.ok) throw new Error(`Rolled back, but the guest did not start: ${started.exit ?? 'unknown'}`);
+}
 
 export const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -107,7 +132,7 @@ export function createProxmoxWriter(
   const status = async (target: GuestTarget, action: string, body?: Record<string, unknown>) =>
     request('POST', `${guestPath(target)}/status/${action}`, upid, body);
   const ownSnapshot = (name: string) => {
-    if (!snapshotName.test(name)) throw new Error('Keepwatch only touches its own kw- snapshots');
+    if (!ownName.test(name)) throw new Error('Keepwatch only touches its own kw- snapshots');
     return segment(name);
   };
 
@@ -131,7 +156,7 @@ export function createProxmoxWriter(
     async deleteSnapshot(target, name) {
       return request('DELETE', `${guestPath(target)}/snapshot/${ownSnapshot(name)}`, upid);
     },
-    async resizeDisk(target, disk, size) {
+    async resizeDisk(target, disk, size, expectBytes) {
       const path = guestPath(target);
       if (!diskKey[target.kind].test(disk)) throw new Error('Unknown disk');
       const relative = size.startsWith('+');
@@ -141,6 +166,8 @@ export function createProxmoxWriter(
       const entry = current[disk];
       const now = typeof entry === 'string' ? sizeBytes(/(?:^|,)size=([^,]+)/.exec(entry)?.[1] ?? '') : undefined;
       if (now === undefined) throw new Error('Disk not found');
+      // The guest saw `expectBytes` when the plan was made: any other size means it's another disk (or it changed).
+      if (now !== expectBytes) throw new Error(`${disk} is not the disk the guest sees; nothing changed`);
       if (relative ? wanted <= 0 : wanted <= now) throw new Error('Disks only grow');
       const task = await request('PUT', `${path}/resize`, z.string().nullish(), { disk, size });
       if (task?.startsWith('UPID:')) await mustFinish(target.node, task);

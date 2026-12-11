@@ -7,6 +7,26 @@
  */
 import type { ActionPlan, HostDetail, PlanStep, Runbook, RunbookId, ServiceSummary } from '@keepwatch/shared';
 
+/** A refusal the API returns as-is (message + status). Lives here so runbooks don't import the engine. */
+export class ActionError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 | 404 | 409 | 501 = 400,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * A guest command outlived its deadline and grace: we can't tell what state the guest is in. The engine skips undo
+ * and keeps the host locked until `settled` resolves (the command finally exited, or the check gave up).
+ */
+export class UnknownStateError extends Error {
+  constructor(readonly settled: Promise<void>) {
+    super('State unknown: check the guest');
+  }
+}
+
 export interface GuestTarget {
   node: string;
   kind: 'qemu' | 'lxc';
@@ -23,8 +43,11 @@ export interface ProxmoxWriter {
   snapshot(target: GuestTarget, name: string, description: string): Promise<string>;
   rollback(target: GuestTarget, name: string): Promise<string>;
   deleteSnapshot(target: GuestTarget, name: string): Promise<string>;
-  /** `size` like "+250G" or "1000G"; grows only, never shrinks. */
-  resizeDisk(target: GuestTarget, disk: string, size: string): Promise<void>;
+  /**
+   * `size` like "+250G" or "1000G"; grows only, never shrinks. Refuses unless the disk is `expectBytes` now (the size
+   * the guest saw when planning), so a wrong guess about which disk is which can't grow another one.
+   */
+  resizeDisk(target: GuestTarget, disk: string, size: string, expectBytes: number): Promise<void>;
   /** Hardware/config keys only (memory, cores…), never network or storage moves. */
   setConfig(target: GuestTarget, changes: Record<string, string | number>): Promise<void>;
   waitTask(node: string, upid: string, timeoutMs: number): Promise<{ ok: boolean; exit?: string }>;
@@ -67,8 +90,8 @@ export interface ExecStep {
 export interface PlannedRunbook {
   plan: Omit<ActionPlan, 'id' | 'expiresAt'>;
   steps: ExecStep[];
-  /** Name of the `kw-` snapshot this run takes, so the engine can offer rollback and clean it up later. */
-  snapshot?: string;
+  /** Extra hosts the run touches besides `plan.hostId` (run-command). The engine locks them all. */
+  hosts?: string[];
   /** ≤ 6 words for the finished run ("750 → 1000 GB"). */
   result?: (ctx: ActionContext) => Promise<string | undefined>;
 }

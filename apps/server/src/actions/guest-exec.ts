@@ -1,16 +1,28 @@
 /**
  * Runs commands inside QEMU guests through the guest agent (`agent/exec` + `agent/exec-status`). LXC has no exec API,
  * so containers report unavailable. Argv only, never a shell string. Owner: Builder G.
+ *
+ * Every command runs under `timeout -k 10 <secs>s` so the guest itself kills it at the deadline. If it still hasn't
+ * exited after a grace period, the step fails with UnknownStateError and we keep watching it in the background.
  */
 import { z } from 'zod';
 import type { Fetch } from '../collectors/http';
 import type { ProxmoxConfig } from '../collectors/proxmox';
 import { guestPath, type PveOptions, type PveRequest, pveRequest, sleep } from './proxmox-writer';
-import type { GuestExec, GuestTarget } from './types';
+import { type GuestExec, type GuestTarget, UnknownStateError } from './types';
 
 export const NO_CONTAINER_EXEC = 'No exec for containers';
 const MAX_LINES = 200;
 const MAX_TIMEOUT_MS = 30 * 60_000;
+/** `timeout -k 10` needs up to 10 s after the deadline; allow a little more for the agent to report. */
+const GRACE_MS = 20_000;
+
+export interface GuestExecOptions extends PveOptions {
+  /** How long past the deadline to wait for the guest to report the command exited. */
+  graceMs?: number;
+  /** After that, how long to keep watching before releasing the host anyway. */
+  settleMs?: number;
+}
 
 /** Keep the last ~200 lines of output. */
 export function lastLines(text: string, max = MAX_LINES) {
@@ -25,8 +37,10 @@ const execStatus = z.object({
   'err-data': z.string().optional(),
 });
 
-export function guestExecFrom(request: PveRequest, options: PveOptions = {}): GuestExec {
+export function guestExecFrom(request: PveRequest, options: GuestExecOptions = {}): GuestExec {
   const pollMs = options.pollMs ?? 1000;
+  const graceMs = options.graceMs ?? GRACE_MS;
+  const settleMs = options.settleMs ?? MAX_TIMEOUT_MS;
   return {
     async available(target) {
       if (target.kind !== 'qemu') return false;
@@ -43,25 +57,45 @@ export function guestExecFrom(request: PveRequest, options: PveOptions = {}): Gu
         throw new Error('Invalid command');
       }
       const path = `${guestPath(target)}/agent`;
-      const { pid } = await request('POST', `${path}/exec`, z.object({ pid: z.number().int() }), { command: argv });
-      const deadline = Date.now() + Math.min(Math.max(timeoutMs, 0), MAX_TIMEOUT_MS);
+      const seconds = Math.max(1, Math.ceil(Math.min(timeoutMs, MAX_TIMEOUT_MS) / 1000));
+      const command = ['timeout', '-k', '10', `${seconds}s`, ...argv];
+      const { pid } = await request('POST', `${path}/exec`, z.object({ pid: z.number().int() }), { command });
+      /** The exit status once the guest reports it; undefined while running or when a poll fails. */
+      const poll = () =>
+        request('GET', `${path}/exec-status?pid=${pid}`, execStatus).then(
+          (status) => (status.exited === true || status.exited === 1 ? status : undefined),
+          () => undefined,
+        );
+      const deadline = Date.now() + seconds * 1000 + graceMs;
       for (;;) {
-        const status = await request('GET', `${path}/exec-status?pid=${pid}`, execStatus);
-        if (status.exited === true || status.exited === 1) {
+        const status = await poll();
+        if (status) {
+          // 124: `timeout` stopped it at the deadline, so nothing is left running.
+          if (status.exitcode === 124) throw new Error(`Command timed out after ${seconds} s`);
           return {
             exitCode: status.exitcode ?? -1,
             stdout: lastLines(status['out-data'] ?? ''),
             stderr: lastLines(status['err-data'] ?? ''),
           };
         }
-        if (Date.now() >= deadline) throw new Error(`Command timed out after ${Math.round(timeoutMs / 1000)} s`);
+        if (Date.now() >= deadline) throw new UnknownStateError(settled(poll, pollMs, settleMs));
         await sleep(pollMs);
       }
     },
   };
 }
 
-export function createGuestExec(config: ProxmoxConfig, fetcher: Fetch = fetch, options: PveOptions = {}): GuestExec {
+/** Resolves once the command has exited, or after `settleMs` at most. */
+async function settled(poll: () => Promise<unknown>, pollMs: number, settleMs: number) {
+  const until = Date.now() + settleMs;
+  while (Date.now() < until && !(await poll())) await sleep(pollMs);
+}
+
+export function createGuestExec(
+  config: ProxmoxConfig,
+  fetcher: Fetch = fetch,
+  options: GuestExecOptions = {},
+): GuestExec {
   return guestExecFrom(pveRequest(config, fetcher), options);
 }
 

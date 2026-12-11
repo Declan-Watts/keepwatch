@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createGuestExec, lastLines, NO_CONTAINER_EXEC } from '../src/actions/guest-exec';
-import type { GuestTarget } from '../src/actions/types';
+import { type GuestTarget, UnknownStateError } from '../src/actions/types';
 import type { Fetch } from '../src/collectors/http';
 import { parseConfig } from '../src/config';
 
@@ -18,7 +18,7 @@ process.env.KEEPWATCH_FAKE_PVE_EXEC = 'example@pve!exec=fixture-placeholder';
 const vm: GuestTarget = { node: 'orbit', kind: 'qemu', vmid: 701, hostId: 'pve:qemu:701', name: 'alpha' };
 const ct: GuestTarget = { node: 'orbit', kind: 'lxc', vmid: 702, hostId: 'pve:lxc:702', name: 'beta' };
 
-function fake(handler: (method: string, path: string, body: unknown) => Response) {
+function fake(handler: (method: string, path: string, body: unknown) => Response, graceMs = 0) {
   const calls: string[] = [];
   const fetcher: Fetch = async (target, options) => {
     const url = new URL(target);
@@ -27,7 +27,7 @@ function fake(handler: (method: string, path: string, body: unknown) => Response
     calls.push(`${method} ${path}`);
     return handler(method, path, options?.body ? JSON.parse(String(options.body)) : undefined);
   };
-  return { calls, exec: createGuestExec(proxmox, fetcher, { pollMs: 1 }) };
+  return { calls, exec: createGuestExec(proxmox, fetcher, { pollMs: 1, graceMs, settleMs: 200 }) };
 }
 
 test('available pings the QEMU agent; containers have no exec', async () => {
@@ -55,7 +55,8 @@ test('run sends argv, polls exec-status and returns output', async () => {
     });
   });
   const result = await exec.run(vm, ['df', '-h', '/'], 5000);
-  expect(sent).toEqual({ command: ['df', '-h', '/'] });
+  // The guest kills it at the deadline itself.
+  expect(sent).toEqual({ command: ['timeout', '-k', '10', '5s', 'df', '-h', '/'] });
   expect(calls).toEqual([
     'POST /nodes/orbit/qemu/701/agent/exec',
     'GET /nodes/orbit/qemu/701/agent/exec-status?pid=4242',
@@ -64,10 +65,28 @@ test('run sends argv, polls exec-status and returns output', async () => {
   expect(result).toEqual({ exitCode: 0, stdout: 'Filesystem  Size\n/dev/sda1 1T', stderr: '' });
 });
 
-test('run is bounded by its timeout', async () => {
-  const { exec } = fake((method) => Response.json({ data: method === 'POST' ? { pid: 1 } : { exited: false } }));
-  await expect(exec.run(vm, ['sleep', '999'], 20)).rejects.toThrow('timed out');
-  await expect(exec.run(vm, [], 20)).rejects.toThrow('Invalid command');
+test('run is bounded: killed at the deadline it times out; still running after the grace it is unknown', async () => {
+  const killed = fake((method) =>
+    Response.json({ data: method === 'POST' ? { pid: 1 } : { exited: 1, exitcode: 124 } }),
+  );
+  await expect(killed.exec.run(vm, ['sleep', '999'], 1000)).rejects.toThrow('Command timed out after 1 s');
+  await expect(killed.exec.run(vm, [], 20)).rejects.toThrow('Invalid command');
+
+  // Never exits within deadline + grace: the step can't say what state the guest is in.
+  let exitedAfter = Number.POSITIVE_INFINITY;
+  let polls = 0;
+  const stuck = fake((method) => {
+    if (method === 'POST') return Response.json({ data: { pid: 2 } });
+    polls++;
+    return Response.json({ data: polls >= exitedAfter ? { exited: 1, exitcode: 0 } : { exited: 0 } });
+  }, -1000);
+  const error = await stuck.exec.run(vm, ['sleep', '999'], 20).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(UnknownStateError);
+  expect((error as Error).message).toBe('State unknown: check the guest');
+  // Settles once the guest finally reports the command exited.
+  exitedAfter = polls + 3;
+  await (error as UnknownStateError).settled;
+  expect(polls).toBeGreaterThanOrEqual(exitedAfter);
 });
 
 test('output keeps the last 200 lines', () => {

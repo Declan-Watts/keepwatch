@@ -12,11 +12,12 @@ import {
   journalBytes,
   LSBLK,
   parseSize,
-  snapshotName,
 } from '../src/actions/runbooks/disk';
 import { fake, host, runSteps } from './runbooks-disk.fakes';
 
 const GB750 = 750 * GIB;
+/** The `kw-` name in a plan step's command. */
+const snapshotIn = (command: string | undefined) => /kw-[\w-]+/.exec(command ?? '')?.[0];
 
 const lvm = JSON.stringify({
   blockdevices: [
@@ -96,6 +97,27 @@ describe('diskLayout', () => {
     const nvme = lvm.replaceAll('sda', 'nvme0n1').replace(/nvme0n1(\d)/g, 'nvme0n1p$1');
     expect(diskLayout(nvme, lvmRoot)).toBeUndefined();
   });
+
+  /** The LVM layout plus a second, data disk. */
+  const withData = (root: Record<string, unknown>, data: Record<string, unknown>) => {
+    const tree = JSON.parse(lvm) as { blockdevices: Record<string, unknown>[] };
+    tree.blockdevices[0] = { ...tree.blockdevices[0], ...root };
+    tree.blockdevices.push({ name: 'sdb', path: '/dev/sdb', type: 'disk', size: 100 * GIB, ...data });
+    return JSON.stringify(tree);
+  };
+
+  test('the Proxmox disk comes from the drive serial when the guest shows one', () => {
+    // Root is on the guest's sda, but Proxmox attached it as scsi1: the name alone would pick scsi0.
+    const layout = diskLayout(withData({ serial: 'drive-scsi1' }, { serial: 'drive-scsi0' }), lvmRoot);
+    expect(layout?.disk).toBe('scsi1');
+    expect(diskLayout(withData({ serial: '0QEMU_QEMU_HARDDISK_drive-virtio2' }, {}), lvmRoot)?.disk).toBe('virtio2');
+  });
+
+  test('without a serial, the name is only trusted when no other disk has the same size', () => {
+    expect(diskLayout(withData({}, {}), lvmRoot)?.disk).toBe('scsi0');
+    expect(diskLayout(withData({}, { size: GB750 }), lvmRoot)).toBeUndefined();
+    expect(diskLayout(withData({ serial: 'drive-scsi0' }, { size: GB750 }), lvmRoot)?.disk).toBe('scsi0');
+  });
 });
 
 test('sizes from docker (decimal) and journalctl (binary)', () => {
@@ -113,7 +135,6 @@ test('sizes from docker (decimal) and journalctl (binary)', () => {
       ),
     ),
   ).toEqual({ Images: 20e9, 'Build Cache': 8e9 });
-  expect(snapshotName(new Date('2026-11-02T09:05:00Z'))).toBe('kw-20261102-0905');
 });
 
 describe('grow-disk', () => {
@@ -146,9 +167,10 @@ describe('grow-disk', () => {
     expect(f.execs).toEqual([`101: ${LSBLK.join(' ')}`, `101: ${FINDMNT.join(' ')}`]);
     expect(planned.plan.params).toEqual({ size: 1000 });
     expect(planned.plan.blockers).toBeUndefined();
-    expect(planned.snapshot).toBe('kw-20261102-0905');
+    const name = snapshotIn(planned.plan.steps[0]?.command);
+    expect(name).toMatch(/^kw-20261102-090500-[0-9a-f]{4}$/);
     expect(planned.plan.steps.map((s) => [s.where, s.command])).toEqual([
-      ['hypervisor', 'qm snapshot 101 kw-20261102-0905'],
+      ['hypervisor', `qm snapshot 101 ${name}`],
       ['hypervisor', 'qm resize 101 scsi0 1000G'],
       ['guest', 'growpart /dev/sda 3'],
       ['guest', 'pvresize /dev/sda3'],
@@ -156,23 +178,37 @@ describe('grow-disk', () => {
       ['guest', 'resize2fs /dev/mapper/vg0-root'],
     ]);
     expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: true });
-    expect(f.writes).toEqual(['snapshot kw-20261102-0905 "Keepwatch before grow-disk" 101', 'resize 101 scsi0 1000G']);
+    // The resize carries the size the guest saw, so Proxmox refuses if scsi0 is a different disk.
+    expect(f.writes).toEqual([
+      `snapshot ${name} "Keepwatch before grow-disk" 101`,
+      `resize 101 scsi0 1000G expect ${GB750}`,
+    ]);
     expect(f.logs).toContain('Logical volume extended');
     expect(await planned.result?.(f.ctx)).toBe('750 → 1000 GB');
   });
 
-  test('a failing guest step rolls back to the snapshot', async () => {
+  test('a failing guest step rolls back to the snapshot and starts the guest again', async () => {
     const f = lab();
     f.replies.set('pvresize /dev/sda3', { exitCode: 5, stderr: 'Device busy' });
     const planned = await growDisk.plan(f.ctx, 'pve:qemu:101', { size: 1000 });
+    const name = snapshotIn(planned.plan.steps[0]?.command);
     expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: false, error: 'pvresize exited 5: Device busy' });
-    expect(f.writes.at(-1)).toBe('rollback kw-20261102-0905 101');
+    // A disk-only rollback leaves the VM stopped; it was running, so it comes back.
+    expect(f.writes.slice(-2)).toEqual([`rollback ${name} 101`, 'start 101']);
+  });
+
+  test('undo fails when the guest does not start after the rollback', async () => {
+    const f = lab();
+    f.replies.set('pvresize /dev/sda3', { exitCode: 5, stderr: 'Device busy' });
+    f.failTasks.add('UPID:start:101');
+    const planned = await growDisk.plan(f.ctx, 'pve:qemu:101', { size: 1000 });
+    await expect(runSteps(f.ctx, planned.steps)).rejects.toThrow('the guest did not start');
   });
 
   test('a failed snapshot task stops before the resize', async () => {
     const f = lab();
-    f.failTasks.add('UPID:snapshot kw-20261102-0905 "Keepwatch before grow-disk":101');
     const planned = await growDisk.plan(f.ctx, 'pve:qemu:101', { size: 1000 });
+    f.failTasks.add(`UPID:snapshot ${snapshotIn(planned.plan.steps[0]?.command)} "Keepwatch before grow-disk":101`);
     expect((await runSteps(f.ctx, planned.steps)).ok).toBe(false);
     expect(f.writes.some((w) => w.startsWith('resize'))).toBe(false);
   });

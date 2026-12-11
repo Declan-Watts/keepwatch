@@ -6,8 +6,15 @@
  */
 import type { ActionPlan, HostDetail, PlanStep, Runbook } from '@keepwatch/shared';
 import { z } from 'zod';
-import { ActionError } from '../engine';
-import type { ActionContext, ExecStep, GuestTarget, PlannedRunbook, RunbookImpl } from '../types';
+import { isRunning, rollbackTo, snapshotName } from '../proxmox-writer';
+import {
+  type ActionContext,
+  ActionError,
+  type ExecStep,
+  type GuestTarget,
+  type PlannedRunbook,
+  type RunbookImpl,
+} from '../types';
 
 /* --------------------------------------------------------------- shared guest helpers (also used by containers) */
 
@@ -108,6 +115,7 @@ interface BlockDevice {
   path?: string | null;
   type: string;
   size: number | string;
+  serial?: string | null;
   children?: BlockDevice[];
 }
 
@@ -117,13 +125,14 @@ const blockDevice: z.ZodType<BlockDevice> = z.lazy(() =>
     path: z.string().nullish(),
     type: z.string(),
     size: z.union([z.number(), z.string()]),
+    serial: z.string().nullish(),
     children: z.array(blockDevice).optional(),
   }),
 );
 const lsblkJson = z.object({ blockdevices: z.array(blockDevice) });
 const findmntJson = z.object({ filesystems: z.array(z.object({ source: z.string(), fstype: z.string() })).min(1) });
 
-export const LSBLK = ['lsblk', '-J', '-b', '-o', 'NAME,PATH,TYPE,SIZE'];
+export const LSBLK = ['lsblk', '-J', '-b', '-o', 'NAME,PATH,TYPE,SIZE,SERIAL'];
 export const FINDMNT = ['findmnt', '-J', '-o', 'SOURCE,FSTYPE', '/'];
 const DEVICE = /^\/dev\/[\w./-]+$/;
 
@@ -150,10 +159,19 @@ function chainTo(devices: BlockDevice[], source: string): BlockDevice[] | undefi
   return undefined;
 }
 
-/** Proxmox disk key for the guest's view of the disk: vdX → virtioN, sdX → scsiN (the Proxmox default bus). */
-function proxmoxDisk(name: string) {
-  const match = /^(vd|sd)([a-z])$/.exec(name);
-  if (!match?.[1] || !match[2]) return undefined;
+/**
+ * The Proxmox disk key ("scsi0") for a guest disk. QEMU disks from Proxmox carry their key in the serial
+ * (`drive-scsi0`); use it when present. Otherwise guess from the name (vdX → virtioN, sdX → scsiN), but only when no
+ * other disk has the same size: the resize then refuses unless Proxmox's disk is exactly that size.
+ */
+function proxmoxDisk(disk: BlockDevice, all: BlockDevice[]) {
+  const serial = /(?:^|[-_])drive-((?:scsi|virtio|sata|ide)\d{1,2})$/.exec(disk.serial ?? '')?.[1];
+  if (serial) return serial;
+  const twins = all.filter(
+    (other) => other !== disk && other.type === 'disk' && Number(other.size) === Number(disk.size),
+  );
+  const match = /^(vd|sd)([a-z])$/.exec(disk.name);
+  if (twins.length || !match?.[1] || !match[2]) return undefined;
   return `${match[1] === 'vd' ? 'virtio' : 'scsi'}${match[2].charCodeAt(0) - 97}`;
 }
 
@@ -178,7 +196,7 @@ export function diskLayout(lsblkOut: string | undefined, findmntOut: string | un
   if (chain.length > 3 || (lv && lv.type !== 'lvm')) return undefined;
   // growpart only helps when the partition is the last one on the disk.
   if (disk.children?.at(-1) !== part) return undefined;
-  const key = proxmoxDisk(disk.name);
+  const key = proxmoxDisk(disk, tree.data.blockdevices);
   const number = part.name.startsWith(disk.name) ? /^p?(\d+)$/.exec(part.name.slice(disk.name.length))?.[1] : undefined;
   const sizeBytes = Number(disk.size);
   const diskPath = devicePath(disk);
@@ -199,11 +217,6 @@ export function diskLayout(lsblkOut: string | undefined, findmntOut: string | un
   return { disk: key, sizeBytes, commands };
 }
 
-export function snapshotName(now: Date) {
-  const iso = now.toISOString();
-  return `kw-${iso.slice(0, 10).replaceAll('-', '')}-${iso.slice(11, 16).replace(':', '')}`;
-}
-
 const TASK_MS = 5 * 60_000;
 
 async function task(ctx: ActionContext, target: GuestTarget, upid: string, what: string) {
@@ -212,13 +225,17 @@ async function task(ctx: ActionContext, target: GuestTarget, upid: string, what:
 }
 
 function snapshotStep(target: GuestTarget, name: string): ExecStep {
+  let wasRunning = false;
   return {
     label: 'Take a snapshot',
     where: 'hypervisor',
     command: `qm snapshot ${target.vmid} ${name}`,
-    run: async (ctx) =>
-      task(ctx, target, await ctx.proxmox.snapshot(target, name, 'Keepwatch before grow-disk'), 'Snapshot'),
-    undo: async (ctx) => task(ctx, target, await ctx.proxmox.rollback(target, name), 'Rollback'),
+    run: async (ctx) => {
+      wasRunning = ctx.hosts().some((host) => host.id === target.hostId && isRunning(host));
+      await task(ctx, target, await ctx.proxmox.snapshot(target, name, 'Keepwatch before grow-disk'), 'Snapshot');
+    },
+    // The rollback leaves the guest stopped; rollbackTo starts it again when it was running.
+    undo: (ctx) => rollbackTo(ctx.proxmox, target, name, wasRunning),
   };
 }
 
@@ -267,14 +284,13 @@ export const growDisk: RunbookImpl = {
         label: `Grow ${layout.disk} to ${size} GB`,
         where: 'hypervisor',
         command: `qm resize ${target.vmid} ${layout.disk} ${size}G`,
-        run: (run) => run.proxmox.resizeDisk(target, layout.disk, `${size}G`),
+        run: (run) => run.proxmox.resizeDisk(target, layout.disk, `${size}G`, layout.sizeBytes),
       },
       ...layout.commands.map((command) => guestStep(target, command.label, command.argv, TASK_MS)),
     ];
     return {
       plan: planned(growDiskInfo, hostId, clean, steps, { estimate: 120 }),
       steps,
-      snapshot: name,
       result: async () => `${current} → ${size} GB`,
     };
   },

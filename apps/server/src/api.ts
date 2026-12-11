@@ -225,6 +225,9 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     error instanceof ActionError
       ? c.json({ error: error.message }, error.status)
       : c.json({ error: 'Action failed' }, 500);
+  // Live actions need an owner login: without one, any loopback client could change the lab.
+  const ownerless = watch.config.mode === 'live' && !configured;
+  const noOwner = (c: Context) => c.json({ error: 'Set an owner password before using actions' }, 403);
   api.get('/api/actions', (c) => {
     try {
       return c.json(watch.actions.view());
@@ -233,15 +236,17 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     }
   });
   api.post('/api/actions/plan', async (c) => {
+    if (ownerless) return noOwner(c);
     const body = planInput.safeParse(await json(c.req.raw));
     if (!body.success) return c.json(invalid, 400);
     try {
-      return c.json(await watch.actions.plan(body.data));
+      return c.json(await watch.actions.plan(body.data, 'owner'));
     } catch (error) {
       return actionError(c, error);
     }
   });
   api.post('/api/actions/run', async (c) => {
+    if (ownerless) return noOwner(c);
     const body = z.object({ planId: z.string().min(1).max(200) }).safeParse(await json(c.req.raw));
     if (!body.success) return c.json(invalid, 400);
     try {
@@ -256,6 +261,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   });
   for (const verb of ['rollback', 'cancel'] as const) {
     api.post(`/api/actions/runs/:id/${verb}`, async (c) => {
+      if (ownerless) return noOwner(c);
       try {
         return c.json(await watch.actions[verb](c.req.param('id')));
       } catch (error) {
@@ -265,6 +271,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   }
   api.get('/api/approvals', (c) => c.json(watch.actions.approvals()));
   api.post('/api/approvals/:id', async (c) => {
+    if (ownerless) return noOwner(c);
     const body = z.object({ decision: z.enum(['approve', 'deny']) }).safeParse(await json(c.req.raw));
     if (!body.success) return c.json(invalid, 400);
     try {

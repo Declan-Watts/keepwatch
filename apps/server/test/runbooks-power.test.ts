@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { HostDetail } from '@keepwatch/shared';
 import { ActionError } from '../src/actions/engine';
-import { powerRunbooks, snapshotName } from '../src/actions/runbooks/power';
+import { powerRunbooks } from '../src/actions/runbooks/power';
 import type { ActionContext, ExecStep, GuestTarget, ProxmoxWriter, RunbookImpl } from '../src/actions/types';
 
 const GIB = 1024 ** 3;
@@ -147,9 +147,8 @@ test('describe picks Proxmox guests by power state and pending changes', () => {
   expect(book('snapshot').describe(ctx).risk).toBe('none');
 });
 
-test('snapshot names are kw-yyyymmdd-hhmm in UTC', () => {
-  expect(snapshotName(NOW)).toBe('kw-20260304-0506');
-});
+/** Snapshot names end in a random suffix: compare them as `kw-NAME`. */
+const named = (text: string) => text.replace(/kw-20260304-050600-[0-9a-f]{4}/g, 'kw-NAME');
 
 describe('planning is read-only', () => {
   const cases: [string, string, Record<string, string | number>][] = [
@@ -253,16 +252,20 @@ test('snapshot takes a kw- snapshot and reports its name', async () => {
   const { ctx, calls } = fakeCtx();
   const p = await book('snapshot').plan(ctx, 'pve:qemu:101', {});
   expect(p.plan.risk).toBe('none');
-  expect(p.plan.steps[0]?.command).toBe('qm snapshot 101 kw-20260304-0506 --description "Keepwatch manual snapshot"');
+  expect(named(p.plan.steps[0]?.command ?? '')).toBe(
+    'qm snapshot 101 kw-NAME --description "Keepwatch manual snapshot"',
+  );
   expect(await execute(ctx, p.steps)).toBe('done');
-  expect(calls).toEqual(['snapshot 101 kw-20260304-0506 Keepwatch manual snapshot']);
-  expect(await p.result?.(ctx)).toBe('kw-20260304-0506');
+  expect(calls.map(named)).toEqual(['snapshot 101 kw-NAME Keepwatch manual snapshot']);
+  expect(named((await p.result?.(ctx)) ?? '')).toBe('kw-NAME');
 });
 
-test('snapshot blocks when the name is already taken', async () => {
+test('two snapshots in the same second get different names', async () => {
   const { ctx } = fakeCtx();
-  const p = await book('snapshot').plan(ctx, 'pve:lxc:201', {});
-  expect(p.plan.blockers).toEqual(['Snapshot name taken; retry in a minute']);
+  const a = await book('snapshot').plan(ctx, 'pve:lxc:201', {});
+  const b = await book('snapshot').plan(ctx, 'pve:lxc:201', {});
+  expect(a.plan.blockers).toBeUndefined();
+  expect(a.plan.steps[0]?.command).not.toBe(b.plan.steps[0]?.command);
 });
 
 test('apply-pending snapshots, stops, starts and reports', async () => {
@@ -272,7 +275,7 @@ test('apply-pending snapshots, stops, starts and reports', async () => {
   expect(p.plan.risk).toBe('downtime');
   expect(p.plan.steps.map((s) => s.where)).toEqual(['hypervisor', 'hypervisor', 'hypervisor', 'keepwatch']);
   expect(await execute(ctx, p.steps)).toBe('done');
-  expect(calls).toEqual(['snapshot 101 kw-20260304-0506 Keepwatch manual snapshot', 'shutdown 101 120', 'start 101']);
+  expect(calls.map(named)).toEqual(['snapshot 101 kw-NAME Keepwatch manual snapshot', 'shutdown 101 120', 'start 101']);
   expect(logs).toEqual(['Applied: Memory 8 → 12 GB']);
   expect(await p.result?.(ctx)).toBe('Applied 1 change');
 });
@@ -281,8 +284,8 @@ test('apply-pending starts the guest again when the start step fails', async () 
   const { ctx, calls } = fakeCtx(['start']);
   const p = await book('apply-pending').plan(ctx, 'pve:qemu:101', {});
   expect(await execute(ctx, p.steps)).toBe('failed');
-  expect(calls).toEqual([
-    'snapshot 101 kw-20260304-0506 Keepwatch manual snapshot',
+  expect(calls.map(named)).toEqual([
+    'snapshot 101 kw-NAME Keepwatch manual snapshot',
     'shutdown 101 120',
     'start 101',
     'start 101',
@@ -293,7 +296,7 @@ test('apply-pending does not start a guest it never stopped', async () => {
   const { ctx, calls } = fakeCtx(['shutdown']);
   const p = await book('apply-pending').plan(ctx, 'pve:qemu:101', {});
   expect(await execute(ctx, p.steps)).toBe('failed');
-  expect(calls).toEqual(['snapshot 101 kw-20260304-0506 Keepwatch manual snapshot', 'shutdown 101 120']);
+  expect(calls.map(named)).toEqual(['snapshot 101 kw-NAME Keepwatch manual snapshot', 'shutdown 101 120']);
 });
 
 test('apply-pending blocks guests without pending changes', async () => {

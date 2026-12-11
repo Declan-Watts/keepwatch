@@ -94,6 +94,7 @@ describe('update-containers', () => {
     f.replies.set(`${base} images --format json`, { stdout: images });
     f.replies.set(`${base} pull`, { stdout: 'pulled' });
     f.replies.set(`${base} up -d`, { stdout: 'started' });
+    f.replies.set(`${base} up -d --pull never --no-build`, { stdout: 'restored' });
     f.replies.set(`${base} ps -a --format json`, {
       stdout: [
         '{"Name":"media-app-1","State":"running"}',
@@ -113,7 +114,10 @@ describe('update-containers', () => {
       { id: 'sha256:aaaaaaaaaaaa1111', ref: 'example/app:latest' },
       { id: 'bbbbbbbbbbbb2222', ref: 'example/db:16' },
     ]);
-    expect(imageTags('{"ID":"zz; rm","Repository":"x","Tag":"1"}')).toEqual([]);
+    // One image we couldn't restore later means no record at all.
+    expect(imageTags('{"ID":"zz; rm","Repository":"x","Tag":"1"}')).toBeUndefined();
+    expect(imageTags(`${images}\n{"ID":"cccccccccccc3333","Repository":"<none>","Tag":"<none>"}`)).toBeUndefined();
+    expect(imageTags('')).toBeUndefined();
     expect(notRunning('[{"Name":"a","State":"running"},{"Name":"b","State":"exited"}]')).toEqual(['b']);
     expect(notRunning('')).toEqual(['(no containers)']);
   });
@@ -137,11 +141,21 @@ describe('update-containers', () => {
     const f = setup(false);
     const planned = await updateContainers.plan(f.ctx, 'pve:qemu:101', { project: 'media' });
     expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: false, error: 'Not running: media-db-1' });
-    expect(f.execs.slice(-3)).toEqual([
+    // Back on the recorded images without pulling or building, then checked.
+    expect(f.execs.slice(-4)).toEqual([
       '101: docker tag sha256:aaaaaaaaaaaa1111 example/app:latest',
       '101: docker tag bbbbbbbbbbbb2222 example/db:16',
-      `101: ${base} up -d`,
+      `101: ${base} up -d --pull never --no-build`,
+      `101: ${base} images --format json`,
     ]);
+  });
+
+  test('undo fails when the containers are not back on the recorded images', async () => {
+    const f = setup(false);
+    const newer = images.replace('bbbbbbbbbbbb2222', 'dddddddddddd4444');
+    f.replies.set(`${base} images --format json`, (count) => ({ stdout: count === 1 ? images : newer }));
+    const planned = await updateContainers.plan(f.ctx, 'pve:qemu:101', { project: 'media' });
+    await expect(runSteps(f.ctx, planned.steps)).rejects.toThrow('Not on the old images: example/db:16');
   });
 
   test('unknown project is a blocker; invalid names are refused', async () => {
@@ -173,6 +187,8 @@ describe('run-command', () => {
     });
     expect(planned.plan.risk).toBe('data');
     expect(planned.plan.params).toEqual({ hosts: ['pve:qemu:101', 'pve:qemu:102'], command: cmd });
+    // Every host it touches, so the engine locks them all.
+    expect(planned.hosts).toEqual(['pve:qemu:101', 'pve:qemu:102']);
     expect(planned.plan.steps).toEqual([
       { label: 'Run on guest-101', where: 'guest', command: `sh -c 'uptime && df -h / | tail -1 # it'\\''s fine'` },
       { label: 'Run on guest-102', where: 'guest', command: `sh -c 'uptime && df -h / | tail -1 # it'\\''s fine'` },

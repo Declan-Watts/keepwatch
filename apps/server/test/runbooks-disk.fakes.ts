@@ -54,8 +54,8 @@ export function fake(hosts: HostDetail[], services: ServiceSummary[] = []): Fake
     snapshot: async (t, name, description) => upid(`snapshot ${name} "${description}"`, t),
     rollback: async (t, name) => upid(`rollback ${name}`, t),
     deleteSnapshot: async (t, name) => upid(`delete ${name}`, t),
-    resizeDisk: async (t, disk, size) => {
-      writes.push(`resize ${t.vmid} ${disk} ${size}`);
+    resizeDisk: async (t, disk, size, expectBytes) => {
+      writes.push(`resize ${t.vmid} ${disk} ${size} expect ${expectBytes}`);
     },
     setConfig: async (t, changes) => {
       writes.push(`config ${t.vmid} ${JSON.stringify(changes)}`);

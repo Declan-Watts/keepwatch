@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test';
-import type { HostDetail } from '@keepwatch/shared';
-import { ActionEngine, ActionError } from '../src/actions/engine';
-import type { ExecStep, GuestExec, ProxmoxWriter, RunbookImpl } from '../src/actions/types';
+import type { HostDetail, LogLine, RunbookId } from '@keepwatch/shared';
+import { ActionEngine, ActionError, redact } from '../src/actions/engine';
+import {
+  type ExecStep,
+  type GuestExec,
+  type ProxmoxWriter,
+  type RunbookImpl,
+  UnknownStateError,
+} from '../src/actions/types';
 import { parseConfig } from '../src/config';
 
 const hosts: HostDetail[] = [
@@ -10,7 +16,7 @@ const hosts: HostDetail[] = [
   { id: 'pve:lxc:702', name: 'beta', kind: 'lxc', status: 'ok', parentId: 'pve:node:orbit', vmid: 702 },
 ];
 
-function fakeProxmox(calls: string[]): ProxmoxWriter {
+function fakeProxmox(calls: string[], tasks: { ok: boolean }): ProxmoxWriter {
   const task = (what: string) => async () => {
     calls.push(what);
     return 'UPID:orbit:fake';
@@ -37,13 +43,14 @@ function fakeProxmox(calls: string[]): ProxmoxWriter {
     setConfig: async () => {
       calls.push('config');
     },
-    waitTask: async () => ({ ok: true, exit: 'OK' }),
+    waitTask: async () => (tasks.ok ? { ok: true, exit: 'OK' } : { ok: false, exit: 'snapshot failed' }),
   };
 }
 
 const guest: GuestExec = { available: async () => false, run: () => Promise.reject(new Error('no exec')) };
 
-function setup(options: { enabled?: boolean; mode?: 'live' | 'demo' } = {}) {
+function setup(options: { enabled?: boolean; mode?: 'live' | 'demo'; id?: RunbookId; drainMs?: number } = {}) {
+  const id = options.id ?? 'grow-disk';
   const config = parseConfig(`
     mode: ${options.mode ?? 'live'}
     actions:
@@ -51,14 +58,16 @@ function setup(options: { enabled?: boolean; mode?: 'live' | 'demo' } = {}) {
       plan_ttl: 30m
   `);
   const calls: string[] = [];
+  const tasks = { ok: true };
+  const audited: LogLine[] = [];
   let changed = 0;
   const clock = { now: new Date('2026-12-11T09:00:00Z') };
-  const runbook: RunbookImpl & { steps: () => ExecStep[] } = {
-    id: 'snapshot',
+  const runbook: RunbookImpl & { steps: () => ExecStep[]; hosts?: string[] } = {
+    id,
     steps: () => [],
     describe: () => ({
-      id: 'snapshot',
-      name: 'Snapshot',
+      id,
+      name: 'Grow disk',
       icon: 'camera',
       why: 'Test runbook',
       risk: 'none',
@@ -66,10 +75,11 @@ function setup(options: { enabled?: boolean; mode?: 'live' | 'demo' } = {}) {
       params: [],
       snapshot: true,
     }),
-    async plan(_ctx, hostId) {
+    async plan(_ctx, hostId, params) {
       return {
-        plan: { runbookId: 'snapshot', hostId, params: {}, steps: [], risk: 'none', snapshot: true },
+        plan: { runbookId: id, hostId, params, steps: [], risk: 'none', snapshot: true },
         steps: runbook.steps(),
+        hosts: runbook.hosts,
         result: async () => 'All good',
       };
     },
@@ -85,12 +95,43 @@ function setup(options: { enabled?: boolean; mode?: 'live' | 'demo' } = {}) {
       changed: () => {
         changed++;
       },
+      audit: (line) => audited.push(line),
     },
-    { proxmox: fakeProxmox(calls), guest, runbooks: [runbook], now: () => clock.now, demoStepMs: 5 },
+    {
+      proxmox: fakeProxmox(calls, tasks),
+      guest,
+      runbooks: [runbook],
+      now: () => clock.now,
+      demoStepMs: 5,
+      drainMs: options.drainMs,
+    },
   );
-  const plan = (hostId = 'pve:qemu:701') => engine.plan({ runbookId: 'snapshot', hostId, params: {} });
-  return { engine, calls, clock, runbook, plan, changes: () => changed };
+  /** The owner's own plan, as `POST /api/actions/plan` makes it. */
+  const plan = (hostId = 'pve:qemu:701') => engine.plan({ runbookId: id, hostId, params: {} }, 'owner');
+  return { engine, calls, clock, runbook, plan, tasks, audited, changes: () => changed };
 }
+
+/** A step that takes a `kw-` snapshot and waits for its task, as the runbooks do. */
+const snapshotStep = (name = 'kw-test'): ExecStep => ({
+  label: 'Take snapshot',
+  where: 'hypervisor',
+  command: `snapshot ${name}`,
+  async run(ctx) {
+    const target = ctx.target('pve:qemu:701');
+    if (!target) throw new Error('no target');
+    const task = await ctx.proxmox.waitTask(target.node, await ctx.proxmox.snapshot(target, name, 'test'), 1000);
+    if (!task.ok) throw new Error('Snapshot failed');
+  },
+});
+
+/** A gate a step can wait on. */
+const gate = () => {
+  let open = () => {};
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+};
 
 const step = (label: string, calls: string[], options: { fail?: boolean; wait?: Promise<void> } = {}): ExecStep => ({
   label,
@@ -119,19 +160,7 @@ const status = async (promise: Promise<unknown>) => {
 
 test('owner run: plan shows every step, runs in order, keeps the snapshot for rollback', async () => {
   const { engine, calls, runbook, plan, changes } = setup();
-  runbook.steps = () => [
-    {
-      label: 'Take snapshot',
-      where: 'hypervisor',
-      command: 'snapshot kw-test',
-      async run(ctx) {
-        const target = ctx.target('pve:qemu:701');
-        if (!target) throw new Error('no target');
-        await ctx.proxmox.snapshot(target, 'kw-test', 'Keepwatch test');
-      },
-    },
-    step('Second', calls),
-  ];
+  runbook.steps = () => [snapshotStep(), step('Second', calls)];
   const planned = await plan();
   expect(planned.steps).toEqual([
     { label: 'Take snapshot', where: 'hypervisor', command: 'snapshot kw-test' },
@@ -155,12 +184,12 @@ test('owner run: plan shows every step, runs in order, keeps the snapshot for ro
   expect(engine.view().runs[0]?.id).toBe(run.id);
   expect(changes()).toBeGreaterThan(2);
   expect(engine.auditLines().map((l) => l.message)).toEqual([
-    'Snapshot on alpha: started by owner',
-    'Snapshot on alpha: done · All good',
+    'Grow disk on alpha: started by owner',
+    'Grow disk on alpha: done · All good',
   ]);
   // A plan runs once.
   expect(await status(engine.run(planned.id))).toBe(404);
-  engine.close();
+  await engine.close();
 });
 
 test('planning cannot change anything', async () => {
@@ -171,10 +200,10 @@ test('planning cannot change anything', async () => {
     if (target) await ctx.proxmox.stop(target);
     return original(ctx, hostId, params);
   };
-  expect(await status(engine.plan({ runbookId: 'snapshot', hostId: 'pve:qemu:701', params: {} }))).toBe(400);
-  expect(await status(engine.plan({ runbookId: 'grow-disk', hostId: 'pve:qemu:701', params: {} }))).toBe(404);
+  expect(await status(engine.plan({ runbookId: 'grow-disk', hostId: 'pve:qemu:701', params: {} }))).toBe(400);
+  expect(await status(engine.plan({ runbookId: 'free-space', hostId: 'pve:qemu:701', params: {} }))).toBe(404);
   expect(calls).toEqual([]);
-  engine.close();
+  await engine.close();
 });
 
 test('a failing step undoes finished steps in reverse', async () => {
@@ -194,7 +223,7 @@ test('a failing step undoes finished steps in reverse', async () => {
   const second = await engine.run((await plan()).id);
   await engine.idle();
   expect(engine.get(second.id)).toMatchObject({ status: 'failed', result: 'Failed at step 1' });
-  engine.close();
+  await engine.close();
 });
 
 test('disabled actions refuse to run (403) but still plan', async () => {
@@ -202,7 +231,7 @@ test('disabled actions refuse to run (403) but still plan', async () => {
   const planned = await plan();
   expect(await status(engine.run(planned.id))).toBe(403);
   expect(engine.view().enabled).toBe(false);
-  engine.close();
+  await engine.close();
 });
 
 test('expired, unknown and blocked plans never run (404/409)', async () => {
@@ -217,7 +246,7 @@ test('expired, unknown and blocked plans never run (404/409)', async () => {
     return { ...p, plan: { ...p.plan, blockers: ['Guest agent off'] } };
   };
   expect(await status(engine.run((await plan()).id))).toBe(409);
-  engine.close();
+  await engine.close();
 });
 
 test('assistant run waits for approval, then runs once approved', async () => {
@@ -242,9 +271,9 @@ test('assistant run waits for approval, then runs once approved', async () => {
   expect(calls).toEqual(['run A']);
   expect(await status(engine.decide(approval.id, 'approve'))).toBe(409);
   expect(engine.auditLines().map((l) => l.message)).toContain(
-    'Snapshot on alpha: requested by Desk client, awaiting approval',
+    'Grow disk on alpha: requested by Desk client, awaiting approval',
   );
-  engine.close();
+  await engine.close();
 });
 
 test('denied requests never run; unapproved requests expire with the plan', async () => {
@@ -263,7 +292,7 @@ test('denied requests never run; unapproved requests expire with the plan', asyn
   expect(engine.get(later.id)).toMatchObject({ status: 'cancelled', result: 'Approval expired' });
   expect(await status(engine.decide(expired?.id ?? '', 'approve'))).toBe(409);
   expect(calls).toEqual([]);
-  engine.close();
+  await engine.close();
 });
 
 test('cancel stops between steps and undoes', async () => {
@@ -282,7 +311,7 @@ test('cancel stops between steps and undoes', async () => {
   expect(engine.get(run.id)).toMatchObject({ status: 'cancelled', result: 'Cancelled by owner' });
   expect(engine.get(run.id)?.steps.map((s) => s.state)).toEqual(['done', 'done', 'skipped']);
   expect(await status(engine.cancel(run.id))).toBe(409);
-  engine.close();
+  await engine.close();
 });
 
 test('one run per host at a time', async () => {
@@ -306,28 +335,20 @@ test('one run per host at a time', async () => {
   await engine.idle();
   expect(await engine.decide(approval?.id ?? '', 'approve')).toMatchObject({ status: 'approved' });
   await engine.idle();
-  engine.close();
+  await engine.close();
 });
 
 test('rollback to the run snapshot inside the window; old kw- snapshots are swept', async () => {
   const { engine, calls, runbook, plan, clock } = setup();
-  runbook.steps = () => [
-    {
-      label: 'Take snapshot',
-      where: 'hypervisor',
-      async run(ctx) {
-        const target = ctx.target('pve:qemu:701');
-        if (target) await ctx.proxmox.snapshot(target, 'kw-test', 'Keepwatch test');
-      },
-    },
-  ];
+  runbook.steps = () => [snapshotStep()];
   const first = await engine.run((await plan()).id);
   await engine.idle();
   const rolling = await engine.rollback(first.id);
   expect(rolling.status).toBe('running');
   await engine.idle();
   expect(engine.get(first.id)).toMatchObject({ status: 'rolled-back', rollback: { available: false } });
-  expect(calls).toEqual(['snapshot kw-test', 'rollback kw-test']);
+  // alpha was running: a disk-only rollback stops it, so it is started again.
+  expect(calls).toEqual(['snapshot kw-test', 'rollback kw-test', 'start']);
   expect(await status(engine.rollback(first.id))).toBe(409);
 
   const second = await engine.run((await plan()).id);
@@ -338,12 +359,12 @@ test('rollback to the run snapshot inside the window; old kw- snapshots are swep
   expect(calls.at(-1)).toBe('delete kw-test');
   // At most hourly.
   expect(await engine.sweep()).toBe(0);
-  engine.close();
+  await engine.close();
 });
 
 test('demo mode simulates runs and approvals without touching anything', async () => {
   const { engine, calls } = setup({ mode: 'demo', enabled: false });
-  const planned = await engine.plan({ runbookId: 'free-space', hostId: 'devbox', params: {} });
+  const planned = await engine.plan({ runbookId: 'free-space', hostId: 'devbox', params: {} }, 'owner');
   expect(planned.steps.length).toBeGreaterThan(0);
   const run = await engine.run(planned.id);
   expect(run.status).toBe('running');
@@ -354,5 +375,159 @@ test('demo mode simulates runs and approvals without touching anything', async (
   expect(fixture).toBeDefined();
   expect((await engine.decide(fixture?.id ?? '', 'deny')).status).toBe('denied');
   expect(calls).toEqual([]);
-  engine.close();
+  await engine.close();
+});
+
+test('the owner only runs their own plans; assistant plans go through an Approval', async () => {
+  const { engine, calls, runbook } = setup();
+  runbook.steps = () => [step('A', calls)];
+  // engine.plan defaults to the assistant (MCP); only the owner's route passes 'owner'.
+  const assistantPlan = await engine.plan({ runbookId: 'grow-disk', hostId: 'pve:qemu:701', params: {} });
+  expect(await status(engine.run(assistantPlan.id, 'owner'))).toBe(403);
+  const run = await engine.run(assistantPlan.id, 'assistant', 'Desk client');
+  expect(run.status).toBe('awaiting-approval');
+  expect(calls).toEqual([]);
+  await engine.close();
+});
+
+test('every host a run touches is locked, for runs, approvals, rollback and the sweep', async () => {
+  const { engine, calls, runbook, plan, clock } = setup();
+  // An earlier run on beta left a snapshot that is due for the sweep.
+  runbook.steps = () => [snapshotStep()];
+  const old = await engine.run((await plan('pve:lxc:702')).id);
+  await engine.idle();
+  expect(engine.get(old.id)?.rollback?.available).toBe(true);
+
+  const slow = gate();
+  runbook.hosts = ['pve:lxc:702'];
+  runbook.steps = () => [step('Slow', calls, { wait: slow.promise })];
+  await engine.run((await plan()).id);
+  // beta is busy through the first run's extra host.
+  runbook.hosts = undefined;
+  runbook.steps = () => [step('Other', calls)];
+  expect(await status(engine.run((await plan('pve:lxc:702')).id))).toBe(409);
+  await engine.run((await plan('pve:lxc:702')).id, 'assistant', 'Desk client');
+  const approval = engine.approvals().find((a) => a.status === 'pending');
+  expect(await status(engine.decide(approval?.id ?? '', 'approve'))).toBe(409);
+  expect(await status(engine.rollback(old.id))).toBe(409);
+  clock.now = new Date('2026-12-14T10:00:00Z');
+  expect(await engine.sweep()).toBe(0);
+  expect(calls).not.toContain('delete kw-test');
+  slow.open();
+  await engine.idle();
+  await engine.close();
+});
+
+test('a snapshot is Keepwatch’s only once its task finished OK; the owner’s manual snapshots are never swept', async () => {
+  const failed = setup();
+  failed.tasks.ok = false;
+  failed.runbook.steps = () => [snapshotStep()];
+  const run = await failed.engine.run((await failed.plan()).id);
+  await failed.engine.idle();
+  expect(failed.engine.get(run.id)?.rollback).toBeUndefined();
+  failed.clock.now = new Date('2026-12-14T10:00:00Z');
+  failed.tasks.ok = true;
+  expect(await failed.engine.sweep()).toBe(0);
+  await failed.engine.close();
+
+  const manual = setup({ id: 'snapshot' });
+  manual.runbook.steps = () => [snapshotStep('kw-mine')];
+  const mine = await manual.engine.run((await manual.plan()).id);
+  await manual.engine.idle();
+  expect(manual.engine.get(mine.id)?.rollback).toMatchObject({ available: true, snapshot: 'kw-mine' });
+  manual.clock.now = new Date('2026-12-20T10:00:00Z');
+  expect(await manual.engine.sweep()).toBe(0);
+  expect(manual.calls).not.toContain('delete kw-mine');
+  await manual.engine.close();
+});
+
+test('a guest command in an unknown state fails the run, skips undo and keeps the host locked', async () => {
+  const { engine, calls, runbook, plan } = setup();
+  const settled = gate();
+  runbook.steps = () => [
+    step('A', calls),
+    {
+      label: 'Stuck',
+      where: 'guest',
+      run: () => Promise.reject(new UnknownStateError(settled.promise)),
+    },
+  ];
+  const run = await engine.run((await plan()).id);
+  await engine.idle();
+  expect(engine.get(run.id)).toMatchObject({ status: 'failed', result: 'State unknown: check the guest' });
+  expect(engine.get(run.id)?.steps[1]?.output).toContain('State unknown: check the guest');
+  expect(calls).toEqual(['run A']);
+  runbook.steps = () => [step('Next', calls)];
+  expect(await status(engine.run((await plan()).id))).toBe(409);
+  settled.open();
+  await Bun.sleep(1);
+  expect((await engine.run((await plan()).id)).status).toBe('running');
+  await engine.idle();
+  await engine.close();
+});
+
+test('close() cancels running actions and waits for their undo, bounded', async () => {
+  const { engine, calls, runbook, plan, audited } = setup();
+  const slow = gate();
+  runbook.steps = () => [step('A', calls), step('B', calls, { wait: slow.promise }), step('C', calls)];
+  await engine.run((await plan()).id);
+  await Bun.sleep(5);
+  const closing = engine.close();
+  expect(await status(engine.run((await plan()).id))).toBe(409);
+  slow.open();
+  await closing;
+  expect(calls).toEqual(['run A', 'run B', 'undo B', 'undo A']);
+  expect(audited.at(-1)?.message).toBe('Grow disk on alpha: cancelled · Cancelled by owner');
+
+  // An undo that never finishes doesn't hold shutdown forever.
+  const stuck = setup({ drainMs: 20 });
+  stuck.runbook.steps = () => [
+    { label: 'Hangs', where: 'guest', run: () => Bun.sleep(5), undo: () => new Promise<void>(() => {}) },
+    step('Waits', stuck.calls, { wait: new Promise<void>(() => {}) }),
+  ];
+  await stuck.engine.run((await stuck.plan()).id);
+  await Bun.sleep(10);
+  await stuck.engine.close();
+});
+
+test('credentials never reach the preview, the stored output or the audit log', async () => {
+  expect(redact('curl -H "Authorization: Bearer abc.def" https://x.example.test')).toBe(
+    'curl -H "Authorization: Bearer •••" https://x.example.test',
+  );
+  expect(redact('DB_PASSWORD=hunter2 api-key: k1 TOKEN="a b" ok=1')).toBe(
+    'DB_PASSWORD=••• api-key: ••• TOKEN=••• ok=1',
+  );
+  const { engine, runbook, audited } = setup();
+  const original = runbook.plan;
+  runbook.plan = async (ctx, hostId) => original(ctx, hostId, { command: 'deploy --token=s3cr3t' });
+  runbook.steps = () => [
+    {
+      label: 'Run it',
+      where: 'guest',
+      command: "sh -c 'deploy --token=s3cr3t'",
+      async run(ctx) {
+        ctx.log('login ok, password: s3cr3t');
+      },
+    },
+  ];
+  const planned = await engine.plan({ runbookId: 'grow-disk', hostId: 'pve:qemu:701', params: {} }, 'owner');
+  expect(planned.steps[0]?.command).toBe("sh -c 'deploy --token=•••'");
+  expect(planned.params).toEqual({ command: 'deploy --token=•••' });
+  const run = await engine.run(planned.id);
+  await engine.idle();
+  expect(engine.get(run.id)?.steps[0]?.output).toEqual(['login ok, password: •••']);
+  expect(JSON.stringify([engine.get(run.id), audited])).not.toContain('s3cr3t');
+  await engine.close();
+});
+
+test('plans keep the runbook’s cleaned params, not the raw input', async () => {
+  const { engine, runbook } = setup();
+  const original = runbook.plan;
+  runbook.plan = async (ctx, hostId) => original(ctx, hostId, { size: 1000 });
+  const planned = await engine.plan(
+    { runbookId: 'grow-disk', hostId: 'pve:qemu:701', params: { size: '1000', extra: 'x' } },
+    'owner',
+  );
+  expect(planned.params).toEqual({ size: 1000 });
+  await engine.close();
 });
