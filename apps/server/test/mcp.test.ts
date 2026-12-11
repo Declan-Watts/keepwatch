@@ -6,7 +6,7 @@ import { parseConfig } from '../src/config';
 import { createMcp } from '../src/mcp';
 import { Keepwatch } from '../src/store/snapshot';
 
-test('exposes exactly eight read-only MCP tools and calls hosts.get', async () => {
+test('exposes the MCP tools with honest annotations and calls hosts.get', async () => {
   const watch = new Keepwatch(parseConfig(''), { memory: true });
   const server = createMcp(watch);
   const client = new Client({ name: 'test-client', version: '1.0.0' });
@@ -16,6 +16,9 @@ test('exposes exactly eight read-only MCP tools and calls hosts.get', async () =
     await client.connect(ct);
     const { tools } = await client.listTools();
     expect(tools.map(({ name }) => name).sort()).toEqual([
+      'actions.list',
+      'actions.plan',
+      'actions.request',
       'apps.search',
       'backups.list',
       'collectors.status',
@@ -24,8 +27,22 @@ test('exposes exactly eight read-only MCP tools and calls hosts.get', async () =
       'hosts.list',
       'metrics.query',
       'monitors.list',
+      'notes.add',
+      'vm.snapshot',
+      'vm.start',
+      'vm.stop',
     ]);
-    expect(tools.every(({ annotations }) => annotations?.readOnlyHint)).toBe(true);
+    const hints = Object.fromEntries(
+      tools.map(({ name, annotations }) => [name, [annotations?.readOnlyHint, annotations?.destructiveHint]]),
+    );
+    for (const name of ['hosts.list', 'hosts.get', 'metrics.query', 'actions.list', 'actions.plan']) {
+      expect(hints[name]).toEqual([true, false]);
+    }
+    expect(hints['notes.add']).toEqual([false, false]);
+    expect(hints['vm.start']).toEqual([false, false]);
+    expect(hints['vm.snapshot']).toEqual([false, false]);
+    expect(hints['vm.stop']).toEqual([false, true]);
+    expect(hints['actions.request']).toEqual([false, true]);
     const host = watch.read().hosts.find(({ kind }) => kind === 'hypervisor');
     if (!host) throw new Error('Missing synthetic hypervisor');
     const result = await client.callTool({ name: 'hosts.get', arguments: { id: host.id } });

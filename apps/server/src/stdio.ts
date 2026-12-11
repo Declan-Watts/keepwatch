@@ -1,4 +1,6 @@
+import { join } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { Assistant } from './assistant';
 import { loadConfig } from './config';
 import { createMcp } from './mcp';
 import { Keepwatch } from './store/snapshot';
@@ -11,11 +13,14 @@ async function main() {
     return;
   }
   const watch = new Keepwatch(config);
-  const server = createMcp(watch);
+  // Same assistant.db as the web server (WAL), so the owner's switches and the call log are shared.
+  const dataDir = config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir;
+  const assistant = new Assistant(config, { dataDir });
+  const server = createMcp(watch, { assistant, client: 'stdio' });
   const transport = new StdioServerTransport();
   let closing: Promise<void> | undefined;
   const close = () => {
-    closing ??= watch.close();
+    closing ??= watch.close().finally(() => assistant.close());
     return closing;
   };
   // Stdio uses stdout for MCP messages. Diagnostics always go to stderr.
