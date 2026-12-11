@@ -1,0 +1,61 @@
+/**
+ * Agent config: `keepwatch-agent.yaml` (path in KEEPWATCH_AGENT_CONFIG) and/or env. Env wins.
+ *
+ *   url: https://keepwatch.example.test   # KEEPWATCH_URL
+ *   host_id: web-01                       # KEEPWATCH_HOST_ID
+ *   token_file: /etc/keepwatch/agent.token # or KEEPWATCH_AGENT_TOKEN
+ *   interval: 60s
+ */
+import { readFileSync } from 'node:fs';
+
+export interface AgentConfig {
+  url: string;
+  hostId: string;
+  token: string;
+  intervalSeconds: number;
+}
+
+type Env = Record<string, string | undefined>;
+type Read = (file: string) => string | undefined;
+
+const readText: Read = (file) => {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw new Error(`Cannot read ${file}`);
+  }
+};
+
+function seconds(value: unknown) {
+  if (value === undefined) return 60;
+  const match = /^(\d+)\s*([smh]?)$/.exec(String(value).trim());
+  const n = match ? Number(match[1]) * ({ s: 1, m: 60, h: 3600 }[match[2] || 's'] ?? 1) : Number.NaN;
+  if (!Number.isInteger(n) || n < 10 || n > 86_400) throw new Error('Use an interval from 10s to 24h.');
+  return n;
+}
+
+const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+
+export function loadConfig(env: Env = process.env, read: Read = readText): AgentConfig {
+  const file = env.KEEPWATCH_AGENT_CONFIG ?? './keepwatch-agent.yaml';
+  const source = read(file);
+  const parsed: unknown = source ? Bun.YAML.parse(source) : {};
+  const yaml = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
+
+  const url = text(env.KEEPWATCH_URL) ?? text(yaml.url);
+  const parsedUrl = url ? URL.parse(url) : null;
+  if (!parsedUrl || !/^https?:$/.test(parsedUrl.protocol) || parsedUrl.username || parsedUrl.password)
+    throw new Error('Set KEEPWATCH_URL (or url) to the Keepwatch server, e.g. https://keepwatch.example.test.');
+
+  const hostId = text(env.KEEPWATCH_HOST_ID) ?? text(yaml.host_id);
+  if (!hostId || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(hostId))
+    throw new Error('Set KEEPWATCH_HOST_ID (or host_id) to the host id the token was made for.');
+
+  const tokenFile = text(yaml.token_file);
+  const token = text(env.KEEPWATCH_AGENT_TOKEN) ?? (tokenFile ? text(read(tokenFile)) : text(yaml.token));
+  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token))
+    throw new Error('Set KEEPWATCH_AGENT_TOKEN (or token_file) to the token from `cli.ts agent-token add`.');
+
+  return { url: parsedUrl.href.replace(/\/+$/, ''), hostId, token, intervalSeconds: seconds(yaml.interval) };
+}

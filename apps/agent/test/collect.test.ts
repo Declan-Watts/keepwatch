@@ -1,0 +1,139 @@
+import { expect, test } from 'bun:test';
+import { collect } from '../src/collect';
+import { loadConfig } from '../src/config';
+import { send } from '../src/index';
+import { fitReport } from '../src/report';
+import { commandRunner } from '../src/run';
+import { fakeRun, fullOutputs, iptablesOut } from './fakes';
+
+const options = {
+  hostId: 'web-01',
+  hostname: 'web-01.example.test',
+  intervalSeconds: 60,
+  since: new Date('2026-10-15T10:00:00Z'),
+  now: new Date('2026-10-15T11:00:00Z'),
+};
+const token = 'A'.repeat(43);
+
+test('collect reads every source and only runs read-only commands', async () => {
+  const calls: string[][] = [];
+  const report = await collect(fakeRun(fullOutputs, calls), options);
+  expect(report).toMatchObject({
+    hostId: 'web-01',
+    at: '2026-10-15T11:00:00.000Z',
+    agent: '0.1.0',
+    intervalSeconds: 60,
+  });
+  expect(report.containers).toHaveLength(4);
+  expect(report.listening?.find((l) => l.port === 22)?.peers).toEqual(['192.0.2.10']);
+  expect(report.firewall?.backend).toBe('nft');
+  expect(report.journal).toHaveLength(3);
+  expect(report.disks?.map((d) => d.device)).toEqual(['/dev/sda', '/dev/nvme0']);
+  expect(report.skipped).toBeUndefined();
+  expect([...new Set(calls.map((argv) => argv[0]))].sort()).toEqual(['docker', 'journalctl', 'nft', 'smartctl', 'ss']);
+  for (const argv of calls) expect(argv.join(' ')).not.toMatch(/\b(rm|kill|stop|restart|delete|-F|--flush|-D)\b/);
+});
+
+test('missing tools are skipped with a reason; iptables is the firewall fallback', async () => {
+  const report = await collect(
+    fakeRun({
+      'ss -H -t -u': { ok: false, reason: 'timed out' },
+      nft: { ok: true, code: 1, stdout: '' },
+      'iptables-save': { ok: true, code: 0, stdout: iptablesOut },
+      journalctl: { ok: true, code: 1, stdout: '' },
+    }),
+    options,
+  );
+  expect(report.firewall?.backend).toBe('iptables');
+  expect(report.containers).toBeUndefined();
+  expect(report.skipped).toEqual([
+    { source: 'sockets', reason: 'timed out' },
+    { source: 'docker', reason: 'not installed' },
+    { source: 'journal', reason: 'exit 1' },
+    { source: 'smart', reason: 'not installed' },
+  ]);
+});
+
+test('fitReport drops the oldest journal lines first, then halves the longest list', () => {
+  const line = (i: number) => ({ id: `${i}`, time: '2026-10-15T11:00:00.000Z', priority: 4, message: 'x'.repeat(400) });
+  const report = {
+    hostId: 'web-01',
+    at: '2026-10-15T11:00:00.000Z',
+    agent: '0.1.0',
+    intervalSeconds: 60,
+    journal: Array.from({ length: 200 }, (_, i) => line(i)),
+    listening: Array.from({ length: 4000 }, (_, i) => ({
+      protocol: 'tcp' as const,
+      port: (i % 65535) + 1,
+      process: 'proc-name-long',
+      loopback: false,
+    })),
+  };
+  const fitted = fitReport(report, 64 * 1024);
+  expect(JSON.stringify(fitted).length).toBeLessThanOrEqual(64 * 1024);
+  expect(fitted.journal).toEqual([]);
+  expect(fitted.listening?.[0]?.port).toBe(1);
+  const small = fitReport({ ...report, listening: [] }, 64 * 1024);
+  expect(small.journal?.at(-1)?.id).toBe('199');
+});
+
+test('config from env and yaml; env wins; token file; bad values rejected', () => {
+  const files: Record<string, string> = {
+    './keepwatch-agent.yaml':
+      'url: https://keepwatch.example.test/\nhost_id: nas-01\ntoken_file: /etc/kw/token\ninterval: 2m\n',
+    '/etc/kw/token': `${token}\n`,
+  };
+  const read = (file: string) => files[file];
+  expect(loadConfig({}, read)).toEqual({
+    url: 'https://keepwatch.example.test',
+    hostId: 'nas-01',
+    token,
+    intervalSeconds: 120,
+  });
+  expect(loadConfig({ KEEPWATCH_HOST_ID: 'web-01', KEEPWATCH_URL: 'http://192.0.2.5:8762' }, read)).toMatchObject({
+    hostId: 'web-01',
+    url: 'http://192.0.2.5:8762',
+  });
+  const env = {
+    KEEPWATCH_URL: 'https://keepwatch.example.test',
+    KEEPWATCH_HOST_ID: 'web-01',
+    KEEPWATCH_AGENT_TOKEN: token,
+  };
+  expect(loadConfig(env, () => undefined).intervalSeconds).toBe(60);
+  expect(() =>
+    loadConfig({ ...env, KEEPWATCH_URL: 'https://user:pw@keepwatch.example.test' }, () => undefined),
+  ).toThrow();
+  expect(() => loadConfig({ ...env, KEEPWATCH_AGENT_TOKEN: 'short' }, () => undefined)).toThrow();
+  expect(() => loadConfig({ ...env, KEEPWATCH_HOST_ID: '../x' }, () => undefined)).toThrow();
+  expect(() => loadConfig(env, () => 'interval: 5s')).toThrow('10s to 24h');
+});
+
+test('send posts JSON with the bearer token to /api/agent/report and never follows redirects', async () => {
+  const seen: { url: string; init?: RequestInit }[] = [];
+  const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+    seen.push({ url: String(url), init });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  const config = { url: 'https://keepwatch.example.test', hostId: 'web-01', token, intervalSeconds: 60 };
+  const report = { hostId: 'web-01', at: '2026-10-15T11:00:00.000Z', agent: '0.1.0', intervalSeconds: 60 };
+  expect(await send(config, report, fetcher)).toBe(204);
+  expect(seen[0]?.url).toBe('https://keepwatch.example.test/api/agent/report');
+  expect(seen[0]?.init?.redirect).toBe('error');
+  expect(new Headers(seen[0]?.init?.headers).get('authorization')).toBe(`Bearer ${token}`);
+});
+
+test('command runner: missing tool, minimal env, output cap', async () => {
+  const run = commandRunner(5000, 64);
+  expect(await run(['keepwatch-no-such-tool-xyz'])).toEqual({ ok: false, reason: 'not installed' });
+  const env = await commandRunner()(['env']);
+  expect(
+    env.ok &&
+      env.stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => l.split('=')[0])
+        .sort(),
+  ).toEqual(['LANG', 'LC_ALL', 'PATH']);
+  expect(await run(['seq', '1', '1000'])).toEqual({ ok: false, reason: 'output too large' });
+  expect(await commandRunner(50)(['sleep', '2'])).toEqual({ ok: false, reason: 'timed out' });
+});
