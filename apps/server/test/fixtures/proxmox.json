@@ -1,0 +1,159 @@
+{
+  "/nodes": [
+    {
+      "node": "orbit-test",
+      "status": "online",
+      "ip": "192.0.2.40"
+    }
+  ],
+  "/nodes/orbit-test/status": {
+    "cpu": 0.25,
+    "memory": {
+      "used": 4294967296,
+      "total": 8589934592
+    },
+    "rootfs": {
+      "used": 100,
+      "total": 400
+    },
+    "uptime": 9000,
+    "cpuinfo": {
+      "model": "Synthetic Processor"
+    }
+  },
+  "/nodes/orbit-test/storage": [
+    {
+      "storage": "archive-test",
+      "type": "pbs",
+      "used": 960,
+      "total": 1000,
+      "active": 1,
+      "shared": 1,
+      "content": "backup"
+    }
+  ],
+  "/nodes/orbit-test/qemu": [
+    {
+      "vmid": 701,
+      "status": "running",
+      "name": "comet-test"
+    }
+  ],
+  "/nodes/orbit-test/qemu/701/status/current": {
+    "status": "running",
+    "cpu": 0.12,
+    "mem": 1073741824,
+    "maxmem": 8589934592,
+    "uptime": 900,
+    "disk": 0,
+    "maxdisk": 107374182400
+  },
+  "/nodes/orbit-test/qemu/701/config": {
+    "ostype": "l26",
+    "ipconfig0": "ip=192.0.2.71/24,gw=192.0.2.1",
+    "tags": "lab;demo"
+  },
+  "/nodes/orbit-test/qemu/701/pending": [
+    {
+      "key": "memory",
+      "value": 6144,
+      "pending": 8192
+    },
+    {
+      "key": "cipassword",
+      "pending": "fixture-placeholder"
+    }
+  ],
+  "/nodes/orbit-test/qemu/701/snapshot": [
+    {
+      "name": "current"
+    },
+    {
+      "name": "before-test",
+      "snaptime": 1792031400,
+      "description": "Synthetic checkpoint"
+    }
+  ],
+  "/nodes/orbit-test/lxc": [
+    {
+      "vmid": 702,
+      "status": "stopped",
+      "name": "meteor-test"
+    }
+  ],
+  "/nodes/orbit-test/lxc/702/status/current": {
+    "status": "stopped",
+    "disk": 120,
+    "maxdisk": 800
+  },
+  "/nodes/orbit-test/lxc/702/config": {
+    "hostname": "meteor-test",
+    "net0": "name=eth0,ip=192.0.2.72/24",
+    "ostype": "debian"
+  },
+  "/nodes/orbit-test/lxc/702/pending": [],
+  "/nodes/orbit-test/lxc/702/snapshot": [],
+  "/nodes/orbit-test/rrddata?timeframe=month": [
+    {
+      "time": 1791975600,
+      "cpu": 0.31
+    }
+  ],
+  "/nodes/orbit-test/rrddata?timeframe=day": [
+    {
+      "time": 1792058400,
+      "cpu": 0.27,
+      "memused": 2,
+      "memtotal": 4,
+      "rootused": 25,
+      "roottotal": 100
+    },
+    {
+      "time": 1792058460,
+      "cpu": 0.13
+    }
+  ],
+  "/nodes/orbit-test/tasks?typefilter=vzdump&limit=50": [
+    {
+      "upid": "UPID:orbit-test:00000001:00000002:00000003:vzdump::demo@pve:",
+      "starttime": 1792031400,
+      "endtime": 1792031490,
+      "status": "OK"
+    }
+  ],
+  "/nodes/orbit-test/tasks/UPID%3Aorbit-test%3A00000001%3A00000002%3A00000003%3Avzdump%3A%3Ademo%40pve%3A/log?limit=10000": [
+    {
+      "n": 1,
+      "t": "INFO: starting new backup job: vzdump 701 --storage archive-test"
+    },
+    {
+      "n": 2,
+      "t": "INFO: Starting Backup of VM 701 (qemu)"
+    },
+    {
+      "n": 3,
+      "t": "INFO: Finished Backup of VM 701 (00:01:30)"
+    },
+    {
+      "n": 4,
+      "t": "TASK OK"
+    }
+  ],
+  "/cluster/backup": [
+    {
+      "id": "job-test",
+      "storage": "archive-test",
+      "schedule": "daily",
+      "enabled": 1,
+      "vmid": "701,702"
+    }
+  ],
+  "/nodes/orbit-test/storage/archive-test/content?content=backup": [
+    {
+      "vmid": 701,
+      "ctime": 1792031400,
+      "size": 12345678,
+      "content": "backup"
+    }
+  ]
+}

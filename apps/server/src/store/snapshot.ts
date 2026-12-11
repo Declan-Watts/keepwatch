@@ -1,0 +1,382 @@
+import { join } from 'node:path';
+import type { DemoSet } from '@keepwatch/fixtures';
+import type {
+  ApiRoutes,
+  App,
+  BackupsView,
+  CollectorStatus,
+  Drift,
+  HostDetail,
+  HostSummary,
+  KeepwatchEvent,
+  Monitor,
+  Series,
+} from '@keepwatch/shared';
+import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
+import { beszelCollector } from '../collectors/beszel';
+import { checksCollector } from '../collectors/checks';
+import { demoSnapshot } from '../collectors/demo';
+import { nginxCollector } from '../collectors/nginx';
+import { proxmoxCollector } from '../collectors/proxmox';
+import { Scheduler } from '../collectors/scheduler';
+import type { Collection, Collector } from '../collectors/types';
+import type { AppInput, AppPatch, Config } from '../config';
+import { linearDrift, ruleFindings } from '../rules';
+import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
+import { History } from './db';
+
+type EventAreas = Extract<KeepwatchEvent, { type: 'snapshot' }>['changed'];
+const eventAreas: EventAreas = ['hosts', 'services', 'apps', 'monitors', 'backups', 'findings', 'collectors'];
+
+type Snapshot = {
+  overview: ApiRoutes['GET /api/overview'];
+  hosts: HostSummary[];
+  details: HostDetail[];
+  services: ApiRoutes['GET /api/services'];
+  apps: ApiRoutes['GET /api/apps'];
+  monitors: ApiRoutes['GET /api/monitors'];
+  backups: BackupsView;
+  findings: ApiRoutes['GET /api/findings'];
+  collectors: CollectorStatus[];
+};
+
+const hasValues = (series: Series) => series.values.some((value) => value !== null);
+const nonEmpty = (series: Series) => (hasValues(series) ? series : undefined);
+const hostUp = (host: HostSummary) => host.status !== 'down' && host.status !== 'unknown';
+const emptyBackup: BackupsView = { items: [], jobs: [], destinations: [] };
+
+function groups(hosts: HostSummary[]) {
+  const byId = new Map<string, { id: string; name: string; hostIds: string[] }>();
+  for (const host of hosts) {
+    const root = host.parentId && hosts.find(({ id }) => id === host.parentId);
+    const id = root ? root.id : host.kind === 'hypervisor' ? host.id : host.kind === 'nas' ? 'storage' : 'network';
+    const name = root
+      ? root.name
+      : host.kind === 'hypervisor'
+        ? host.name
+        : host.kind === 'nas'
+          ? 'Storage'
+          : 'Network';
+    const group = byId.get(id) ?? { id, name, hostIds: [] };
+    group.hostIds.push(host.id);
+    byId.set(id, group);
+  }
+  return [...byId.values()];
+}
+
+function summarize(detail: HostDetail): HostSummary {
+  const {
+    pools: _pools,
+    disks: _disks,
+    volumes: _volumes,
+    pending: _pending,
+    services: _services,
+    history: _history,
+    backups: _backups,
+    snapshots: _snapshots,
+    ...summary
+  } = detail;
+  return summary;
+}
+
+export class Keepwatch {
+  private readonly history: History;
+  private readonly scheduler: Scheduler;
+  private readonly collection = new Map<string, Collection>();
+  private readonly statuses = new Map<string, CollectorStatus>();
+  private readonly listeners = new Set<(event: KeepwatchEvent) => void>();
+  private readonly configured: App[];
+  private snapshot: Snapshot;
+  private set: DemoSet = 'typical';
+  private lastMaintenance = -Infinity;
+
+  constructor(
+    readonly config: Config,
+    option: { memory?: boolean } = {},
+  ) {
+    this.history = new History(
+      config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir,
+      option.memory,
+    );
+    this.configured = configApps(config.apps);
+    const enabled: Collector[] = [];
+    if (config.mode === 'live') {
+      const { proxmox, beszel, nginx, checks } = config.collectors;
+      if (proxmox.enabled) enabled.push(proxmoxCollector(proxmox, config.lab.timezone));
+      if (beszel.enabled) enabled.push(beszelCollector(beszel));
+      if (nginx.enabled) enabled.push(nginxCollector(nginx));
+      if (checks.enabled) enabled.push(checksCollector(checks, config.lab.timezone));
+      for (const [id, name, source] of [
+        ['proxmox', 'Proxmox', proxmox],
+        ['beszel', 'Beszel', beszel],
+        ['nginx', 'nginx', nginx],
+        ['checks', 'Uptime checks', checks],
+      ] as const) {
+        this.statuses.set(id, {
+          id,
+          name,
+          kind: id,
+          intervalSeconds: source.interval,
+          status: source.enabled ? 'warn' : 'disabled',
+          items: source.enabled ? 'Waiting for first collection' : undefined,
+        });
+      }
+      this.maintain(new Date(), false);
+    }
+    this.snapshot = this.build(new Date());
+    this.scheduler = new Scheduler(
+      enabled,
+      { hosts: () => this.snapshot.details, apps: () => this.snapshot.apps.apps },
+      (status, part) => this.record(status, part),
+    );
+  }
+
+  start() {
+    this.scheduler.start();
+  }
+
+  async close() {
+    await this.scheduler.stop();
+    this.listeners.clear();
+    this.history.close();
+  }
+
+  read() {
+    return this.snapshot;
+  }
+
+  host(id: string) {
+    return this.snapshot.details.find((host) => host.id === id);
+  }
+
+  subscribe(listener: (event: KeepwatchEvent) => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  switchDemo(set: DemoSet) {
+    if (this.config.mode !== 'demo') return false;
+    this.set = set;
+    this.publish(new Date());
+    return true;
+  }
+
+  addApp(input: AppInput) {
+    const app = makeApp(input);
+    this.history.saveApp(app);
+    this.publish(new Date());
+    return this.snapshot.apps.apps.find(({ id }) => id === app.id) ?? app;
+  }
+
+  patchApp(id: string, patch: AppPatch) {
+    if (!this.snapshot.apps.apps.some((app) => app.id === id)) return;
+    this.history.savePatch(id, patch);
+    this.publish(new Date());
+    return this.snapshot.apps.apps.find((app) => app.id === id);
+  }
+
+  accept(id: string) {
+    const existing = this.snapshot.apps.apps.find((app) => app.id === `accepted-${id}`);
+    if (existing) return existing;
+    const suggestion = this.snapshot.apps.suggestions.find((item) => item.id === id);
+    if (!suggestion) return;
+    const app = acceptSuggestion(suggestion);
+    this.history.saveApp(app);
+    this.publish(new Date());
+    return app;
+  }
+
+  ignore(id: string): boolean {
+    if (this.history.ignoredSuggestions().has(id)) return true;
+    if (!this.snapshot.apps.suggestions.some((item) => item.id === id)) return false;
+    this.history.ignoreSuggestion(id);
+    this.publish(new Date());
+    return true;
+  }
+
+  metrics(id: string, metric: string, stepSeconds: 60 | 3600 | 86400, samples: number): Series {
+    if (this.config.mode === 'live') return this.history.series(id, metric, stepSeconds, samples, epoch(new Date()));
+    const host = this.host(id);
+    const series =
+      stepSeconds === HOUR && metric === 'cpu'
+        ? host?.cpu24h
+        : stepSeconds === DAY && (metric === 'cpu' || metric === 'diskPct' || metric === 'memoryPct')
+          ? host?.history?.[metric]
+          : stepSeconds === HOUR && metric === 'latencyMs'
+            ? this.snapshot.monitors.monitors.find((monitor) => monitor.id === id)?.latency24h
+            : undefined;
+    const values = series?.values.slice(-samples) ?? [];
+    return { stepSeconds, values: [...Array.from({ length: samples - values.length }, () => null), ...values] };
+  }
+
+  private emit(event: KeepwatchEvent) {
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        this.listeners.delete(listener);
+      }
+    }
+  }
+
+  private record(status: CollectorStatus, part?: Collection) {
+    const now = new Date();
+    this.history.recordRun(status, epoch(now));
+    if (part) {
+      const { metrics, hourly, checkSamples, ...current } = part;
+      const previous = this.collection.get(status.id);
+      const merged = { ...previous, ...current };
+      const allMetrics = [...(metrics ?? [])];
+      if (part.hosts) {
+        const hosts = [...this.collection.entries()]
+          .filter(([id]) => id !== status.id)
+          .flatMap(([, data]) => data.hosts ?? [])
+          .concat(part.hosts);
+        allMetrics.push({ hostId: 'lab', metric: 'hostsUp', ts: epoch(now), value: hosts.filter(hostUp).length });
+      }
+      this.history.record(allMetrics, hourly ?? [], checkSamples ?? []);
+      this.maintain(now, Boolean(hourly?.length));
+      this.collection.set(status.id, merged);
+    }
+    const previous = this.statuses.get(status.id);
+    const next = { ...status, items: status.items ?? previous?.items };
+    this.statuses.set(status.id, next);
+    this.publish(now);
+    this.emit({ type: 'collector', at: now.toISOString(), status: next });
+  }
+
+  private maintain(now: Date, hasImport: boolean) {
+    const hour = bucket(epoch(now), HOUR);
+    if (hour === this.lastMaintenance && !hasImport) return;
+    const [oldestCheckDay] = recentDays(now, this.config.lab.timezone, 90);
+    this.history.maintain(epoch(now), oldestCheckDay ?? '');
+    this.lastMaintenance = hour;
+  }
+
+  private publish(now: Date) {
+    const before = this.snapshot;
+    const after = this.build(now);
+    const changed = eventAreas.filter((area) => {
+      if (area === 'hosts') return JSON.stringify(before.details) !== JSON.stringify(after.details);
+      return JSON.stringify(before[area]) !== JSON.stringify(after[area]);
+    });
+    this.snapshot = after;
+    if (changed.length) this.emit({ type: 'snapshot', at: now.toISOString(), changed });
+  }
+
+  private build(now: Date): Snapshot {
+    const generatedAt = now.toISOString();
+    const ignored = this.history.ignoredSuggestions();
+    if (this.config.mode === 'demo') {
+      const {
+        view,
+        details,
+        services,
+        apps: fixture,
+        suggestions,
+        monitors,
+        backups,
+        findings,
+        collectors,
+      } = demoSnapshot(this.set);
+      const apps = mergeApps(this.configured, fixture, this.history, []);
+      return {
+        overview: { ...view, generatedAt, findings },
+        hosts: view.hostSummaries,
+        details,
+        services,
+        apps: { apps, suggestions: visibleSuggestions(suggestions, apps, ignored, details, services) },
+        monitors: { monitors, drifts: view.drifts },
+        backups,
+        findings,
+        collectors,
+      };
+    }
+
+    const at = epoch(now);
+    const parts = [...this.collection.values()];
+    const services = parts.flatMap((part) => part.services ?? []);
+    const sources = [...new Map(parts.flatMap((part) => part.hosts ?? []).map((host) => [host.id, host])).values()];
+    const backups = this.collection.get('proxmox')?.backups ?? emptyBackup;
+    const checks = this.collection.get('checks')?.checks ?? [];
+    const apps = mergeApps(this.configured, [], this.history, checks);
+    const activeChecks = checks.filter(
+      (check) =>
+        !check.appId || apps.some((app) => app.id === check.appId && app.urls.some(({ url }) => url === check.target)),
+    );
+    const days = recentDays(now, this.config.lab.timezone, 90);
+    const monitors: Monitor[] = activeChecks.map(({ appId, certDays: _certDays, ...check }) => ({
+      ...check,
+      name: apps.find(({ id }) => id === appId)?.name ?? check.name,
+      ...this.history.checks(check.id, days),
+      latency24h: nonEmpty(this.history.series(check.id, 'latencyMs', HOUR, 24, at)),
+    }));
+    const details = sources.map(
+      (host): HostDetail => ({
+        ...host,
+        services: services.filter(({ hostId }) => host.id === hostId),
+        backups: backups.items.filter(({ hostId }) => host.id === hostId),
+        cpu24h: nonEmpty(this.history.series(host.id, 'cpu', HOUR, 24, at)),
+        history: {
+          cpu: nonEmpty(this.history.series(host.id, 'cpu', DAY, 30, at)),
+          memoryPct: nonEmpty(this.history.series(host.id, 'memoryPct', DAY, 30, at)),
+          diskPct: nonEmpty(this.history.series(host.id, 'diskPct', DAY, 30, at)),
+        },
+      }),
+    );
+    const hosts = details.map(summarize);
+    const drifts: Drift[] = [];
+    for (const host of details) {
+      if (!host.history?.diskPct) continue;
+      const drift = linearDrift(host.id, 'diskPct', 'Disk used', '%', host.history.diskPct, 95);
+      if (drift) drifts.push(drift);
+    }
+    for (const monitor of monitors) {
+      if (!monitor.hostId) continue;
+      const drift = linearDrift(
+        monitor.hostId,
+        `${monitor.id}:latencyMs`,
+        `${monitor.name} latency`,
+        ' ms',
+        this.history.series(monitor.id, 'latencyMs', DAY, 30, at),
+      );
+      if (drift) drifts.push(drift);
+    }
+    const collected = [...this.statuses.values()].every(
+      ({ id, status }) => status === 'disabled' || this.collection.has(id),
+    );
+    const findings = this.history
+      .dateFindings(ruleFindings(details, monitors, backups.items), generatedAt, collected)
+      .sort((a, b) => ['crit', 'warn', 'info'].indexOf(a.severity) - ['crit', 'warn', 'info'].indexOf(b.severity));
+    const suggestions = visibleSuggestions(
+      parts.flatMap((part) => part.suggestions ?? []),
+      apps,
+      ignored,
+      details,
+      services,
+    );
+    return {
+      overview: {
+        mode: 'live',
+        generatedAt,
+        hosts: { up: hosts.filter(hostUp).length, total: hosts.length },
+        offsite: { covered: backups.items.filter(({ cloud }) => cloud).length, total: backups.items.length },
+        findings,
+        drifts,
+        groups: groups(hosts),
+        hostSummaries: hosts,
+        hosts24h: nonEmpty(this.history.series('lab', 'hostsUp', HOUR, 24, at)),
+      },
+      hosts,
+      details,
+      services,
+      apps: { apps, suggestions },
+      monitors: { monitors, drifts },
+      backups,
+      findings,
+      collectors: [...this.statuses.values()],
+    };
+  }
+}
