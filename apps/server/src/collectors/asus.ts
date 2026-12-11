@@ -45,9 +45,17 @@ const ipv4 = (value: unknown) => {
 
 const words = (text: string, count = 6) => text.split(/\s+/).filter(Boolean).slice(0, count).join(' ');
 
-/** Lenient appGet.cgi body parse: some firmware leaves trailing commas. */
+/** Stock firmware returns `uptime()` unquoted: `"uptime":Fri, 11 Dec 2026 06:20:00 +1300(86400 secs since boot)`. */
+const quoteUptime = (body: string) =>
+  body.replace(
+    /"uptime":\s*([^"{\n][^\n]*?\(\d+ secs since boot\))/,
+    (_m, v: string) => `"uptime":${JSON.stringify(v)}`,
+  );
+
+/** Lenient appGet.cgi body parse: some firmware leaves trailing commas or an unquoted uptime. */
 export function parseAppGet(body: string): RecordData | undefined {
-  for (const candidate of [body, body.replace(/,(\s*[}\]])/g, '$1')]) {
+  const quoted = quoteUptime(body);
+  for (const candidate of [body, quoted, quoted.replace(/,(\s*[}\]])/g, '$1')]) {
     try {
       const parsed = record.safeParse(JSON.parse(candidate));
       if (parsed.success) return parsed.data;
