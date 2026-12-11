@@ -1,0 +1,7 @@
+# Keepwatch outside probe. Wrangler picks the account from your login; no account id lives here.
+name = "keepwatch-probe"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# Secret, set with: bunx wrangler secret put PROBE_SECRET

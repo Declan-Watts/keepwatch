@@ -1,0 +1,247 @@
+/**
+ * Keepwatch API contract, phases 3–4: actions (runbooks with approval), cloud backup, the assistant (MCP clients,
+ * tools, calls, approvals) and agents (runs, bots, secrets as names and metadata only). Same conventions as types.ts.
+ *
+ * Safety model: nothing changes the lab without a plan the owner can read and an explicit approval. The owner's own
+ * clicks approve their own plan; anything the assistant (MCP) or a schedule requests waits as an Approval.
+ */
+import type { PendingChange, Series } from './types';
+
+/* -------------------------------------------------------------- runbooks */
+
+export type RunbookId =
+  | 'apply-pending'
+  | 'grow-disk'
+  | 'free-space'
+  | 'update-containers'
+  | 'restart-container'
+  | 'run-command'
+  | 'power-schedule'
+  | 'start-guest'
+  | 'stop-guest'
+  | 'snapshot'
+  | 'cloud-backup';
+
+export interface RunbookParam {
+  key: string;
+  /** 1–3 words. */
+  label: string;
+  kind: 'number' | 'size' | 'select' | 'hosts' | 'container' | 'text' | 'time';
+  required?: boolean;
+  default?: string | number;
+  options?: { value: string; label: string }[];
+  /** For size/number: unit shown next to the field ("GB"). */
+  unit?: string;
+  min?: number;
+  max?: number;
+}
+
+export interface Runbook {
+  id: RunbookId;
+  name: string;
+  /** Glyph key for the tile. */
+  icon: string;
+  /** ≤ 4 words: why Proxmox alone can't do it. */
+  why: string;
+  risk: 'none' | 'low' | 'downtime' | 'data';
+  /** Hosts it can run on right now. */
+  targets: string[];
+  params: RunbookParam[];
+  /** True when the runbook takes a snapshot first and can roll back. */
+  snapshot: boolean;
+  /** Set when disabled for this lab, with a short reason ("No guest agent"). */
+  unavailable?: string;
+}
+
+export interface PlanStep {
+  /** ≤ 6 words. */
+  label: string;
+  /** What will actually run (shown in the preview, mono). Never contains secrets. */
+  command?: string;
+  where: 'hypervisor' | 'guest' | 'nas' | 'router' | 'keepwatch';
+}
+
+export interface ActionPlan {
+  id: string;
+  runbookId: RunbookId;
+  hostId: string;
+  params: Record<string, string | number | string[]>;
+  steps: PlanStep[];
+  /** Dry-run findings ("12 unused preview volumes · 28.4 GB"). */
+  dryRun?: { label: string; count?: number; bytes?: number }[];
+  risk: Runbook['risk'];
+  /** Seconds, rough. */
+  estimate?: number;
+  snapshot: boolean;
+  /** Plans expire so a stale preview can't be approved later. */
+  expiresAt: string;
+  /** Problems that block running ("Guest agent off"). */
+  blockers?: string[];
+}
+
+export type RunStatus = 'awaiting-approval' | 'running' | 'done' | 'failed' | 'rolled-back' | 'denied' | 'cancelled';
+
+export interface RunStep {
+  label: string;
+  state: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+  startedAt?: string;
+  finishedAt?: string;
+  /** Last lines of output, trimmed. */
+  output?: string[];
+}
+
+export interface ActionRun {
+  id: string;
+  planId: string;
+  runbookId: RunbookId;
+  hostId: string;
+  status: RunStatus;
+  requestedBy: 'owner' | 'assistant' | 'schedule';
+  /** MCP client name when requestedBy = assistant. */
+  client?: string;
+  createdAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  steps: RunStep[];
+  /** 0..1 */
+  progress: number;
+  /** ≤ 6 words ("41 GB freed", "750 → 1000 GB"). */
+  result?: string;
+  rollback?: { available: boolean; until?: string; snapshot?: string };
+}
+
+export interface ActionsView {
+  runbooks: Runbook[];
+  pending: PendingChange[];
+  runs: ActionRun[];
+  /** Whether this Keepwatch is allowed to change anything at all (config `actions.enabled`). */
+  enabled: boolean;
+}
+
+/* ----------------------------------------------------------- approvals */
+
+export interface Approval {
+  id: string;
+  kind: 'action' | 'mcp-tool';
+  status: 'pending' | 'approved' | 'denied' | 'expired';
+  requestedBy: { by: 'assistant' | 'schedule'; client?: string; at: string };
+  /** For MCP tools: tool name + short args summary. */
+  tool?: string;
+  args?: string;
+  /** For actions: the plan to run once approved. */
+  plan?: ActionPlan;
+  runId?: string;
+  decidedAt?: string;
+  expiresAt: string;
+}
+
+/* ------------------------------------------------------------ assistant */
+
+export interface McpClient {
+  name: string;
+  transport: 'stdio' | 'http';
+  connectedSince?: string;
+  lastCallAt?: string;
+  calls24h: number;
+}
+
+export interface McpTool {
+  name: string;
+  mode: 'read' | 'write';
+  enabled: boolean;
+  /** Write tools always need approval; read tools never do. */
+  needsApproval: boolean;
+  calls24h: number;
+}
+
+export interface McpCall {
+  id: string;
+  at: string;
+  client: string;
+  tool: string;
+  /** Short, redacted summary of the arguments. */
+  args: string;
+  durationMs?: number;
+  result: 'ok' | 'error' | 'denied' | 'waiting';
+}
+
+export interface AssistantNote {
+  id: string;
+  at: string;
+  /** ≤ 12 words. */
+  text: string;
+  basedOn: string[];
+  client?: string;
+}
+
+export interface AssistantView {
+  notes: AssistantNote[];
+  clients: McpClient[];
+  tools: McpTool[];
+  calls: McpCall[];
+  approvals: Approval[];
+}
+
+/* --------------------------------------------------------------- agents */
+
+export interface AgentRun {
+  id: string;
+  agent: string;
+  model?: string;
+  trigger: 'manual' | 'delegated' | 'schedule' | 'webhook';
+  status: 'running' | 'done' | 'failed';
+  startedAt: string;
+  durationSeconds?: number;
+  toolCalls?: number;
+  /** Repo or project it worked in, when known. */
+  project?: string;
+}
+
+export interface Bot {
+  name: string;
+  /** Human schedule ("daily 20:00"). */
+  every: string;
+  last: 'ok' | 'failed' | 'never';
+  next?: string;
+}
+
+/** A secret's NAME and metadata. Keepwatch never reads, stores or returns secret values. */
+export interface SecretMeta {
+  name: string;
+  store: 'env file' | 'keychain' | 'file' | 'vault' | 'other';
+  scope?: string;
+  usedBy: string[];
+  lastUsed?: string;
+  ageDays?: number;
+  flags: ('old' | 'unused' | 'wide')[];
+}
+
+export interface AgentsView {
+  runs: AgentRun[];
+  /** Runs started per hour over the last 24 h. */
+  activity: Series;
+  bots: Bot[];
+  secrets: SecretMeta[];
+}
+
+/* ------------------------------------------------------------------ api */
+
+export interface ActionRoutes {
+  'GET /api/actions': ActionsView;
+  /** Body: { runbookId, hostId, params }. Builds a plan (incl. dry run); changes nothing. */
+  'POST /api/actions/plan': ActionPlan;
+  /** Body: { planId }. The owner approves their own plan by calling this. */
+  'POST /api/actions/run': ActionRun;
+  'GET /api/actions/runs/:id': ActionRun;
+  'POST /api/actions/runs/:id/rollback': ActionRun;
+  'POST /api/actions/runs/:id/cancel': ActionRun;
+  'GET /api/approvals': Approval[];
+  /** Body: { decision: 'approve' | 'deny' }. */
+  'POST /api/approvals/:id': Approval;
+  /** Body: { enabled }. Turning cloud backup on/off for one item (owner action, plans + runs). */
+  'POST /api/backups/:id/cloud': ActionRun;
+  'GET /api/assistant': AssistantView;
+  /** Body: { enabled }. */
+  'PATCH /api/assistant/tools/:name': McpTool;
+  'GET /api/agents': AgentsView;
+}

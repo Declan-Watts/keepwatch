@@ -10,6 +10,10 @@
         "typescript": "^5.7.0",
       },
     },
+    "apps/probe-worker": {
+      "name": "@keepwatch/probe-worker",
+      "version": "0.1.0",
+    },
     "apps/server": {
       "name": "@keepwatch/server",
       "version": "0.1.0",
@@ -180,6 +184,8 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
     "@keepwatch/fixtures": ["@keepwatch/fixtures@workspace:packages/fixtures"],
+
+    "@keepwatch/probe-worker": ["@keepwatch/probe-worker@workspace:apps/probe-worker"],
 
     "@keepwatch/server": ["@keepwatch/server@workspace:apps/server"],
 
