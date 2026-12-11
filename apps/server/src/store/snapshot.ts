@@ -135,21 +135,27 @@ export class Keepwatch {
 
   constructor(
     readonly config: Config,
-    option: { memory?: boolean } = {},
+    /** `actionsPassive`: another process (stdio MCP) that reads and plans actions but never runs them. */
+    option: { memory?: boolean; actionsPassive?: boolean } = {},
   ) {
     const dataDir = config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir;
     this.history = new History(dataDir, option.memory);
     this.sessions = this.history;
-    this.actions = new ActionEngine(config, {
-      dataDir,
-      memory: option.memory,
-      demoSet: () => this.set,
-      details: () => this.snapshot.details,
-      services: () => this.snapshot.services,
-      changed: () => this.changed('actions'),
-    });
-    this.assistantStore = new Assistant(config, { dataDir, memory: option.memory });
     this.logStore = new LogStore(dataDir, option.memory);
+    this.actions = new ActionEngine(
+      config,
+      {
+        dataDir,
+        memory: option.memory,
+        demoSet: () => this.set,
+        details: () => this.snapshot.details,
+        services: () => this.snapshot.services,
+        changed: () => this.changed('actions'),
+        audit: (line) => this.logStore.add([line]),
+      },
+      { passive: option.actionsPassive },
+    );
+    this.assistantStore = new Assistant(config, { dataDir, memory: option.memory });
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
     if (config.mode === 'live') {
@@ -207,10 +213,11 @@ export class Keepwatch {
 
   async close() {
     await this.scheduler.stop();
+    // Running actions finish their undo (and log it) before the stores close.
+    await this.actions.close();
     this.listeners.clear();
     this.history.close();
     this.logStore.close();
-    this.actions.close();
     this.assistantStore.close();
   }
 

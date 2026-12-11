@@ -161,7 +161,7 @@ test('serves the phase 3–4 routes from fixtures in demo mode and refuses unbui
     expect(actions.runbooks.length).toBeGreaterThan(0);
     expect((await get(api, 'GET /api/assistant')).tools.length).toBeGreaterThan(0);
     expect((await get(api, 'GET /api/agents')).secrets.every((s) => !('value' in s))).toBe(true);
-    expect(await get(api, 'GET /api/approvals')).toEqual([]);
+    expect((await get(api, 'GET /api/approvals')).map((a) => a.kind)).toEqual(['mcp-tool']);
     const plan = await api.request(
       '/api/actions/plan',
       payload('POST', { runbookId: 'free-space', hostId: 'devbox', params: {} }),
@@ -171,7 +171,7 @@ test('serves the phase 3–4 routes from fixtures in demo mode and refuses unbui
     expect((await api.request('/api/actions/plan', payload('POST', { runbookId: 'rm-rf', hostId: 'x' }))).status).toBe(
       400,
     );
-    expect((await api.request('/api/actions/run', payload('POST', { planId: 'plan-x' }))).status).toBe(501);
+    expect((await api.request('/api/actions/run', payload('POST', { planId: 'plan-x' }))).status).toBe(404);
     expect((await api.request('/api/actions/runs/missing')).status).toBe(404);
 
     const [tool] = (await get(api, 'GET /api/assistant')).tools;

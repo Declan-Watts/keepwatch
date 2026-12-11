@@ -1,30 +1,46 @@
 /**
- * Action engine: plans, runs, approvals, rollback, progress events. Owner: Builder G. Phase-3 stub from the lead's
- * skeleton: demo mode serves the fixtures; live mode refuses until G builds it. Keep the public method names; the
- * routes in api.ts call them.
+ * Action engine: plans, runs, approvals, rollback, progress events. Owner: Builder G.
+ *
+ * Safety: nothing runs unless config `actions.enabled` is true (live) and the run was approved: the owner's own run
+ * of their plan, or an owner decision on an Approval for assistant/schedule requests. Plans expire and run once.
+ * Planning gets a writer that refuses every change. One run per host at a time; failed runs undo finished steps in
+ * reverse. Demo mode simulates on timers and never talks to anything.
  */
 
+import { randomUUID } from 'node:crypto';
 import type { DemoSet } from '@keepwatch/fixtures';
-import { actions as demoActions, plan as demoPlan } from '@keepwatch/fixtures/actions';
+import { actions as demoActions, assistant as demoAssistant, plan as demoPlan } from '@keepwatch/fixtures/actions';
 import type {
   ActionPlan,
   ActionRun,
   ActionsView,
   Approval,
   HostDetail,
+  LogLine,
   RunbookId,
+  RunStep,
   ServiceSummary,
 } from '@keepwatch/shared';
 import type { Config } from '../config';
+import { createGuestExec } from './guest-exec';
+import { createProxmoxWriter, refusingWriter, rollbackTo, sleep } from './proxmox-writer';
+import { redact } from './redact';
+import { runbooks as allRunbooks } from './runbooks';
+import { ActionStore } from './store';
+import {
+  type ActionContext,
+  ActionError,
+  type ExecStep,
+  type GuestExec,
+  type GuestTarget,
+  type PlannedRunbook,
+  type ProxmoxWriter,
+  type RunbookImpl,
+  UnknownStateError,
+} from './types';
 
-export class ActionError extends Error {
-  constructor(
-    message: string,
-    readonly status: 400 | 403 | 404 | 409 | 501 = 400,
-  ) {
-    super(message);
-  }
-}
+export { redact } from './redact';
+export { ActionError } from './types';
 
 export interface PlanInput {
   runbookId: RunbookId;
@@ -42,54 +58,746 @@ export interface EngineDeps {
   services(): ServiceSummary[];
   /** Tell the web (SSE) that actions changed. */
   changed(): void;
+  /** Every audit line also goes to the log store. */
+  audit?(line: LogLine): void;
 }
 
+/** Test seams. Live defaults come from config (Proxmox writer + guest agent); demo never uses them. */
+export interface EngineOptions {
+  proxmox?: ProxmoxWriter;
+  guest?: GuestExec;
+  runbooks?: RunbookImpl[];
+  now?: () => Date;
+  /** Demo: how long each simulated step takes. */
+  demoStepMs?: number;
+  /** Shutdown: how long `close()` waits for running undo and the sweep. */
+  drainMs?: number;
+  /**
+   * Another process (stdio MCP) that shares the database: it reads, plans and lists approvals but never acts, so it
+   * doesn't recover (mark the server's runs interrupted), sweep, run, decide, roll back or cancel.
+   */
+  passive?: boolean;
+}
+
+interface Planned {
+  plan: ActionPlan;
+  steps: ExecStep[];
+  result?: PlannedRunbook['result'];
+  /** Who made the plan: the owner runs only their own; assistant plans go through an Approval. */
+  createdBy: 'owner' | 'assistant';
+  /** Every host the run touches (the plan's host first). All are locked while it runs. */
+  hosts: string[];
+}
+
+interface Active {
+  run: ActionRun;
+  controller: AbortController;
+  done: Promise<void>;
+}
+
+type Holds = Promise<void>[];
+
+const SNAPSHOT_KEEP_MS = 3 * 86_400_000;
+const SWEEP_MS = 3_600_000;
+const TASK_TIMEOUT_MS = 10 * 60_000;
+const OUTPUT_LINES = 20;
+const RECENT_RUNS = 50;
+const AUDIT_LINES = 200;
+const DRAIN_MS = 60_000;
+
+/**
+ * What the owner approves is exactly what runs: previews and pending approvals show commands and params unredacted.
+ * Once an approval is decided or expires it becomes history, and history keeps no credentials.
+ */
+const redactPlan = (plan: ActionPlan): ActionPlan => ({
+  ...plan,
+  params: Object.fromEntries(
+    Object.entries(plan.params).map(([key, value]) => [
+      key,
+      typeof value === 'string' ? redact(value) : Array.isArray(value) ? value.map(redact) : value,
+    ]),
+  ),
+  steps: plan.steps.map((step) => (step.command ? { ...step, command: redact(step.command) } : step)),
+});
+const settledApproval = (approval: Approval): Approval =>
+  approval.plan ? { ...approval, plan: redactPlan(approval.plan) } : approval;
+
+const message = (error: unknown) => (error instanceof Error ? error.message : 'Step failed');
+const noGuest: GuestExec = {
+  available: async () => false,
+  run: () => Promise.reject(new Error('Proxmox is not configured')),
+};
+
 export class ActionEngine {
+  private readonly demo: boolean;
+  private readonly store: ActionStore;
+  private readonly proxmox: ProxmoxWriter;
+  private readonly guest: GuestExec;
+  private readonly runbooks: RunbookImpl[];
+  private readonly now: () => Date;
+  private readonly demoStepMs: number;
+  private readonly drainMs: number;
+  private readonly plans = new Map<string, Planned>();
+  /** Approval id → the plan it will run once approved. */
+  private readonly waiting = new Map<string, Planned>();
+  private readonly active = new Map<string, Active>();
+  /** Hosts a run (or the sweep) is working on. Checked and taken synchronously, so locking is atomic. */
+  private readonly busy = new Set<string>();
+  private readonly demoApprovals = new Map<DemoSet, Approval[]>();
+  private readonly audit: LogLine[] = [];
+  private readonly sweepTimer?: ReturnType<typeof setInterval>;
+  private readonly passive: boolean;
+  private sweeping?: Promise<number>;
+  private lastSweep = Number.NEGATIVE_INFINITY;
+  private lastPing = 0;
+  private closed = false;
+  private closing?: Promise<void>;
+
   constructor(
     private readonly config: Config,
     private readonly deps: EngineDeps,
-  ) {}
-
-  private live() {
-    if (this.config.mode === 'demo') return false;
-    throw new ActionError('Actions are not built yet', 501);
+    options: EngineOptions = {},
+  ) {
+    this.demo = config.mode === 'demo';
+    this.store = new ActionStore(deps.dataDir, this.demo || deps.memory);
+    this.now = options.now ?? (() => new Date());
+    this.demoStepMs = options.demoStepMs ?? 1500;
+    this.drainMs = options.drainMs ?? DRAIN_MS;
+    this.runbooks = options.runbooks ?? allRunbooks;
+    const pve = config.collectors.proxmox;
+    this.proxmox =
+      options.proxmox ?? (pve.enabled ? createProxmoxWriter(pve) : refusingWriter('Proxmox is not configured'));
+    this.guest = options.guest ?? (pve.enabled ? createGuestExec(pve) : noGuest);
+    this.passive = options.passive ?? false;
+    if (this.passive) return;
+    this.store.recover(this.iso());
+    if (!this.demo && config.actions.enabled) {
+      this.sweepTimer = setInterval(() => void this.sweep(), SWEEP_MS);
+      this.sweepTimer.unref?.();
+    }
   }
+
+  /* ------------------------------------------------------------- reads */
 
   view(): ActionsView {
-    if (this.config.mode === 'demo') return demoActions(this.deps.demoSet());
-    return { runbooks: [], pending: [], runs: [], enabled: this.config.actions.enabled };
+    this.expireApprovals();
+    if (this.demo) {
+      const fixture = demoActions(this.deps.demoSet());
+      return { ...fixture, runs: [...this.recentRuns(), ...fixture.runs] };
+    }
+    const ctx = this.describeContext();
+    return {
+      runbooks: this.runbooks.flatMap((impl) => {
+        try {
+          return [impl.describe(ctx)];
+        } catch {
+          return [];
+        }
+      }),
+      pending: this.deps.details().flatMap((host) => host.pending ?? []),
+      runs: this.recentRuns(),
+      enabled: this.config.actions.enabled,
+    };
   }
 
-  async plan(input: PlanInput): Promise<ActionPlan> {
-    if (!this.live()) return demoPlan(input.runbookId, input.hostId, this.deps.demoSet());
-    throw new ActionError('Actions are not built yet', 501);
-  }
-
-  /** Owner runs start at once; assistant/schedule runs wait as an Approval (status awaiting-approval). */
-  async run(_planId: string, _requestedBy: ActionRun['requestedBy'] = 'owner', _client?: string): Promise<ActionRun> {
-    this.live();
-    throw new ActionError('Running actions is not built yet', 501);
-  }
-
-  get(_runId: string): ActionRun | undefined {
-    return undefined;
-  }
-
-  async rollback(_runId: string): Promise<ActionRun> {
-    throw new ActionError('Rollback is not built yet', 501);
-  }
-
-  async cancel(_runId: string): Promise<ActionRun> {
-    throw new ActionError('Cancel is not built yet', 501);
+  get(runId: string): ActionRun | undefined {
+    const active = this.active.get(runId)?.run;
+    return active ? structuredClone(active) : this.store.run(runId);
   }
 
   approvals(): Approval[] {
-    return [];
+    this.expireApprovals();
+    const stored = this.store.approvals();
+    return this.demo ? [...stored, ...this.fixtureApprovals()] : stored;
   }
 
-  async decide(_approvalId: string, _decision: 'approve' | 'deny'): Promise<Approval> {
-    throw new ActionError('Approvals are not built yet', 501);
+  /** One line per state change ("Grow disk on devbox: approved by owner"), newest last. */
+  auditLines(): LogLine[] {
+    return [...this.audit];
   }
 
-  close() {}
+  /* -------------------------------------------------------------- plan */
+
+  /** Plans are the assistant's unless the owner's own route says otherwise. */
+  async plan(input: PlanInput, createdBy: Planned['createdBy'] = 'assistant'): Promise<ActionPlan> {
+    this.prunePlans();
+    const expiresAt = new Date(this.now().getTime() + this.config.actions.plan_ttl * 1000).toISOString();
+    const planned = this.demo ? this.demoPlanned(input) : await this.livePlan(input);
+    const plan: ActionPlan = {
+      ...planned.plan,
+      id: randomUUID(),
+      runbookId: input.runbookId,
+      hostId: input.hostId,
+      // The runbook's cleaned params. Not redacted: the preview shows exactly what will run.
+      params: planned.plan.params,
+      steps: planned.steps.map(({ label, where, command }) => (command ? { label, where, command } : { label, where })),
+      expiresAt,
+    };
+    this.plans.set(plan.id, { ...planned, plan, createdBy, hosts: [...new Set([input.hostId, ...planned.hosts])] });
+    return plan;
+  }
+
+  private async livePlan(input: PlanInput): Promise<Omit<Planned, 'createdBy'>> {
+    const impl = this.runbooks.find((r) => r.id === input.runbookId);
+    if (!impl) throw new ActionError('Unknown runbook', 404);
+    const unavailable = impl.describe(this.describeContext()).unavailable;
+    if (unavailable) throw new ActionError(unavailable, 409);
+    // Planning is read-only: the writer refuses every change.
+    const ctx = this.context(new AbortController().signal, () => {}, refusingWriter('Planning cannot change anything'));
+    try {
+      const result = await impl.plan(ctx, input.hostId, input.params);
+      return {
+        plan: { ...result.plan, id: '', expiresAt: '' },
+        steps: result.steps,
+        result: result.result,
+        hosts: result.hosts ?? [],
+      };
+    } catch (error) {
+      if (error instanceof ActionError) throw error;
+      throw new ActionError(message(error), 400);
+    }
+  }
+
+  private demoPlanned(input: PlanInput): Omit<Planned, 'createdBy'> {
+    const plan = demoPlan(input.runbookId, input.hostId, this.deps.demoSet());
+    const steps = plan.steps.map(
+      (step): ExecStep => ({
+        ...step,
+        run: async (ctx) => {
+          await sleep(this.demoStepMs, ctx.signal);
+          ctx.log(`${step.label}: simulated`);
+        },
+      }),
+    );
+    return { plan, steps, result: async () => 'Simulated · nothing changed', hosts: [] };
+  }
+
+  /* --------------------------------------------------------------- run */
+
+  /** Owner runs start at once; assistant/schedule runs wait as an Approval (status awaiting-approval). */
+  async run(planId: string, requestedBy: ActionRun['requestedBy'] = 'owner', client?: string): Promise<ActionRun> {
+    this.mustAct();
+    this.mustBeEnabled();
+    const planned = this.plans.get(planId);
+    if (!planned) throw new ActionError('Plan not found', 404);
+    const { plan } = planned;
+    if (Date.parse(plan.expiresAt) <= this.now().getTime()) {
+      this.plans.delete(planId);
+      throw new ActionError('Plan expired: make a new one', 409);
+    }
+    if (requestedBy === 'owner' && planned.createdBy !== 'owner') {
+      throw new ActionError('The assistant made this plan: approve its request instead', 403);
+    }
+    if (plan.blockers?.length) throw new ActionError(plan.blockers[0] ?? 'Plan is blocked', 409);
+    if (requestedBy === 'owner') this.mustBeFree(planned.hosts);
+    // A plan runs (or is requested) once.
+    this.plans.delete(planId);
+    const run: ActionRun = {
+      id: randomUUID(),
+      planId,
+      runbookId: plan.runbookId,
+      hostId: plan.hostId,
+      status: requestedBy === 'owner' ? 'running' : 'awaiting-approval',
+      requestedBy,
+      client: requestedBy === 'assistant' ? client : undefined,
+      createdAt: this.iso(),
+      steps: plan.steps.map((step) => ({ label: step.label, state: 'pending' })),
+      progress: 0,
+    };
+    if (requestedBy === 'owner') {
+      this.start(run, planned, planned.hosts, 'started by owner');
+      return structuredClone(run);
+    }
+    const approval: Approval = {
+      id: randomUUID(),
+      kind: 'action',
+      status: 'pending',
+      requestedBy: { by: requestedBy, client: run.client, at: run.createdAt },
+      plan,
+      runId: run.id,
+      expiresAt: plan.expiresAt,
+    };
+    this.waiting.set(approval.id, planned);
+    this.store.saveApproval(approval);
+    this.change(run, `requested by ${run.client ?? requestedBy}, awaiting approval`);
+    return run;
+  }
+
+  async decide(approvalId: string, decision: 'approve' | 'deny'): Promise<Approval> {
+    this.mustAct();
+    this.expireApprovals();
+    const fixture = this.demo ? this.fixtureApprovals().find((a) => a.id === approvalId) : undefined;
+    const approval = fixture ?? this.store.approval(approvalId);
+    if (!approval) throw new ActionError('Approval not found', 404);
+    if (approval.status !== 'pending') throw new ActionError(`Approval already ${approval.status}`, 409);
+    const planned = this.waiting.get(approvalId);
+    const run = approval.runId ? this.store.run(approval.runId) : undefined;
+    if (decision === 'approve' && approval.kind === 'action') {
+      if (!planned || !run) throw new ActionError('Plan expired: ask again', 409);
+      this.mustBeEnabled();
+      this.mustBeFree(planned.hosts);
+    }
+    const decided: Approval = {
+      ...approval,
+      status: decision === 'approve' ? 'approved' : 'denied',
+      decidedAt: this.iso(),
+    };
+    if (fixture) {
+      Object.assign(fixture, decided);
+      this.ping(true);
+      return decided;
+    }
+    this.waiting.delete(approvalId);
+    this.store.saveApproval(settledApproval(decided));
+    if (run && planned && decision === 'approve') {
+      this.start({ ...run, status: 'running' }, planned, planned.hosts, 'approved by owner');
+    } else if (run) {
+      this.change({ ...run, status: 'denied', finishedAt: this.iso(), result: 'Denied by owner' }, 'denied by owner');
+    } else {
+      this.ping(true);
+    }
+    return decided;
+  }
+
+  async cancel(runId: string): Promise<ActionRun> {
+    this.mustAct();
+    const active = this.active.get(runId);
+    if (active) {
+      if (!active.controller.signal.aborted) {
+        active.controller.abort();
+        this.log(active.run, 'cancel requested by owner');
+      }
+      return structuredClone(active.run);
+    }
+    const run = this.store.run(runId);
+    if (!run) throw new ActionError('Run not found', 404);
+    if (run.status !== 'awaiting-approval') throw new ActionError('Run is not running', 409);
+    const approval = this.store.approvals(500).find((a) => a.runId === runId && a.status === 'pending');
+    if (approval) {
+      this.waiting.delete(approval.id);
+      this.store.saveApproval(settledApproval({ ...approval, status: 'denied', decidedAt: this.iso() }));
+    }
+    const cancelled: ActionRun = { ...run, status: 'cancelled', finishedAt: this.iso(), result: 'Cancelled by owner' };
+    this.change(cancelled, 'cancelled by owner');
+    return cancelled;
+  }
+
+  /** Roll a finished run back to the `kw-` snapshot it took, while the rollback window is open. */
+  async rollback(runId: string): Promise<ActionRun> {
+    this.mustAct();
+    this.mustBeEnabled();
+    const run = this.get(runId);
+    if (!run) throw new ActionError('Run not found', 404);
+    const snapshot = run.rollback?.snapshot;
+    if (run.status !== 'done' || !run.rollback?.available || !snapshot) {
+      throw new ActionError('No snapshot to roll back to', 409);
+    }
+    if (run.rollback.until && Date.parse(run.rollback.until) <= this.now().getTime()) {
+      throw new ActionError('Rollback window has passed', 409);
+    }
+    const target = this.target(run.hostId);
+    if (!target) throw new ActionError('Host not found', 409);
+    this.mustBeFree([run.hostId]);
+    const step: ExecStep = {
+      label: 'Roll back to snapshot',
+      where: 'hypervisor',
+      run: async (ctx) => {
+        // A disk-only rollback leaves the guest stopped: bring it back if Proxmox says it is running right now.
+        const wasRunning = await ctx.proxmox.isRunning(target);
+        await rollbackTo(ctx.proxmox, target, snapshot, wasRunning);
+        ctx.log(wasRunning ? `Rolled back to ${snapshot} and started` : `Rolled back to ${snapshot}`);
+      },
+    };
+    const next: ActionRun = {
+      ...run,
+      status: 'running',
+      finishedAt: undefined,
+      rollback: { ...run.rollback, available: false },
+      steps: [...run.steps, { label: step.label, state: 'pending' }],
+    };
+    this.start(next, { steps: [step] }, [run.hostId], 'rollback started by owner', {
+      from: run.steps.length,
+      rollback: true,
+    });
+    return structuredClone(next);
+  }
+
+  /** Delete expired `kw-` snapshots (three days, or the rollback window). Runs at most hourly. */
+  sweep(): Promise<number> {
+    const now = this.now().getTime();
+    const off = this.passive || this.demo || !this.config.actions.enabled || this.closing || this.sweeping;
+    if (off || now - this.lastSweep < SWEEP_MS) return Promise.resolve(0);
+    this.lastSweep = now;
+    // Tracked so shutdown waits for it before closing the database.
+    this.sweeping = this.sweepNow(now)
+      .catch(() => 0)
+      .finally(() => {
+        this.sweeping = undefined;
+      });
+    return this.sweeping;
+  }
+
+  private async sweepNow(now: number) {
+    let deleted = 0;
+    for (const row of this.store.expiredSnapshots(new Date(now).toISOString())) {
+      const target = this.target(row.hostId);
+      if (!target || this.closing || this.busy.has(row.hostId)) continue;
+      this.busy.add(row.hostId);
+      try {
+        const task = await this.proxmox.deleteSnapshot(target, row.name);
+        const result = await this.proxmox.waitTask(target.node, task, TASK_TIMEOUT_MS);
+        if (!result.ok) continue;
+        this.store.removeSnapshot(row.hostId, row.name);
+        this.addAudit(row.hostId, `Snapshot ${row.name} on ${this.hostName(row.hostId)}: deleted after 3 days`);
+        deleted++;
+      } catch {
+        // Try again next sweep.
+      } finally {
+        this.busy.delete(row.hostId);
+      }
+    }
+    if (deleted) this.ping(true);
+    return deleted;
+  }
+
+  /** Resolves when every running action has finished (tests, shutdown). */
+  async idle() {
+    while (this.active.size) await Promise.all([...this.active.values()].map((a) => a.done));
+  }
+
+  /**
+   * Stop accepting runs and sweeps, cancel running ones and wait (bounded) for their undo and any sweep in flight
+   * before closing the database.
+   */
+  close(): Promise<void> {
+    this.closing ??= (async () => {
+      if (this.sweepTimer) clearInterval(this.sweepTimer);
+      for (const active of this.active.values()) active.controller.abort();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const drained = Promise.all([this.idle(), this.sweeping]);
+      await Promise.race([drained, new Promise<void>((resolve) => (timer = setTimeout(resolve, this.drainMs)))]);
+      clearTimeout(timer);
+      this.closed = true;
+      this.store.close();
+    })();
+    return this.closing;
+  }
+
+  /* ---------------------------------------------------------- execution */
+
+  /** Callers check `mustBeFree(hosts)` first, with no await in between, so taking the locks here is atomic. */
+  private start(
+    run: ActionRun,
+    planned: Pick<Planned, 'steps' | 'result'>,
+    hosts: string[],
+    why: string,
+    options: { from?: number; rollback?: boolean } = {},
+  ) {
+    for (const host of hosts) this.busy.add(host);
+    const release = () => {
+      for (const host of hosts) this.busy.delete(host);
+    };
+    const controller = new AbortController();
+    const active: Active = { run, controller, done: Promise.resolve() };
+    this.active.set(run.id, active);
+    run.startedAt ??= this.iso();
+    try {
+      this.change(run, why);
+    } catch (error) {
+      // Nothing ran: give the hosts back.
+      this.active.delete(run.id);
+      release();
+      throw error;
+    }
+    const holds: Holds = [];
+    active.done = this.execute(run, planned, controller.signal, holds, options)
+      .catch(() => {
+        run.status = 'failed';
+        run.finishedAt = this.iso();
+      })
+      .finally(() => {
+        try {
+          this.active.delete(run.id);
+          if (!this.closed) this.change(run);
+        } catch {
+          // The final save failed; the hosts are still released below.
+        } finally {
+          // A guest command in an unknown state keeps its hosts locked until it has really finished.
+          if (holds.length) void Promise.allSettled(holds).then(release);
+          else release();
+        }
+      });
+  }
+
+  private async execute(
+    run: ActionRun,
+    planned: Pick<Planned, 'steps' | 'result'>,
+    signal: AbortSignal,
+    holds: Holds,
+    { from = 0, rollback = false }: { from?: number; rollback?: boolean },
+  ) {
+    let current: RunStep | undefined;
+    const log = (line: string) => {
+      if (!current) return;
+      current.output = [...(current.output ?? []), ...redact(line).split('\n')].slice(-OUTPUT_LINES);
+      this.ping();
+    };
+    const ctx = this.context(signal, log, this.recording(run));
+    const finished: ExecStep[] = [];
+    let failure: number | undefined;
+    for (const [index, step] of planned.steps.entries()) {
+      if (signal.aborted) break;
+      current = run.steps[from + index];
+      if (!current) break;
+      current.state = 'running';
+      current.startedAt = this.iso();
+      this.change(run);
+      try {
+        await step.run(ctx);
+        current.state = 'done';
+        finished.push(step);
+      } catch (error) {
+        current.state = 'failed';
+        failure = index + 1;
+        if (error instanceof UnknownStateError) holds.push(error.settled);
+        log(signal.aborted && !holds.length ? 'Cancelled' : message(error));
+      }
+      current.finishedAt = this.iso();
+      run.progress = (index + 1) / planned.steps.length;
+      if (failure !== undefined) break;
+      this.change(run);
+    }
+    for (const step of run.steps) if (step.state === 'pending') step.state = 'skipped';
+
+    if (failure === undefined && finished.length === planned.steps.length) {
+      run.status = rollback ? 'rolled-back' : 'done';
+      run.progress = 1;
+      run.result = rollback
+        ? `Rolled back to ${run.rollback?.snapshot ?? 'snapshot'}`
+        : await planned.result?.(ctx).catch(() => undefined);
+      const snapshot = run.rollback?.snapshot;
+      if (!rollback && snapshot) {
+        const until = new Date(this.now().getTime() + SNAPSHOT_KEEP_MS).toISOString();
+        run.rollback = { available: true, snapshot, until };
+        // The sweep keeps the snapshot as long as it is offered for rollback.
+        this.store.setSnapshotExpiry(run.hostId, snapshot, until);
+      }
+    } else if (holds.length) {
+      // Undoing on top of a command that may still be running would make things worse: stop and tell the owner.
+      run.status = 'failed';
+      run.result = 'State unknown: check the guest';
+    } else {
+      const undo = await this.undo(finished, signal.aborted ? undefined : current, run, holds);
+      const cancelled = signal.aborted;
+      run.status = undo === 'failed' ? 'failed' : cancelled ? 'cancelled' : undo === 'done' ? 'rolled-back' : 'failed';
+      run.result =
+        undo === 'failed'
+          ? 'Undo failed: check the guest'
+          : cancelled
+            ? 'Cancelled by owner'
+            : undo === 'done'
+              ? 'Rolled back after a failure'
+              : `Failed at step ${failure ?? finished.length + 1}`;
+      if (run.rollback && undo === 'done') run.rollback = { ...run.rollback, available: false };
+    }
+    run.finishedAt = this.iso();
+    this.log(run, this.describeStatus(run));
+  }
+
+  /** Undo finished steps in reverse. `none` when nothing had an undo. */
+  private async undo(finished: ExecStep[], step: RunStep | undefined, run: ActionRun, holds: Holds) {
+    const undoable = finished.filter((s) => s.undo).reverse();
+    if (!undoable.length) return 'none' as const;
+    const output = step ?? run.steps.findLast((s) => s.state === 'done' || s.state === 'failed');
+    const log = (line: string) => {
+      if (output) output.output = [...(output.output ?? []), redact(line)].slice(-OUTPUT_LINES);
+    };
+    // Undo must finish even when the run was cancelled.
+    const ctx = this.context(new AbortController().signal, log, this.proxmox);
+    for (const s of undoable) {
+      try {
+        log(`Undo: ${s.label}`);
+        await s.undo?.(ctx);
+      } catch (error) {
+        if (error instanceof UnknownStateError) holds.push(error.settled);
+        log(`Undo failed: ${message(error)}`);
+        return 'failed' as const;
+      }
+    }
+    return 'done' as const;
+  }
+
+  /**
+   * Records the `kw-` snapshots a run takes, once their Proxmox task finished OK, so it can roll back and the sweep can
+   * delete them later. The manual `snapshot` runbook's snapshots are the owner's: rollback yes, sweep never.
+   */
+  private recording(run: ActionRun): ProxmoxWriter {
+    const base = this.proxmox;
+    const taking = new Map<string, { hostId: string; name: string }>();
+    return {
+      isRunning: (t) => base.isRunning(t),
+      start: (t) => base.start(t),
+      shutdown: (t, seconds) => base.shutdown(t, seconds),
+      stop: (t) => base.stop(t),
+      snapshot: async (t, name, description) => {
+        const task = await base.snapshot(t, name, description);
+        taking.set(task, { hostId: t.hostId, name });
+        return task;
+      },
+      rollback: (t, name) => base.rollback(t, name),
+      deleteSnapshot: (t, name) => base.deleteSnapshot(t, name),
+      resizeDisk: (t, disk, size, expectBytes) => base.resizeDisk(t, disk, size, expectBytes),
+      setConfig: (t, changes) => base.setConfig(t, changes),
+      waitTask: async (node, task, ms) => {
+        const result = await base.waitTask(node, task, ms);
+        const snapshot = taking.get(task);
+        if (snapshot && result.ok) {
+          taking.delete(task);
+          run.rollback = { available: false, snapshot: snapshot.name };
+          if (run.runbookId !== 'snapshot') {
+            const expiresAt = new Date(this.now().getTime() + SNAPSHOT_KEEP_MS).toISOString();
+            this.store.addSnapshot({ ...snapshot, expiresAt });
+          }
+        }
+        return result;
+      },
+    };
+  }
+
+  /* ------------------------------------------------------------ helpers */
+
+  private context(signal: AbortSignal, log: (line: string) => void, proxmox: ProxmoxWriter): ActionContext {
+    return {
+      proxmox,
+      guest: this.guest,
+      hosts: () => this.deps.details(),
+      services: () => this.deps.services(),
+      target: (hostId) => this.target(hostId),
+      now: () => this.now(),
+      signal,
+      log,
+    };
+  }
+
+  private describeContext(): Pick<ActionContext, 'hosts' | 'services' | 'target'> {
+    return {
+      hosts: () => this.deps.details(),
+      services: () => this.deps.services(),
+      target: (hostId) => this.target(hostId),
+    };
+  }
+
+  /** `pve:qemu:<vmid>` / `pve:lxc:<vmid>` with parent `pve:node:<name>` → a Proxmox guest. */
+  private target(hostId: string): GuestTarget | undefined {
+    const match = /^pve:(qemu|lxc):(\d+)$/.exec(hostId);
+    if (!match) return;
+    const host = this.deps.details().find((h) => h.id === hostId);
+    const node = /^pve:node:(.+)$/.exec(host?.parentId ?? '')?.[1];
+    if (!host || !node) return;
+    return { node, kind: match[1] === 'lxc' ? 'lxc' : 'qemu', vmid: Number(match[2]), hostId, name: host.name };
+  }
+
+  /** Only the server's engine acts; a passive one (stdio MCP) only reads and plans. */
+  private mustAct() {
+    if (this.passive) throw new ActionError('Actions run in the Keepwatch server', 409);
+  }
+
+  private mustBeEnabled() {
+    if (!this.demo && !this.config.actions.enabled) {
+      throw new ActionError('Actions are off: set actions.enabled in config', 403);
+    }
+  }
+
+  private mustBeFree(hosts: string[]) {
+    if (this.closing) throw new ActionError('Keepwatch is shutting down', 409);
+    if (hosts.some((host) => this.busy.has(host))) {
+      throw new ActionError('Another action is running on this host', 409);
+    }
+  }
+
+  private expireApprovals() {
+    // Expiring writes to the shared database: leave it to the server.
+    if (this.passive) return;
+    const now = this.now().getTime();
+    for (const approval of this.store.approvals(500)) {
+      if (approval.status !== 'pending' || Date.parse(approval.expiresAt) > now) continue;
+      this.waiting.delete(approval.id);
+      this.store.saveApproval(settledApproval({ ...approval, status: 'expired' }));
+      const run = approval.runId ? this.store.run(approval.runId) : undefined;
+      if (run?.status === 'awaiting-approval') {
+        this.change({ ...run, status: 'cancelled', finishedAt: this.iso(), result: 'Approval expired' }, 'expired');
+      }
+    }
+  }
+
+  private prunePlans() {
+    const now = this.now().getTime();
+    for (const [id, { plan }] of this.plans) if (Date.parse(plan.expiresAt) <= now) this.plans.delete(id);
+  }
+
+  private fixtureApprovals(): Approval[] {
+    const set = this.deps.demoSet();
+    let list = this.demoApprovals.get(set);
+    if (!list) {
+      list = demoAssistant(set).approvals;
+      this.demoApprovals.set(set, list);
+    }
+    return list;
+  }
+
+  private recentRuns(): ActionRun[] {
+    return this.store.runs(RECENT_RUNS).map((run) => this.get(run.id) ?? run);
+  }
+
+  /** Save, audit (when `what` is given) and tell the web. */
+  private change(run: ActionRun, what?: string) {
+    this.store.saveRun(run);
+    if (what) this.log(run, what);
+    this.ping(true);
+  }
+
+  /** One audit line for this run. */
+  private log(run: ActionRun, what: string) {
+    const level = run.status === 'failed' ? 'error' : run.status === 'rolled-back' ? 'warn' : 'info';
+    this.addAudit(run.hostId, `${this.runbookName(run.runbookId)} on ${this.hostName(run.hostId)}: ${what}`, level);
+  }
+
+  private addAudit(hostId: string, text: string, level: LogLine['level'] = 'info') {
+    const line: LogLine = { id: randomUUID(), time: this.iso(), hostId, source: 'keepwatch', level, message: text };
+    this.audit.push(line);
+    // After close the log store may be gone (an undo that outlived the drain).
+    if (!this.closed) this.deps.audit?.(line);
+    if (this.audit.length > AUDIT_LINES) this.audit.splice(0, this.audit.length - AUDIT_LINES);
+  }
+
+  private describeStatus(run: ActionRun) {
+    return run.result ? `${run.status.replace('-', ' ')} · ${run.result}` : run.status.replace('-', ' ');
+  }
+
+  private runbookName(id: RunbookId) {
+    const impl = this.runbooks.find((r) => r.id === id);
+    try {
+      if (impl) return impl.describe(this.describeContext()).name;
+    } catch {
+      // Fall through to the id.
+    }
+    return this.demo ? (demoActions(this.deps.demoSet()).runbooks.find((r) => r.id === id)?.name ?? id) : id;
+  }
+
+  private hostName(hostId: string) {
+    return this.deps.details().find((h) => h.id === hostId)?.name ?? hostId;
+  }
+
+  /** Tell the web; log-line bursts are throttled to one event per 500 ms. */
+  private ping(force = false) {
+    if (this.closed) return;
+    const now = Date.now();
+    if (!force && now - this.lastPing < 500) return;
+    this.lastPing = now;
+    this.deps.changed();
+  }
+
+  private iso() {
+    return this.now().toISOString();
+  }
 }
