@@ -25,6 +25,7 @@ import {
   sessionCookie,
   sessionSeconds,
 } from './auth';
+import { toggleCloud } from './cloud';
 import { appInput, appPatch } from './config';
 import { handleMcpHttp } from './mcp';
 import type { Keepwatch } from './store/snapshot';
@@ -280,7 +281,23 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
       return actionError(c, error);
     }
   });
-  api.post('/api/backups/:id/cloud', (c) => c.json({ error: 'Cloud backup arrives once its backend is chosen' }, 501));
+  api.post('/api/backups/:id/cloud', async (c) => {
+    if (ownerless) return noOwner(c);
+    const body = z.object({ enabled: z.boolean() }).safeParse(await json(c.req.raw));
+    if (!body.success) return c.json(invalid, 400);
+    const id = c.req.param('id');
+    try {
+      if (watch.config.mode === 'demo') {
+        // Demo: the engine simulates the run from fixtures; nothing is configured or touched.
+        const params = { item: id, mode: body.data.enabled ? 'enable' : 'disable' };
+        const plan = await watch.actions.plan({ runbookId: 'cloud-backup', hostId: id, params }, 'owner');
+        return c.json(await watch.actions.run(plan.id, 'owner'));
+      }
+      return c.json(await toggleCloud(watch.actions, watch.cloud, id, body.data.enabled));
+    } catch (error) {
+      return actionError(c, error);
+    }
+  });
   api.get('/api/assistant', (c) => c.json(watch.assistant()));
   api.patch('/api/assistant/tools/:name', async (c) => {
     const body = z.object({ enabled: z.boolean() }).safeParse(await json(c.req.raw));

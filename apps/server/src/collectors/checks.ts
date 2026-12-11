@@ -163,9 +163,13 @@ export function checksCollector(config: Config['collectors']['checks'], timeZone
       const day = calendarDay(ctx.now, timeZone);
       return {
         checks,
-        metrics: checks.flatMap(({ id, responseMs }) =>
-          responseMs == null ? [] : [{ hostId: id, metric: 'latencyMs', ts, value: responseMs }],
-        ),
+        metrics: checks.flatMap(({ id, responseMs, status }) => [
+          ...(responseMs == null ? [] : [{ hostId: id, metric: 'latencyMs', ts, value: responseMs }]),
+          // Up/down per run, for the flapping rule.
+          ...(status === 'unknown'
+            ? []
+            : [{ hostId: id, metric: 'up', ts, value: status === 'ok' || status === 'warn' ? 1 : 0 }]),
+        ]),
         checkSamples: checks.flatMap(({ id, status }): CheckSample[] =>
           status === 'unknown' ? [] : [{ id, day, state: status === 'ok' ? 'u' : status === 'warn' ? 'd' : 'x' }],
         ),

@@ -246,6 +246,7 @@ export function backups(set: DemoSet = 'typical'): BackupsView {
       sizeBytes: i.size * (i.unit === 'TB' ? TB : GB),
       localCopies: i.local === 'None' ? [] : (NAS_LOCAL[i.local] ?? [i.local]),
       cloud: i.cloud,
+      cloudReady: true,
       lastGood: i.last === 'never' ? undefined : i.last,
       status: statusOf(i.status),
       nights: i.nights,

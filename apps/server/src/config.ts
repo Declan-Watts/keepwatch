@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
+import { cloudBackupSchema } from './cloud';
 
 const units: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
 const duration = z.string().transform((value, ctx) => {
@@ -223,6 +224,8 @@ const configSchema = z.object({
         .prefault({}),
     })
     .prefault({}),
+  /** rclone cloud backup (see cloud.ts): off by default; `items` is everything that can ever be synced. */
+  cloud_backup: cloudBackupSchema.prefault({}),
   /** Phase 3: allow Keepwatch to change the lab (each run still needs an approval). Off by default. */
   actions: z
     .object({

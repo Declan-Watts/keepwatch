@@ -20,6 +20,7 @@ async function main() {
     read: watch.read.bind(watch),
     host: watch.host.bind(watch),
     metrics: watch.metrics.bind(watch),
+    drifts: watch.drifts.bind(watch),
     actions: {
       view: watch.actions.view.bind(watch.actions),
       plan: watch.actions.plan.bind(watch.actions),

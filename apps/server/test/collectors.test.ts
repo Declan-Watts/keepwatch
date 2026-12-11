@@ -144,7 +144,9 @@ test('probes HTTP and TCP on loopback and records degradation', async () => {
     });
     expect(result.checks?.map(({ status }) => status)).toEqual(['warn', 'ok', 'ok']);
     expect(result.checkSamples?.map(({ state }) => state)).toEqual(['d', 'u', 'u']);
-    expect(result.metrics).toHaveLength(3);
+    // Latency for each check plus an up/down sample per run (for the flapping rule).
+    expect(result.metrics?.filter(({ metric }) => metric === 'latencyMs')).toHaveLength(3);
+    expect(result.metrics?.filter(({ metric }) => metric === 'up').map(({ value }) => value)).toEqual([1, 1, 1]);
   } finally {
     await server.stop(true);
   }

@@ -20,8 +20,11 @@ import type {
   Series,
 } from '@keepwatch/shared';
 import { ActionEngine } from '../actions/engine';
+import { runbooks } from '../actions/runbooks';
+import { cloudRunbooks } from '../actions/runbooks/cloud';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
 import { Assistant } from '../assistant';
+import { CloudBackup } from '../cloud';
 import { agentsCollector } from '../collectors/agents';
 import { asusCollector } from '../collectors/asus';
 import { beszelCollector } from '../collectors/beszel';
@@ -38,6 +41,7 @@ import type { Collection, Collector } from '../collectors/types';
 import type { AppInput, AppPatch, Config } from '../config';
 import { buildNetworkView } from '../network';
 import { linearDrift, ruleFindings } from '../rules';
+import { type DriftTrend, driftFindings, drifts, scheduleSeconds } from '../rules-drift';
 import { nasFindings } from '../rules-nas';
 import { networkFindings } from '../rules-network';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
@@ -132,6 +136,7 @@ export class Keepwatch {
   private readonly logStore: LogStore;
   readonly actions: ActionEngine;
   readonly assistantStore: Assistant;
+  readonly cloud: CloudBackup;
 
   constructor(
     readonly config: Config,
@@ -142,6 +147,11 @@ export class Keepwatch {
     this.history = new History(dataDir, option.memory);
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory);
+    this.cloud = new CloudBackup(config.cloud_backup, {
+      dataDir,
+      memory: option.memory,
+      timezone: config.lab.timezone,
+    });
     this.actions = new ActionEngine(
       config,
       {
@@ -150,11 +160,21 @@ export class Keepwatch {
         demoSet: () => this.set,
         details: () => this.snapshot.details,
         services: () => this.snapshot.services,
-        changed: () => this.changed('actions'),
+        // Cloud runs change what Backups shows too: rebuild so the switches and last sync are current.
+        changed: () => {
+          this.changed('actions');
+          // The engine can report while the store is still being built (recovering old runs).
+          if (this.snapshot) this.publish(new Date());
+        },
         audit: (line) => this.logStore.add([line]),
       },
-      { passive: option.actionsPassive },
+      {
+        passive: option.actionsPassive,
+        runbooks: [...runbooks, ...cloudRunbooks(this.cloud)],
+        preApproved: (plan) => this.cloud.preApproved(plan),
+      },
     );
+    if (config.mode === 'live' && !option.actionsPassive) this.cloud.start(this.actions);
     this.assistantStore = new Assistant(config, { dataDir, memory: option.memory });
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
@@ -215,6 +235,7 @@ export class Keepwatch {
     await this.scheduler.stop();
     // Running actions finish their undo (and log it) before the stores close.
     await this.actions.close();
+    this.cloud.close();
     this.listeners.clear();
     this.history.close();
     this.logStore.close();
@@ -263,6 +284,17 @@ export class Keepwatch {
 
   assistant(): AssistantView {
     return this.assistantStore.view(this.set, this.actions.approvals());
+  }
+
+  /** Disk, volume, pool and memory trends with days to threshold (MCP `findings.drifts`). Live only. */
+  drifts(): DriftTrend[] {
+    if (this.config.mode === 'demo') return [];
+    const at = epoch(new Date());
+    return drifts({
+      hosts: this.snapshot.details,
+      series: (id, metric, step, count) =>
+        this.liveSeries(id, this.snapshot.metricIds?.get(id), metric, step, count, at),
+    });
   }
 
   /** Tell SSE listeners an area changed outside the collector cycle (actions, assistant). */
@@ -479,13 +511,16 @@ export class Keepwatch {
       const part = this.collection.get(id)?.backups;
       return part ? [part] : [];
     });
-    const backups: BackupsView = backupParts.length
-      ? {
-          items: backupParts.flatMap((b) => b.items),
-          jobs: backupParts.flatMap((b) => b.jobs),
-          destinations: backupParts.flatMap((b) => b.destinations),
-        }
-      : emptyBackup;
+    // Cloud backup state (switches, last sync) is laid over what the collectors report.
+    const backups: BackupsView = this.cloud.apply(
+      backupParts.length
+        ? {
+            items: backupParts.flatMap((b) => b.items),
+            jobs: backupParts.flatMap((b) => b.jobs),
+            destinations: backupParts.flatMap((b) => b.destinations),
+          }
+        : emptyBackup,
+    );
     const checks = this.collection.get('checks')?.checks ?? [];
     const apps = mergeApps(this.configured, [], this.history, checks).map((app) => ({
       ...app,
@@ -550,6 +585,13 @@ export class Keepwatch {
       probe: { running: false },
       backups,
     });
+    const backupEvery = Object.fromEntries(
+      backups.items.flatMap((item) => {
+        const gaps = (item.schedule ?? '').split(', ').filter(Boolean).map(scheduleSeconds);
+        const known = gaps.filter((gap): gap is number => gap !== undefined);
+        return known.length && known.length === gaps.length ? [[item.id, Math.min(...known)]] : [];
+      }),
+    );
     const findings = this.history
       .dateFindings(
         [
@@ -560,6 +602,19 @@ export class Keepwatch {
             (hostId, diskId) => this.history.series(hostId, `badSectors:${diskId}`, DAY, 8, at).values[0] ?? undefined,
           ),
           ...probeFindings(network),
+          ...driftFindings({
+            now,
+            hosts: details,
+            checks: activeChecks.map((check) => ({
+              id: check.id,
+              name: appsById.get(check.appId ?? '')?.name ?? check.name,
+              hostId: monitors.find(({ id }) => id === check.id)?.hostId,
+              certDays: check.certDays,
+            })),
+            backups: backups.items,
+            backupEvery,
+            series: (id, metric, step, count) => this.liveSeries(id, metricIds.get(id), metric, step, count, at),
+          }),
           ...networkFindings(network, this.blockedBaseline(network, at)),
         ],
         generatedAt,
