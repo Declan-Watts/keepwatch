@@ -11,6 +11,7 @@ import {
   formatCompactCount,
   formatLogTimeShort,
   layoutTopology,
+  mapWorldSize,
   minLevelParam,
   shortSiteName,
   tracePath,
@@ -163,5 +164,43 @@ describe('log filters & query builder', () => {
     expect(shortSiteName('plex.lab.example.net')).toBe('plex');
     expect(formatLogTimeShort('21:39:58')).toBe('21:39');
     expect(formatLogTimeShort('2026-12-10T21:39:58Z')).toBe('21:39');
+  });
+});
+
+describe('layoutTopology with live data', () => {
+  it('never stacks cards when row hints collide and grows the world to fit', () => {
+    const nodes = [
+      { id: 'internet', label: 'Internet', kind: 'internet' as const, status: 'ok' as const, lane: 0, row: 0 },
+      { id: 'pve', label: 'pve', kind: 'hypervisor' as const, status: 'ok' as const, lane: 2, row: 0 },
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: `g${i}`,
+        label: `guest ${i}`,
+        kind: (i % 2 ? 'lxc' : 'vm') as 'lxc' | 'vm',
+        status: 'ok' as const,
+        parentId: 'pve',
+        lane: i % 2 ? 3 : 2,
+        row: i % 3,
+      })),
+      { id: 'nas:box', label: 'box', kind: 'nas' as const, status: 'ok' as const, lane: 4, row: 0 },
+      { id: 'cam', label: 'cam', kind: 'device' as const, status: 'ok' as const, lane: 4, row: 1 },
+    ];
+    const boxes = layoutTopology(nodes, []);
+    const cards = Object.values(boxes).filter((b) => b.shape !== 'group');
+    for (const [i, a] of cards.entries()) {
+      for (const b of cards.slice(i + 1)) {
+        const hit = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+        expect(hit).toBe(false);
+      }
+    }
+    const pve = boxes.pve;
+    expect(pve).toBeDefined();
+    if (!pve) return;
+    for (let i = 0; i < 12; i++) {
+      const b = boxes[`g${i}`];
+      expect(b && b.y + b.h <= pve.y + pve.h).toBe(true);
+    }
+    const world = mapWorldSize(boxes);
+    expect(world.h).toBeGreaterThan(744);
+    for (const b of Object.values(boxes)) expect(b.y + b.h).toBeLessThanOrEqual(world.h);
   });
 });

@@ -1,12 +1,12 @@
 import type { LogsQuery, LogsView, NetworkRoutes, NetworkView } from '@keepwatch/shared';
 import { buildLogsQueryParams } from '../lib/network';
-import { apiClient, getDemoSet, getRuntimeMode } from './client';
+import { apiClient, getDemoSet, isBrowserDemo } from './client';
 import { getDemoLogs, getDemoNetwork, runDemoProbe } from './demoStore';
 
 export type Phase2Response<T> = { status: 'ready'; data: T } | { status: 'collecting' };
 
 async function fetchPhase2<T>(url: string, demoCall: () => T): Promise<Phase2Response<T>> {
-  if (getRuntimeMode() === 'demo') {
+  if (isBrowserDemo()) {
     return { status: 'ready', data: demoCall() };
   }
 
@@ -22,13 +22,13 @@ async function fetchPhase2<T>(url: string, demoCall: () => T): Promise<Phase2Res
     }
     // Non-JSON / 5xx proxy error when backend is not running: let health probe decide demo vs live.
     await apiClient.getHealth();
-    if (getRuntimeMode() === 'demo') {
+    if (isBrowserDemo()) {
       return { status: 'ready', data: demoCall() };
     }
     return { status: 'collecting' };
   } catch {
     await apiClient.getHealth();
-    if (getRuntimeMode() === 'demo') {
+    if (isBrowserDemo()) {
       return { status: 'ready', data: demoCall() };
     }
     return { status: 'collecting' };
@@ -41,7 +41,7 @@ export const networkApiClient = {
   },
 
   async probeNetwork(): Promise<NetworkRoutes['POST /api/network/probe']> {
-    if (getRuntimeMode() === 'demo') {
+    if (isBrowserDemo()) {
       return runDemoProbe(getDemoSet());
     }
     try {

@@ -200,6 +200,8 @@ export function layoutTopology(
     }
   }
 
+  separateColumns(boxes);
+
   // Place container nodes (e.g. hypervisor `pve`) wrapping their children
   for (const [parentId, kids] of childrenByParent.entries()) {
     const kidBoxes = kids.map((k) => boxes[k.id]).filter((b): b is NodeBox => Boolean(b));
@@ -225,16 +227,61 @@ export function layoutTopology(
   }
 
   // Handle standalone hypervisors without children
+  const late: NodeBox[] = [];
   for (const n of nodes) {
     if (!boxes[n.id]) {
       const lane = n.lane ?? DEFAULT_LANE_BY_KIND[n.kind] ?? 2;
       const row = allocRow(lane, n.row);
       const x = lane === 3 ? colB : lane >= 4 ? 920 : colA;
-      boxes[n.id] = { id: n.id, x, y: rowY(row), w: colW, h: rowH, shape: 'card' };
+      const box: NodeBox = { id: n.id, x, y: rowY(row), w: colW, h: rowH, shape: 'card' };
+      boxes[n.id] = box;
+      late.push(box);
     }
   }
+  if (late.length > 0) separateColumns(boxes, new Set(late.map((b) => b.id)));
 
   return boxes;
+}
+
+const COLUMN_GAP = 20;
+
+/**
+ * Pushes boxes that share a column down until none overlap. Live servers can hand us duplicate or missing row hints
+ * (and any number of hosts), so cards must never stack on top of each other. The demo layout is already clear and
+ * stays untouched. `onlyMove` limits which boxes may move (the rest act as fixed obstacles).
+ */
+function separateColumns(boxes: Record<string, NodeBox>, onlyMove?: Set<string>): void {
+  const all = Object.values(boxes);
+  const overlapsX = (a: NodeBox, b: NodeBox) => a.x < b.x + b.w && b.x < a.x + a.w;
+  // First pass: every non-group box may move, in top-down order. Later pass: only `onlyMove`, around everything else.
+  const movers = all
+    .filter((b) => (onlyMove ? onlyMove.has(b.id) : b.shape !== 'group'))
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+  const placed = onlyMove ? all.filter((b) => !onlyMove.has(b.id)) : [];
+  for (const box of movers) {
+    let moved = true;
+    while (moved) {
+      moved = false;
+      for (const other of placed) {
+        if (overlapsX(box, other) && box.y < other.y + other.h + COLUMN_GAP && other.y < box.y + box.h) {
+          box.y = other.y + other.h + COLUMN_GAP;
+          moved = true;
+        }
+      }
+    }
+    placed.push(box);
+  }
+}
+
+/** Map world size: the fixed Glance canvas, grown when a live lab needs more room. */
+export function mapWorldSize(boxes: Record<string, NodeBox>): { w: number; h: number } {
+  let w = MAP_WIDTH;
+  let h = MAP_HEIGHT;
+  for (const b of Object.values(boxes)) {
+    w = Math.max(w, b.x + b.w + 40);
+    h = Math.max(h, b.y + b.h + 40);
+  }
+  return { w, h };
 }
 
 export function routerDoorY(routerBox: NodeBox, index: number): number {

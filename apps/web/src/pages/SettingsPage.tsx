@@ -1,7 +1,7 @@
 import type { CollectorStatus } from '@keepwatch/shared';
 import { useMutation } from '@tanstack/react-query';
 import { apiClient, redirectToLogin } from '../api/client';
-import { useCollectors, useSession } from '../api/queries';
+import { useCollectors, useHealth, useSession } from '../api/queries';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { Ring, StatusIcon } from '../components/Ring';
@@ -25,8 +25,10 @@ function collectorIcon(c: CollectorStatus): IconName {
 }
 
 export function SettingsPage() {
-  const { mode, demoSet, setDemoSet, showToast } = useAppContext();
+  const { mode, demoSource, demoSet, setDemoSet, showToast } = useAppContext();
   const { data: collectors = [], isLoading } = useCollectors();
+  const { data: health } = useHealth();
+  const modeLabel = demoSource === 'browser' ? 'Browser demo' : mode === 'demo' ? 'Server demo' : 'Live';
   const { data: session } = useSession();
   const logout = useMutation({
     mutationFn: apiClient.logout,
@@ -106,11 +108,24 @@ export function SettingsPage() {
               </span>
             </div>
 
+            <div className={`tile srvmode m-${mode}`}>
+              <span className="sg">
+                <Icon name={mode === 'live' ? 'pulse' : 'spark'} size={18} />
+              </span>
+              <div>
+                <b>{modeLabel}</b>
+                <small>
+                  {demoSource === 'browser' ? 'No server answering' : health ? `Server ${health.version}` : 'Checking…'}
+                </small>
+              </div>
+              <span className="chip">{mode}</span>
+            </div>
+
             {mode === 'demo' && (
               <div className="tile yaml">
                 <span className="sl">
                   <Icon name="spark" size={14} />
-                  Demo dataset
+                  {demoSource === 'server' ? 'Server dataset' : 'Demo dataset'}
                 </span>
                 <nav className="seg" aria-label="Demo scenario">
                   <button

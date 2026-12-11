@@ -25,8 +25,12 @@ export function NetworkPage() {
 
   const { data: netRes, isLoading } = useNetwork();
   const { data: hosts = [] } = useHosts();
-  const { data: pveDetail } = useHostDetail('pve');
-  const { data: nasDetail } = useHostDetail('nas');
+  const network = netRes?.status === 'ready' ? netRes.data : null;
+  // Live ids differ from the demo ("nas:<name>"), so take the detail hosts from the topology itself.
+  const pveId = network?.nodes.find((n) => n.kind === 'hypervisor')?.hostId;
+  const nasId = network?.nodes.find((n) => n.kind === 'nas')?.hostId;
+  const { data: pveDetail } = useHostDetail(pveId);
+  const { data: nasDetail } = useHostDetail(nasId);
   const probeMutation = useProbeNetwork();
 
   const [selectedForwardId, setSelectedForwardId] = useState<string | null>(() => searchParams.get('forward'));
@@ -49,8 +53,6 @@ export function NetworkPage() {
     },
     [setSearchParams],
   );
-
-  const network = netRes?.status === 'ready' ? netRes.data : null;
 
   const selectedForward: PortForward | null = useMemo(() => {
     if (!network || !selectedForwardId) return null;
@@ -161,9 +163,21 @@ export function NetworkPage() {
     );
   }
 
+  const mapped = network.nodes.some((n) => n.kind !== 'internet');
+
   return (
     <Shell title="Network" tabs={tabsNode}>
-      {activeTab === 'map' && (
+      {activeTab === 'map' && !mapped && (
+        <div className="soon-wrap">
+          <div className="tile soon-card">
+            <Hoot mood="sleepy" size={84} tone="light" />
+            <h2>Nothing mapped yet</h2>
+            <p>Hosts appear here as collectors report in.</p>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'map' && mapped && (
         <NetworkMap
           network={network}
           hosts={hosts}

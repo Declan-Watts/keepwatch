@@ -36,6 +36,7 @@ export function TrafficTab({ network }: TrafficTabProps) {
   const outValues = wan.out?.values ?? [];
   const numericAll = [...inValues, ...outValues].filter((v): v is number => v !== null && Number.isFinite(v));
   const maxSeries = numericAll.length > 0 ? Math.max(...numericAll) : 10;
+  const hasWan = numericAll.length > 0 || wan.inBytes24h != null || wan.outBytes24h != null;
 
   const inGb = wan.inBytes24h != null ? Math.round(wan.inBytes24h / GB) : 0;
   const outGb = wan.outBytes24h != null ? Math.round(wan.outBytes24h / GB) : 0;
@@ -67,30 +68,48 @@ export function TrafficTab({ network }: TrafficTabProps) {
           </span>
         </div>
 
-        <div className="ioc">
-          <Trend values={inValues} width={780} height={150} tone="sky" min={0} max={maxSeries} dot={false} />
-          <Trend
-            values={outValues}
-            width={780}
-            height={150}
-            tone="sky"
-            min={0}
-            max={maxSeries}
-            dot={false}
-            className="trend-out"
-          />
-        </div>
-        <div className="ticks">
-          <span>00</span>
-          <span>06</span>
-          <span>12</span>
-          <span>18</span>
-          <span>now</span>
-        </div>
+        {!hasWan ? (
+          <div className="ioc-empty">
+            <Hoot mood="sleepy" size={44} tone="light" />
+            <small>Waiting for router counters</small>
+          </div>
+        ) : (
+          <>
+            <div className="ioc">
+              <Trend values={inValues} width={780} height={150} tone="sky" min={0} max={maxSeries} dot={false} />
+              <Trend
+                values={outValues}
+                width={780}
+                height={150}
+                tone="sky"
+                min={0}
+                max={maxSeries}
+                dot={false}
+                className="trend-out"
+              />
+            </div>
+            <div className="ticks">
+              <span>00</span>
+              <span>06</span>
+              <span>12</span>
+              <span>18</span>
+              <span>now</span>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Blocked counts 2x2 */}
       <div className="blk4">
+        {blocked.length === 0 && (
+          <div className="tile bk1 zero bk-none">
+            <span className="sg">
+              <Icon name="shield" size={18} />
+            </span>
+            <b>0</b>
+            <span>blocked</span>
+          </div>
+        )}
         {blocked.map((b, idx) => (
           <div key={b.kind} className={`tile bk1${b.count === 0 ? ' zero' : ''}`}>
             <span className="sg">

@@ -2,13 +2,15 @@ import type { DemoSet } from '@keepwatch/fixtures';
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
+  type DemoSource,
   getDemoSet,
+  getDemoSource,
   getRuntimeMode,
   type RuntimeMode,
   setDemoSet as setClientDemoSet,
   subscribeMode,
 } from '../api/client';
-import { useKeepwatchEvents } from '../api/queries';
+import { useHealth, useKeepwatchEvents } from '../api/queries';
 import type { IconName } from '../lib/format';
 
 export interface ToastMessage {
@@ -20,6 +22,8 @@ export interface ToastMessage {
 
 interface AppContextValue {
   mode: RuntimeMode;
+  /** Where demo data comes from (null in live mode). */
+  demoSource: DemoSource | null;
   demoSet: DemoSet;
   toggleDemoSet: () => void;
   setDemoSet: (set: DemoSet) => void;
@@ -32,32 +36,22 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   const [mode, setMode] = useState<RuntimeMode>(() => getRuntimeMode());
+  const [demoSource, setDemoSource] = useState<DemoSource | null>(() => getDemoSource());
   const [demoSet, setDemoSetState] = useState<DemoSet>(() => getDemoSet());
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const timerRef = useRef<number | null>(null);
   const toastIdRef = useRef(0);
 
-  useKeepwatchEvents(mode);
+  useHealth();
+  useKeepwatchEvents(demoSource !== 'browser');
 
   useEffect(() => {
     return subscribeMode(() => {
       setMode(getRuntimeMode());
+      setDemoSource(getDemoSource());
       setDemoSetState(getDemoSet());
     });
   }, []);
-
-  const setDemoSet = useCallback(
-    (next: DemoSet) => {
-      setClientDemoSet(next);
-      setDemoSetState(next);
-      void qc.invalidateQueries();
-    },
-    [qc],
-  );
-
-  const toggleDemoSet = useCallback(() => {
-    setDemoSet(demoSet === 'typical' ? 'incident' : 'typical');
-  }, [demoSet, setDemoSet]);
 
   const showToast = useCallback((icon: IconName, title: string, subtitle?: string) => {
     if (timerRef.current !== null) {
@@ -71,6 +65,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, 2400);
   }, []);
 
+  const setDemoSet = useCallback(
+    (next: DemoSet) => {
+      void setClientDemoSet(next).then(
+        () => {
+          setDemoSetState(next);
+          void qc.invalidateQueries();
+        },
+        () => showToast('alert', 'Could not switch demo'),
+      );
+    },
+    [qc, showToast],
+  );
+
+  const toggleDemoSet = useCallback(() => {
+    setDemoSet(demoSet === 'typical' ? 'incident' : 'typical');
+  }, [demoSet, setDemoSet]);
+
   useEffect(() => {
     return () => {
       if (timerRef.current !== null) {
@@ -80,7 +91,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AppContext.Provider value={{ mode, demoSet, toggleDemoSet, setDemoSet, toast, showToast }}>
+    <AppContext.Provider value={{ mode, demoSource, demoSet, toggleDemoSet, setDemoSet, toast, showToast }}>
       {children}
     </AppContext.Provider>
   );

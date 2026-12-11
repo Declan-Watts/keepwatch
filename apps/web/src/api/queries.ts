@@ -1,12 +1,13 @@
 import type { KeepwatchEvent, LogsQuery } from '@keepwatch/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { apiClient, type RuntimeMode } from './client';
+import { apiClient } from './client';
 import type { CreateAppInput, PatchAppInput } from './demoStore';
 import { networkApiClient } from './networkClient';
 
 export const queryKeys = {
   session: ['session'] as const,
+  health: ['health'] as const,
   overview: ['overview'] as const,
   hosts: ['hosts'] as const,
   host: (id: string) => ['hosts', id] as const,
@@ -25,6 +26,16 @@ export function useSession() {
     queryKey: queryKeys.session,
     queryFn: apiClient.getSession,
     staleTime: Infinity,
+    retry: false,
+  });
+}
+
+/** Server health and mode. Fetching it also tells the client whether the server runs in demo or live mode. */
+export function useHealth() {
+  return useQuery({
+    queryKey: queryKeys.health,
+    queryFn: () => apiClient.getHealth(),
+    staleTime: 60_000,
     retry: false,
   });
 }
@@ -169,12 +180,12 @@ export function useIgnoreSuggestion() {
   });
 }
 
-/** Subscribes to /api/events SSE in live mode and invalidates affected queries. */
-export function useKeepwatchEvents(mode: RuntimeMode): void {
+/** Subscribes to /api/events SSE whenever a server answers (live or server demo mode) and invalidates queries. */
+export function useKeepwatchEvents(enabled: boolean): void {
   const qc = useQueryClient();
 
   useEffect(() => {
-    if (mode !== 'live' || typeof EventSource === 'undefined') return;
+    if (!enabled || typeof EventSource === 'undefined') return;
 
     const es = new EventSource('/api/events');
     const handleMessage = (ev: MessageEvent<string>) => {
@@ -224,5 +235,5 @@ export function useKeepwatchEvents(mode: RuntimeMode): void {
     return () => {
       es.close();
     };
-  }, [mode, qc]);
+  }, [enabled, qc]);
 }
