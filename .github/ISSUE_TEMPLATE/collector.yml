@@ -1,0 +1,43 @@
+name: New collector
+description: Ask Keepwatch to read a new kind of source.
+labels: [collector]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Collectors are read-only. They never change the source. See "Adding a collector" in CONTRIBUTING.md.
+  - type: input
+    id: source
+    attributes:
+      label: Source
+      placeholder: TrueNAS, OPNsense, Home Assistant ...
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What Keepwatch should show
+      description: Hosts, metrics, backups, ports, logs, apps ... and where in the UI.
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: How to read it
+      description: API, CLI or file, and a link to its docs.
+    validations:
+      required: true
+  - type: textarea
+    id: access
+    attributes:
+      label: Least access needed
+      description: The smallest role or permission that can read this. Read-only if possible.
+  - type: dropdown
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - I can build it
+        - I can test it against a real install
+        - I can share scrubbed sample responses
+        - Not right now

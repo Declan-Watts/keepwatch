@@ -1,37 +1,38 @@
 # Roadmap
 
-Keepwatch is built in phases. Each phase ships something usable; nothing that changes your lab arrives before the
+Keepwatch grows in small releases. Each one ships something usable. Nothing that changes your lab arrives before the
 approval flow that guards it.
 
-## Phase 1: foundation, read-only (in progress)
+## Shipped in 0.1.0 (2026-12-11)
 
-- Monorepo: `apps/server` (Bun, Hono, SQLite), `apps/web` (React, Vite, Tailwind), `packages/shared` (API types),
-  `packages/fixtures` (synthetic demo lab).
-- Config file (`keepwatch.yaml`), demo mode on the synthetic lab.
-- Collectors: Proxmox (hosts, guests, storage, pending changes, backup jobs, snapshots), Beszel (host metrics and
-  containers), nginx (app discovery), uptime checks.
-- History in SQLite with 1 min → 1 h → 1 day rollups.
-- UI ("Glance" design, Hoot the companion): Overview, Hosts + host detail, Services, Apps launcher, Monitors,
-  Backups (read-only), Settings.
-- MCP server with read-only tools.
-- Simple rules for "needs you" findings (disk filling, check down, pending changes, never backed up).
+The first release. Everything is in [CHANGELOG.md](../CHANGELOG.md).
 
-## Phase 2: the agent and the network
+- **One server.** Bun + Hono, web UI and MCP on one port. Config in `keepwatch.yaml`. Demo mode on a synthetic lab
+  with a typical and an incident set.
+- **Collectors.** Proxmox VE, Beszel, nginx app discovery, uptime checks, Synology DSM, ASUS router with UPnP, the
+  outside probe, AI agents and scheduled jobs, and `keepwatch-agent` on Linux hosts.
+- **Web UI.** Overview, Apps, Hosts, Services, Network (map, exposure, firewall, traffic), Backups, Logs, Monitors,
+  Actions, Agents, Assistant, Settings. Works on a phone. Hoot, the companion.
+- **Findings and drift.** What needs you, with the evidence. Disks and pools filling, memory creep, certificates
+  expiring, stale backups, flapping checks.
+- **Actions with approval.** Plan, approve, run, roll back. Runbooks for pending changes, growing a disk, freeing
+  space, updating and restarting containers, running on many hosts, and guest start, stop and snapshot.
+- **Cloud backup.** A per-item switch with an rclone dry run first and a daily sync.
+- **MCP.** Read tools on by default. Write tools off by default and always waiting for your approval.
+- **Security.** Owner login, hashed tokens, secrets by reference only.
+- **Release.** Container image on GitHub's registry and `keepwatch-agent` binaries for Linux x64 and arm64.
 
-- `keepwatch-agent` per host: containers and their ports, listening sockets, firewall rules, logs, SMART.
-- NAS collector (Synology DSM): disks, volumes, shares, backup tasks.
-- Router collector: port forwards, UPnP mappings; outside probe on a relay you own.
-- Network: Map, Exposure, Firewall, Traffic. Logs explorer.
+## Next: 0.2.0
 
-## Phase 3: actions, with approval
+- **Notifications.** ntfy, Discord and signed webhooks for new findings and waiting approvals, with quiet hours.
+- **Power schedules.** Turn a guest off at night and on in the morning. You approve the schedule once.
+- **Firewall planner.** Suggest tighter rules from what the map and the agents see, as a plan you approve.
+- **More collectors.** Ask for the one you need with a new collector issue.
+- **Live demo.** The web app on fixtures in your browser, no install.
 
-- Runbooks that span the hypervisor and the guest: apply pending changes, grow a disk end to end, safe cleanup,
-  update containers with snapshot and rollback, restart anywhere, run on many hosts, power schedules.
-- Cloud backup switch per item (rclone), with progress and history.
-- MCP write tools, each opt-in and approval-gated.
+## Later
 
-## Phase 4: agents, assistant and release
+- More runbooks.
+- History views for findings and runs.
 
-- Agent activity and secrets (names and metadata only, never values).
-- Findings and drift engine (time-to-threshold), assistant view.
-- Docs, container images, release.
+Ideas are welcome in the issues.
