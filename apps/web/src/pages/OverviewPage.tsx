@@ -1,12 +1,12 @@
-import type { Drift, Finding, HostSummary } from '@keepwatch/shared';
-import { useState } from 'react';
+import type { Finding, HostSummary } from '@keepwatch/shared';
+import { type CSSProperties, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApprovals, useOverview } from '../api/queries';
 import { ApprovalStrip } from '../components/actions/Approvals';
+import { AllFindingsSheet, FindingSheet, NeedRow } from '../components/findings/FindingSheets';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { Ring, type RingTone } from '../components/Ring';
-import { Sheet } from '../components/Sheet';
 import { Shell } from '../components/Shell';
 import { Trend } from '../components/Trend';
 import {
@@ -38,25 +38,8 @@ function hostTileValue(host: HostSummary): string {
   return 'Online';
 }
 
-function findingGlyph(finding: Finding): IconName {
-  const t = finding.title.toLowerCase();
-  if (t.includes('disk')) return 'disk';
-  if (t.includes('login') || t.includes('site') || t.includes('port')) return 'unlock';
-  if (t.includes('backup') || t.includes('backed')) return 'cloud';
-  if (t.includes('down')) return 'x';
-  return 'alert';
-}
-
-function sourceIcon(source: Finding['source']): [IconName, string] {
-  switch (source) {
-    case 'assistant':
-      return ['spark', 'Assistant'];
-    case 'probe':
-      return ['radar', 'Outside probe'];
-    default:
-      return ['shield', 'Rule'];
-  }
-}
+/** Needs you rows shown before "View all". */
+const NEEDS_SHOWN = 6;
 
 function groupIcon(groupId: string): IconName {
   if (groupId.includes('storage') || groupId.includes('nas')) return 'nas';
@@ -69,6 +52,7 @@ export function OverviewPage() {
   const { data: ov, isLoading } = useOverview();
   const { data: approvals } = useApprovals();
   const [selectedFinding, setSelectedFinding] = useState<Finding | null>(null);
+  const [allOpen, setAllOpen] = useState(false);
 
   if (isLoading || !ov) {
     return (
@@ -82,6 +66,7 @@ export function OverviewPage() {
   }
 
   const hostMap = new Map<string, HostSummary>(ov.hostSummaries.map((h) => [h.id, h]));
+  const hostName = (id: string) => hostDisplayName(hostMap.get(id), id);
 
   const upSegs: (RingTone | null)[] = Array.from({ length: Math.max(ov.hosts.total, 1) }, (_, i) =>
     i < ov.hosts.up ? 'ok' : 'crit',
@@ -101,36 +86,18 @@ export function OverviewPage() {
   const primaryGroup = ov.groups[0];
   const secondaryGroups = ov.groups.slice(1);
 
-  const visibleFindings = ov.findings.slice(0, 4);
+  const visibleFindings = ov.findings.slice(0, NEEDS_SHOWN);
   const topFinding = ov.findings[0] ?? null;
   const hasCrit = ov.findings.some((f) => f.severity === 'crit');
   const needsTone = worstTone(ov.findings.map((f) => (f.severity === 'crit' ? 'crit' : 'warn')));
   const assistantMood = hasCrit ? 'alert' : ov.findings.length > 0 ? 'concerned' : 'idle';
   const topDrifts = ov.drifts.slice(0, 2);
 
-  const matchingDrift: Drift | undefined = selectedFinding?.hostId
-    ? ov.drifts.find((d) => d.hostId === selectedFinding.hostId)
-    : undefined;
-
-  const openFindingTarget = (finding: Finding) => {
-    setSelectedFinding(null);
-    const link = finding.link;
-    if (!link) {
-      if (finding.hostId) navigate(`/hosts/${finding.hostId}`);
-      return;
-    }
-    if (link.page === 'host') {
-      navigate(`/hosts/${link.id ?? finding.hostId ?? ''}`);
-    } else if (link.page === 'backups') {
-      navigate('/backups');
-    } else if (link.page === 'monitors') {
-      navigate('/monitors');
-    } else if (link.page === 'network') {
-      navigate('/network?tab=exposure');
-    } else if (link.page === 'app') {
-      navigate('/apps');
-    }
-  };
+  // Only host findings get the host's drift chart; a backup or network finding has nothing to do with it.
+  const matchingDrift =
+    selectedFinding?.hostId && selectedFinding.link?.page === 'host'
+      ? ov.drifts.find((d) => d.hostId === selectedFinding.hostId)
+      : undefined;
 
   const renderHostTile = (host: HostSummary) => {
     const tone = host.status === 'down' ? 'down' : statusToTone(host.status);
@@ -175,7 +142,7 @@ export function OverviewPage() {
           {headHost?.cpuPct != null && <span className="mini">{Math.round(headHost.cpuPct)}%</span>}
           <Icon name="chev" size={14} className="chev" />
         </button>
-        <div className="tgrid c3">{bodyHosts.map(renderHostTile)}</div>
+        <div className="tgrid fill">{bodyHosts.map(renderHostTile)}</div>
       </div>
     );
   };
@@ -256,12 +223,11 @@ export function OverviewPage() {
 
           {/* Secondary room trays */}
           {secondaryGroups.length > 0 && (
-            <div className="tray-row">
+            <div className="tray-row ov-trays">
               {secondaryGroups.map((group) => {
                 const items = group.hostIds.map((id) => hostMap.get(id)).filter((h): h is HostSummary => Boolean(h));
-                const cols = items.length <= 1 ? 'c1' : 'c2';
                 return (
-                  <div key={group.id} className="tray">
+                  <div key={group.id} className="tray" style={{ '--n': Math.max(items.length, 1) } as CSSProperties}>
                     <button
                       type="button"
                       className="trayhead"
@@ -271,7 +237,7 @@ export function OverviewPage() {
                       <b>{group.name}</b>
                       <Icon name="chev" size={14} className="chev" />
                     </button>
-                    <div className={`tgrid ${cols}`}>{items.map(renderHostTile)}</div>
+                    <div className="tgrid fill">{items.map(renderHostTile)}</div>
                   </div>
                 );
               })}
@@ -295,30 +261,20 @@ export function OverviewPage() {
                 <b>All clear</b>
               </div>
             ) : (
-              visibleFindings.map((finding) => {
-                const [srcGlyph, srcLabel] = sourceIcon(finding.source);
-                const hostName = finding.hostId
-                  ? hostDisplayName(hostMap.get(finding.hostId), finding.hostId)
-                  : undefined;
-                return (
-                  <button
-                    key={finding.id}
-                    type="button"
-                    className={`need t-${finding.severity === 'crit' ? 'crit' : 'warn'} hover`}
-                    onClick={() => setSelectedFinding(finding)}
-                    data-kw-look={finding.severity === 'crit' ? 9 : 2}
-                  >
-                    <span className="ng">
-                      <Icon name={findingGlyph(finding)} size={18} />
-                    </span>
-                    <b>{finding.title}</b>
-                    <span className={`src s-${finding.source}`} title={srcLabel}>
-                      <Icon name={srcGlyph} size={13} />
-                    </span>
-                    {hostName && <span className="chip">{hostName}</span>}
-                  </button>
-                );
-              })
+              visibleFindings.map((finding) => (
+                <NeedRow
+                  key={finding.id}
+                  finding={finding}
+                  hostName={hostName}
+                  onOpen={() => setSelectedFinding(finding)}
+                />
+              ))
+            )}
+            {ov.findings.length > NEEDS_SHOWN && (
+              <button type="button" className="needall hover" onClick={() => setAllOpen(true)}>
+                View all <b>{ov.findings.length}</b>
+                <Icon name="chev" size={14} />
+              </button>
             )}
           </div>
 
@@ -396,110 +352,22 @@ export function OverviewPage() {
         </section>
       </div>
 
-      {/* Finding detail sheet */}
-      <Sheet
-        open={Boolean(selectedFinding)}
+      <AllFindingsSheet
+        open={allOpen}
+        findings={ov.findings}
+        hostName={hostName}
+        onClose={() => setAllOpen(false)}
+        onPick={(finding) => {
+          setAllOpen(false);
+          setSelectedFinding(finding);
+        }}
+      />
+      <FindingSheet
+        finding={selectedFinding}
+        drift={matchingDrift}
+        hostName={hostName}
         onClose={() => setSelectedFinding(null)}
-        ariaLabel={selectedFinding?.title ?? 'Finding details'}
-        className="aisheet"
-      >
-        {selectedFinding && (
-          <>
-            <header className="shead">
-              <span
-                className={`sg ${selectedFinding.source === 'assistant' ? 'ai' : `t-${selectedFinding.severity === 'crit' ? 'crit' : 'warn'}`}`}
-              >
-                <Icon
-                  name={selectedFinding.source === 'assistant' ? 'spark' : findingGlyph(selectedFinding)}
-                  size={22}
-                />
-              </span>
-              <div>
-                <h2>{selectedFinding.source === 'assistant' ? 'Assistant' : 'Finding'}</h2>
-                <small>
-                  {selectedFinding.source}
-                  {selectedFinding.since ? ` · ${formatTimeAgo(selectedFinding.since)}` : ''}
-                </small>
-              </div>
-              <button type="button" className="xbtn" onClick={() => setSelectedFinding(null)} aria-label="Close">
-                <Icon name="x" size={16} />
-              </button>
-            </header>
-
-            <h3 className="ftitle">{selectedFinding.title}</h3>
-
-            {matchingDrift && (
-              <div className="fchart">
-                <div className="fhead">
-                  <span className="sl">
-                    <Icon name="up" size={14} />
-                    {matchingDrift.label}
-                  </span>
-                  <span className={`fnow t-${selectedFinding.severity === 'crit' ? 'crit' : 'warn'}`}>
-                    {matchingDrift.now}
-                    {matchingDrift.unit}
-                  </span>
-                </div>
-                <Trend
-                  values={matchingDrift.series.values}
-                  width={396}
-                  height={140}
-                  tone={selectedFinding.severity === 'crit' ? 'crit' : 'warn'}
-                  base={matchingDrift.series.values[0] ?? 0}
-                  min={0}
-                />
-                <div className="ticks">
-                  <span>30 d</span>
-                  <span>today</span>
-                </div>
-              </div>
-            )}
-
-            <div className="fstats">
-              <div>
-                <b>
-                  {selectedFinding.hostId
-                    ? hostDisplayName(hostMap.get(selectedFinding.hostId), selectedFinding.hostId)
-                    : 'Lab'}
-                </b>
-                <small>Scope</small>
-              </div>
-              <div>
-                <b>{selectedFinding.severity === 'crit' ? 'Critical' : 'Warning'}</b>
-                <small>Severity</small>
-              </div>
-            </div>
-
-            {selectedFinding.basedOn.length > 0 && (
-              <div className="basedon">
-                <small>Based on</small>
-                {selectedFinding.basedOn.map((ev) => (
-                  <span key={ev} className="chip ai">
-                    <Icon name="spark" size={12} />
-                    {ev}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            <div className="sact">
-              <button type="button" className="btn primary" onClick={() => openFindingTarget(selectedFinding)}>
-                <Icon name="ext" size={16} />
-                {selectedFinding.link?.page === 'backups'
-                  ? 'Open backups'
-                  : selectedFinding.link?.page === 'network'
-                    ? 'Open network'
-                    : selectedFinding.hostId
-                      ? `Open ${hostDisplayName(hostMap.get(selectedFinding.hostId), selectedFinding.hostId)}`
-                      : 'Inspect'}
-              </button>
-              <button type="button" className="btn ghost" onClick={() => setSelectedFinding(null)}>
-                Close
-              </button>
-            </div>
-          </>
-        )}
-      </Sheet>
+      />
     </Shell>
   );
 }
