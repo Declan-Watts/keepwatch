@@ -1,8 +1,10 @@
 import type { BackupItem, HostDetail, ServiceSummary } from '@keepwatch/shared';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useFindings, useHostDetail, useHosts, useMonitors } from '../api/queries';
+import { useFindings, useHostDetail, useHosts, useLogs, useMonitors, useNetwork } from '../api/queries';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
+import { LogList } from '../components/logs/LogList';
+import { NetworkMap } from '../components/network/NetworkMap';
 import { Ring, type RingTone, StatusIcon } from '../components/Ring';
 import { Shell } from '../components/Shell';
 import { Trend } from '../components/Trend';
@@ -18,8 +20,9 @@ import {
   pct,
   statusToTone,
 } from '../lib/format';
+import { nodeDisplayName, nodeGlyph } from '../lib/network';
 
-type HostTab = 'overview' | 'containers' | 'metrics' | 'backups';
+type HostTab = 'overview' | 'containers' | 'metrics' | 'logs' | 'backups' | 'connections';
 
 function BigMetricRing({
   frac,
@@ -155,12 +158,25 @@ export function HostDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
   const activeTab: HostTab =
-    tabParam === 'containers' || tabParam === 'metrics' || tabParam === 'backups' ? tabParam : 'overview';
+    tabParam === 'containers' ||
+    tabParam === 'metrics' ||
+    tabParam === 'logs' ||
+    tabParam === 'backups' ||
+    tabParam === 'connections'
+      ? tabParam
+      : 'overview';
 
   const { data: host, isLoading, isError } = useHostDetail(id);
   const { data: allHosts = [] } = useHosts();
+  const { data: pveDetail } = useHostDetail('pve');
+  const { data: nasDetail } = useHostDetail('nas');
   const { data: allFindings = [] } = useFindings();
   const { data: monitorsData } = useMonitors();
+  const { data: networkRes } = useNetwork();
+  const { data: logsRes } = useLogs({ host: id, limit: 200 }, { enabled: Boolean(id) });
+
+  const networkData = networkRes?.status === 'ready' ? networkRes.data : null;
+  const hostLogs = logsRes?.status === 'ready' ? logsRes.data : null;
 
   const setTab = (next: HostTab) => {
     setSearchParams(next === 'overview' ? {} : { tab: next }, { replace: true });
@@ -228,9 +244,16 @@ export function HostDetailPage() {
       <button type="button" className={activeTab === 'metrics' ? 'on' : ''} onClick={() => setTab('metrics')}>
         Metrics
       </button>
+      <button type="button" className={activeTab === 'logs' ? 'on' : ''} onClick={() => setTab('logs')}>
+        Logs
+        {hostLogs && hostLogs.lines.length > 0 && <i className="segn">{hostLogs.lines.length}</i>}
+      </button>
       <button type="button" className={activeTab === 'backups' ? 'on' : ''} onClick={() => setTab('backups')}>
         Backups
         {hostBackups.length > 0 && <i className="segn">{hostBackups.length}</i>}
+      </button>
+      <button type="button" className={activeTab === 'connections' ? 'on' : ''} onClick={() => setTab('connections')}>
+        Connections
       </button>
     </nav>
   );
@@ -635,12 +658,134 @@ export function HostDetailPage() {
     );
   };
 
+  const renderLogsTab = () => {
+    if (!hostLogs) {
+      return (
+        <div className="tile empty">
+          <Hoot mood="sleepy" size={64} tone="light" />
+          <b>Collecting logs</b>
+        </div>
+      );
+    }
+    if (hostLogs.lines.length === 0) {
+      return (
+        <div className="tile empty">
+          <Icon name="logs" size={30} />
+          <b>No logs from this host</b>
+        </div>
+      );
+    }
+    return <LogList lines={hostLogs.lines} hideHostChip />;
+  };
+
+  const renderConnectionsTab = (h: HostDetail) => {
+    if (!networkData) {
+      return (
+        <div className="tile empty">
+          <Hoot mood="sleepy" size={64} tone="light" />
+          <b>Collecting connections</b>
+        </div>
+      );
+    }
+    const nodeMap = new Map(networkData.nodes.map((n) => [n.id, n]));
+    const isRouter = h.kind === 'router' || h.id === 'router';
+
+    const linkRows = isRouter
+      ? networkData.forwards.map((f) => {
+          const targetNode = f.targetHostId ? nodeMap.get(f.targetHostId) : undefined;
+          const t = statusToTone(f.risk);
+          return (
+            <button
+              key={f.id}
+              type="button"
+              className={`crow t-${t} hover`}
+              onClick={() => navigate(`/network?tab=exposure&forward=${f.id}`)}
+            >
+              <span className="cdir in">
+                <Icon name="arrDown" size={14} />
+              </span>
+              <span className="peer">
+                <Icon name={targetNode ? nodeGlyph(targetNode) : 'server'} size={15} />
+                {targetNode ? nodeDisplayName(targetNode) : (f.targetHostId ?? f.targetIp ?? '')}
+              </span>
+              <code>{f.externalPort}</code>
+              <span className="cv">
+                <Icon name={f.risk === 'ok' ? 'lock' : 'unlock'} size={14} />
+              </span>
+            </button>
+          );
+        })
+      : networkData.edges
+          .filter((e) => e.from === h.id || e.to === h.id)
+          .map((e) => {
+            const out = e.from === h.id;
+            const peerId = out ? e.to : e.from;
+            const peerNode = nodeMap.get(peerId);
+            const blk = !e.allowed;
+            const firstPort = e.ports.split(',')[0]?.trim() ?? e.ports;
+            return (
+              <div key={e.id} className={`crow${blk ? ' blk' : ''}${e.down ? ' cut' : ''}`}>
+                <span className={`cdir ${out ? 'out' : 'in'}`}>
+                  <Icon name={out ? 'arrUp' : 'arrDown'} size={14} />
+                </span>
+                <span className="peer">
+                  <Icon name={peerNode ? nodeGlyph(peerNode) : 'globe'} size={15} />
+                  {peerNode ? nodeDisplayName(peerNode) : peerId}
+                </span>
+                <code>{firstPort}</code>
+                <span className="cv">
+                  {blk ? (
+                    <>
+                      <Icon name="ban" size={14} />
+                      {e.attempts24h ?? ''}
+                    </>
+                  ) : e.down ? (
+                    <Icon name="x" size={14} />
+                  ) : e.bytes24h != null ? (
+                    formatBytes(e.bytes24h, 0)
+                  ) : (
+                    '—'
+                  )}
+                </span>
+              </div>
+            );
+          });
+
+    return (
+      <div className="conn">
+        <div className="cmap-wrap">
+          <NetworkMap
+            network={networkData}
+            hosts={allHosts}
+            pveDetail={pveDetail}
+            nasDetail={nasDetail}
+            focusNodeId={h.id}
+            compact
+          />
+        </div>
+        <div className="tile clist">
+          <span className="sl">
+            <Icon name="route" size={14} />
+            {linkRows.length} links
+          </span>
+          {linkRows.length > 0 ? linkRows : <div className="allgood">No links</div>}
+          <button type="button" className="btn soft sm" onClick={() => navigate('/network')}>
+            <Icon name="route" size={16} />
+            Open map
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <Shell title={titleNode} tabs={tabsNode}>
       {activeTab === 'overview' && renderOverviewTab(host)}
       {activeTab === 'containers' && renderContainersTab()}
       {activeTab === 'metrics' && renderMetricsTab()}
+      {activeTab === 'logs' && renderLogsTab()}
       {activeTab === 'backups' && renderBackupsTab()}
+      {activeTab === 'connections' && renderConnectionsTab(host)}
     </Shell>
   );
 }

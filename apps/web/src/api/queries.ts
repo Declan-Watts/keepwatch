@@ -1,8 +1,9 @@
-import type { KeepwatchEvent } from '@keepwatch/shared';
+import type { KeepwatchEvent, LogsQuery } from '@keepwatch/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { apiClient, type RuntimeMode } from './client';
 import type { CreateAppInput, PatchAppInput } from './demoStore';
+import { networkApiClient } from './networkClient';
 
 export const queryKeys = {
   overview: ['overview'] as const,
@@ -14,6 +15,8 @@ export const queryKeys = {
   backups: ['backups'] as const,
   findings: ['findings'] as const,
   collectors: ['collectors'] as const,
+  network: ['network'] as const,
+  logs: (query: LogsQuery) => ['logs', query] as const,
 };
 
 export function useOverview() {
@@ -89,6 +92,33 @@ export function useCollectors() {
   });
 }
 
+export function useNetwork() {
+  return useQuery({
+    queryKey: queryKeys.network,
+    queryFn: () => networkApiClient.getNetwork(),
+    staleTime: 15_000,
+  });
+}
+
+export function useProbeNetwork() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => networkApiClient.probeNetwork(),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.network });
+    },
+  });
+}
+
+export function useLogs(query: LogsQuery = {}, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: queryKeys.logs(query),
+    queryFn: () => networkApiClient.getLogs(query),
+    enabled: options?.enabled ?? true,
+    staleTime: 10_000,
+  });
+}
+
 export function usePatchApp() {
   const qc = useQueryClient();
   return useMutation({
@@ -161,6 +191,10 @@ export function useKeepwatchEvents(mode: RuntimeMode): void {
               void qc.invalidateQueries({ queryKey: queryKeys.findings });
             } else if (key === 'collectors') {
               void qc.invalidateQueries({ queryKey: queryKeys.collectors });
+            } else if (key === 'network') {
+              void qc.invalidateQueries({ queryKey: queryKeys.network });
+            } else if (key === 'logs') {
+              void qc.invalidateQueries({ queryKey: ['logs'] });
             }
           }
         }
