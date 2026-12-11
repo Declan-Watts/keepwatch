@@ -1,0 +1,246 @@
+/**
+ * Maps the synthetic demo lab's runbooks, action history, assistant (MCP) and agents to the phase 3–4 contract.
+ * Invented data only. Secrets are names and metadata; there are no values anywhere.
+ */
+import type {
+  ActionPlan,
+  ActionRun,
+  ActionsView,
+  AgentsView,
+  Approval,
+  AssistantView,
+  Runbook,
+  RunbookId,
+  SecretMeta,
+} from '@keepwatch/shared';
+import { type DemoSet, demoLab } from './index';
+
+const DEMO_NOW = '2026-12-10T21:40:00+13:00';
+const at = (hhmm: string) => `2026-12-10T${hhmm}:00+13:00`;
+
+const IDS: Record<string, RunbookId> = {
+  apply: 'apply-pending',
+  grow: 'grow-disk',
+  clean: 'free-space',
+  update: 'update-containers',
+  restart: 'restart-container',
+  run: 'run-command',
+  power: 'power-schedule',
+  startmedia: 'start-guest',
+};
+const ICONS: Record<RunbookId, string> = {
+  'apply-pending': 'restart',
+  'grow-disk': 'disk',
+  'free-space': 'broom',
+  'update-containers': 'arrow-up',
+  'restart-container': 'box',
+  'run-command': 'terminal',
+  'power-schedule': 'moon',
+  'start-guest': 'play',
+  'stop-guest': 'stop',
+  snapshot: 'camera',
+  'cloud-backup': 'cloud',
+};
+const SHORT_WHY: Partial<Record<RunbookId, string>> = {
+  'apply-pending': 'Needs a full stop/start',
+  'grow-disk': 'Inside the guest too',
+  'free-space': 'Dry run first',
+  'update-containers': 'Rolls back on failure',
+  'restart-container': 'Any host, one place',
+  'run-command': 'Many hosts at once',
+  'power-schedule': 'Off overnight',
+  'start-guest': 'More RAM, then start',
+};
+
+export function actions(set: DemoSet = 'typical'): ActionsView {
+  const L = demoLab[set];
+  const runbooks: Runbook[] = L.runbooks
+    .filter((r) => r.id !== 'raid')
+    .map((r) => {
+      const id = IDS[r.id] ?? 'run-command';
+      const risk: Runbook['risk'] = /downtime|kicked/.test(r.risk)
+        ? 'downtime'
+        : r.risk.startsWith('none')
+          ? 'none'
+          : 'low';
+      return {
+        id,
+        name: r.name,
+        icon: ICONS[id],
+        why: SHORT_WHY[id] ?? r.why,
+        risk,
+        targets:
+          id === 'grow-disk' || id === 'free-space'
+            ? ['devbox']
+            : id === 'update-containers'
+              ? ['media']
+              : id === 'start-guest'
+                ? ['media']
+                : id === 'power-schedule'
+                  ? ['games']
+                  : ['edge', 'media', 'devbox', 'home', 'games'],
+        params:
+          id === 'grow-disk'
+            ? [{ key: 'size', label: 'New size', kind: 'size', unit: 'GB', default: 1000, min: 750, required: true }]
+            : id === 'restart-container'
+              ? [{ key: 'container', label: 'Container', kind: 'container', required: true }]
+              : id === 'run-command'
+                ? [
+                    { key: 'hosts', label: 'Hosts', kind: 'hosts', required: true },
+                    { key: 'command', label: 'Command', kind: 'text', required: true },
+                  ]
+                : [],
+        snapshot: r.steps.some((s) => /snapshot/i.test(s)),
+      };
+    });
+  const runs: ActionRun[] = L.actionHistory.map((h, i) => {
+    const id =
+      Object.entries(IDS).find(([, v]) => L.runbooks.find((r) => r.name === h.name && IDS[r.id] === v))?.[1] ??
+      'free-space';
+    const status: ActionRun['status'] =
+      h.result === 'rolled back' ? 'rolled-back' : h.result === 'ok' ? 'done' : 'failed';
+    return {
+      id: `run-${i}`,
+      planId: `plan-${i}`,
+      runbookId: id,
+      hostId: h.target.split(' · ')[0] ?? h.target,
+      status,
+      requestedBy: h.by === 'schedule' ? 'schedule' : h.by.startsWith('assistant') ? 'assistant' : 'owner',
+      createdAt: DEMO_NOW,
+      finishedAt: DEMO_NOW,
+      steps: [],
+      progress: 1,
+      result: h.detail,
+    };
+  });
+  return {
+    runbooks,
+    pending: L.pending.map((p) => ({ hostId: p.host, label: p.change, key: 'config' })),
+    runs,
+    enabled: true,
+  };
+}
+
+/** A demo plan for any runbook (the free-space one carries the dry-run list). */
+export function plan(runbookId: RunbookId, hostId: string, set: DemoSet = 'typical'): ActionPlan {
+  const L = demoLab[set];
+  const raw = L.runbooks.find((r) => IDS[r.id] === runbookId);
+  const dry = (raw as { dry?: { what: string; n: number; gb: number }[] } | undefined)?.dry;
+  return {
+    id: `plan-${runbookId}-${hostId}`,
+    runbookId,
+    hostId,
+    params: {},
+    steps: (raw?.steps ?? ['Run']).map((label) => ({
+      label,
+      where: /guest|inside|growpart|pvresize|filesystem|fstrim|prune|vacuum|images|cache|volumes|logs|dry run/i.test(label) ? 'guest' : 'hypervisor',
+    })),
+    dryRun: dry?.map((d) => ({ label: d.what, count: d.n, bytes: Math.round(d.gb * 1024 ** 3) })),
+    risk: 'low',
+    estimate: 90,
+    snapshot: (raw?.steps ?? []).some((s) => /snapshot/i.test(s)),
+    expiresAt: '2026-12-10T22:10:00+13:00',
+  };
+}
+
+export function assistant(set: DemoSet = 'typical'): AssistantView {
+  const L = demoLab[set];
+  const approvals: Approval[] =
+    set === 'incident'
+      ? [
+          {
+            id: 'appr-1',
+            kind: 'mcp-tool',
+            status: 'pending',
+            requestedBy: { by: 'assistant', client: 'Claude Desktop', at: at('21:40') },
+            tool: 'vm.start',
+            args: 'media (VM 104)',
+            expiresAt: '2026-12-10T22:10:00+13:00',
+          },
+        ]
+      : [
+          {
+            id: 'appr-1',
+            kind: 'mcp-tool',
+            status: 'pending',
+            requestedBy: { by: 'assistant', client: 'Claude Desktop', at: at('21:40') },
+            tool: 'backups.enable_cloud',
+            args: 'archive · 380 GB',
+            expiresAt: '2026-12-10T22:10:00+13:00',
+          },
+        ];
+  return {
+    notes: L.assistant.map((n, i) => ({
+      id: `note-${i}`,
+      at: at(n.at),
+      text: n.text,
+      basedOn: n.basedOn.split(/,\s*/),
+    })),
+    clients: L.mcp.clients.map((c) => ({
+      name: c.name,
+      transport: c.kind === 'http' ? 'http' : 'stdio',
+      connectedSince: at(c.since),
+      lastCallAt: at(c.last),
+      calls24h: c.calls,
+    })),
+    tools: L.mcp.tools.map((t) => ({
+      name: t.name,
+      mode: t.mode === 'write' ? 'write' : 'read',
+      enabled: t.on,
+      needsApproval: t.mode === 'write',
+      calls24h: t.calls,
+    })),
+    calls: L.mcp.calls.map((c, i) => ({
+      id: `call-${i}`,
+      at: at(c.at),
+      client: c.client,
+      tool: c.tool,
+      args: c.args,
+      durationMs: c.ms ?? undefined,
+      result:
+        c.result === 'ok'
+          ? 'ok'
+          : c.result === 'denied'
+            ? 'denied'
+            : c.result === 'waiting for you'
+              ? 'waiting'
+              : 'error',
+    })),
+    approvals,
+  };
+}
+
+export function agents(set: DemoSet = 'typical'): AgentsView {
+  const L = demoLab[set];
+  const minutes = (d: string) => Number.parseInt(d, 10) * 60;
+  const secrets: SecretMeta[] = L.secrets.map((s) => ({
+    name: s.name,
+    store: (['env file', 'keychain', 'file', 'vault'] as const).find((x) => x === s.store) ?? 'other',
+    scope: s.scope,
+    usedBy: s.usedBy,
+    lastUsed: s.lastUsed,
+    ageDays: s.age,
+    flags: s.flag === 'old' || s.flag === 'unused' || s.flag === 'wide' ? [s.flag] : [],
+  }));
+  return {
+    runs: L.agentRuns.map((r) => ({
+      id: r.id,
+      agent: r.agent,
+      model: r.model,
+      trigger: r.trigger === 'schedule' || r.trigger === 'webhook' || r.trigger === 'delegated' ? r.trigger : 'manual',
+      status: r.status === 'running' || r.status === 'failed' ? r.status : 'done',
+      startedAt: at(r.started),
+      durationSeconds: minutes(r.dur),
+      toolCalls: r.tools,
+      project: r.repo,
+    })),
+    activity: { stepSeconds: 3600, values: L.agentActivity },
+    bots: L.bots.map((b) => ({
+      name: b.name,
+      every: b.every,
+      last: b.last === 'failed' ? 'failed' : 'ok',
+      next: b.next,
+    })),
+    secrets,
+  };
+}
