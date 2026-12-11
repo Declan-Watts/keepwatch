@@ -175,6 +175,15 @@ describe('update-containers', () => {
     await expect(runSteps(other.ctx, again.steps)).rejects.toThrow('Rollback did not restore every service');
   });
 
+  test('an inventory with cut output is refused, never half-checked', async () => {
+    const f = setup(true);
+    f.replies.set(inspect, { stdout: services, truncated: true });
+    const planned = await updateContainers.plan(f.ctx, 'pve:qemu:101', { project: 'media' });
+    const result = await runSteps(f.ctx, planned.steps).catch((e: unknown) => e);
+    expect(JSON.stringify(result)).toContain('output too long to check');
+    expect(f.execs.some((e) => e.includes(' pull'))).toBe(false);
+  });
+
   test('unknown project is a blocker; invalid names are refused', async () => {
     const f = setup(true);
     expect((await updateContainers.plan(f.ctx, 'pve:qemu:101', { project: 'missing' })).plan.blockers).toEqual([

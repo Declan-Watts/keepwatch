@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createGuestExec, lastLines, NO_CONTAINER_EXEC } from '../src/actions/guest-exec';
+import { createGuestExec, NO_CONTAINER_EXEC, tail } from '../src/actions/guest-exec';
 import { type GuestTarget, UnknownStateError } from '../src/actions/types';
 import type { Fetch } from '../src/collectors/http';
 import { parseConfig } from '../src/config';
@@ -62,7 +62,7 @@ test('run sends argv, polls exec-status and returns output', async () => {
     'GET /nodes/orbit/qemu/701/agent/exec-status?pid=4242',
     'GET /nodes/orbit/qemu/701/agent/exec-status?pid=4242',
   ]);
-  expect(result).toEqual({ exitCode: 0, stdout: 'Filesystem  Size\n/dev/sda1 1T', stderr: '' });
+  expect(result).toEqual({ exitCode: 0, stdout: 'Filesystem  Size\n/dev/sda1 1T', stderr: '', truncated: false });
 });
 
 test('run is bounded: killed at the deadline it times out; still running after the grace it is unknown', async () => {
@@ -107,6 +107,19 @@ test('a lost exec reply is an unknown state; a 4xx means the command never start
   await (error as UnknownStateError).settled;
   expect(lost.calls).toContain('GET /nodes/orbit/qemu/701/status/current');
 
+  // "unknown" (or anything but an explicit "stopped") proves nothing: the host stays locked until the cap.
+  let status = 'unknown';
+  const unsure = fake((method, path) => {
+    if (method === 'POST') throw new Error('connection reset');
+    if (path.endsWith('/status/current')) return Response.json({ data: { status } });
+    return Response.json({ data: { exited: 0 } });
+  });
+  const unknown = (await unsure.exec.run(vm, ['true'], 1000).catch((e: unknown) => e)) as UnknownStateError;
+  const started = Date.now();
+  await unknown.settled;
+  expect(Date.now() - started).toBeGreaterThanOrEqual(150);
+  status = 'stopped';
+
   stopped = false;
   const busy = reply(() => new Response('proxy error', { status: 502 }));
   expect(await busy.exec.run(vm, ['true'], 1000).catch((e: unknown) => e)).toBeInstanceOf(UnknownStateError);
@@ -117,10 +130,7 @@ test('a lost exec reply is an unknown state; a 4xx means the command never start
   expect(plain).not.toBeInstanceOf(UnknownStateError);
 });
 
-test('output keeps the last 200 lines', () => {
-  const text = Array.from({ length: 500 }, (_, i) => `line ${i}`).join('\n');
-  const kept = lastLines(text).split('\n');
-  expect(kept).toHaveLength(200);
-  expect(kept[0]).toBe('line 300');
-  expect(kept.at(-1)).toBe('line 499');
+test('long output keeps its tail and says it was cut', () => {
+  expect(tail('a\nb\n', 10)).toEqual({ text: 'a\nb', cut: false });
+  expect(tail('0123456789abc', 4)).toEqual({ text: '9abc', cut: true });
 });

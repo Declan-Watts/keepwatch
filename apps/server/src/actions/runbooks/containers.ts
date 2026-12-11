@@ -244,11 +244,11 @@ export const updateContainers: RunbookImpl = {
     const ids = [...compose, 'ps', '-a', '-q'];
     /** The project's containers → service states, read with `docker inspect`. */
     const services = async (run: ActionContext) => {
-      const found = (await exec(run, target, ids, 60_000)).split('\n').map((id) => id.trim());
+      const found = (await exec(run, target, ids, 60_000, true)).split('\n').map((id) => id.trim());
       const containers = found.filter((id) => CONTAINER_ID.test(id));
       if (!containers.length || containers.length !== found.filter(Boolean).length) return undefined;
       return serviceStates(
-        await exec(run, target, ['docker', 'inspect', '--format', SERVICE_FORMAT, ...containers], 60_000),
+        await exec(run, target, ['docker', 'inspect', '--format', SERVICE_FORMAT, ...containers], 60_000, true),
       );
     };
     let recorded: { id: string; ref: string }[] = [];
@@ -259,7 +259,7 @@ export const updateContainers: RunbookImpl = {
         where: 'guest',
         command: show(images),
         run: async (run) => {
-          const found = imageTags(await exec(run, target, images, 60_000));
+          const found = imageTags(await exec(run, target, images, 60_000, true));
           const states = await services(run);
           if (!found || !states) throw new Error('Cannot record every image');
           recorded = found;

@@ -516,7 +516,7 @@ test('close() cancels running actions and waits for their undo, bounded', async 
   await stuck.engine.close();
 });
 
-test('credentials never reach the preview, the stored output or the audit log', async () => {
+test('the preview shows exactly what runs; stored output, audit log and settled approvals keep no credentials', async () => {
   expect(redact('curl -H "Authorization: Bearer abc.def" https://x.example.test')).toBe(
     'curl -H "Authorization: Bearer •••" https://x.example.test',
   );
@@ -537,12 +537,21 @@ test('credentials never reach the preview, the stored output or the audit log', 
     },
   ];
   const planned = await engine.plan({ runbookId: 'grow-disk', hostId: 'pve:qemu:701', params: {} }, 'owner');
-  expect(planned.steps[0]?.command).toBe("sh -c 'deploy --token=•••'");
-  expect(planned.params).toEqual({ command: 'deploy --token=•••' });
+  // What the owner approves is exactly what runs.
+  expect(planned.steps[0]?.command).toBe("sh -c 'deploy --token=s3cr3t'");
+  expect(planned.params).toEqual({ command: 'deploy --token=s3cr3t' });
   const run = await engine.run(planned.id);
   await engine.idle();
   expect(engine.get(run.id)?.steps[0]?.output).toEqual(['login ok, password: •••']);
   expect(JSON.stringify([engine.get(run.id), audited])).not.toContain('s3cr3t');
+
+  // An assistant request shows the exact command while pending; once decided, history keeps no credentials.
+  const asked = await engine.plan({ runbookId: 'grow-disk', hostId: 'pve:qemu:701', params: {} });
+  await engine.run(asked.id, 'assistant', 'desk');
+  const [pending] = engine.approvals().filter((a) => a.status === 'pending');
+  expect(pending?.plan?.steps[0]?.command).toBe("sh -c 'deploy --token=s3cr3t'");
+  await engine.decide(pending?.id ?? '', 'deny');
+  expect(JSON.stringify(engine.approvals())).not.toContain('s3cr3t');
   await engine.close();
 });
 
@@ -566,10 +575,10 @@ test('redaction never hides what runs, and quoting never splits a secret out of 
   expect(redact('TOKEN="$(cat /etc/hostname)"')).toBe('TOKEN="$(cat /etc/hostname)"');
   // JSON-style keys in output.
   expect(redact('{"password": "x1", "token":"y2"}')).toBe('{"password": •••, "token":•••}');
-  // Each argv element is redacted before display quoting.
-  expect(show(['curl', '-u', 'password=a b'])).toBe("curl -u 'password=•••'");
-  expect(show(['env', "TOKEN='a b'", 'run'])).toBe("env 'TOKEN=•••' run");
-  expect(show(['sh', '-c', 'TOKEN=fake;echo ok'])).toBe("sh -c 'TOKEN=•••;echo ok'");
+  // `KEY= cmd` sets an empty KEY and runs cmd: nothing to hide.
+  expect(redact('TOKEN= echo ok')).toBe('TOKEN= echo ok');
+  // Previews are never redacted: show() only quotes.
+  expect(show(['sh', '-c', 'TOKEN=fake;echo ok'])).toBe("sh -c 'TOKEN=fake;echo ok'");
 });
 
 test('hosts are released when saving the run fails at start or at the end', async () => {

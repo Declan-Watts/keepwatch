@@ -7,7 +7,6 @@
 import type { ActionPlan, HostDetail, PlanStep, Runbook } from '@keepwatch/shared';
 import { z } from 'zod';
 import { rollbackTo, snapshotName } from '../proxmox-writer';
-import { redactArg } from '../redact';
 import {
   type ActionContext,
   ActionError,
@@ -48,24 +47,24 @@ export function vmTarget(ctx: DescribeCtx, hostId: string): GuestTarget {
   return target;
 }
 
-/**
- * Human-readable argv for the plan preview (POSIX quoting, display only: we never run this string). Each element is
- * redacted before quoting, so quoting can't split a secret out of view.
- */
+/** Human-readable argv for the plan preview (POSIX quoting, display only: we never run this string). Not redacted. */
 export function show(argv: string[]) {
-  return argv
-    .map((raw, index) => {
-      const arg = redactArg(raw, argv[index - 1] === '-c');
-      return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
-    })
-    .join(' ');
+  return argv.map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`)).join(' ');
 }
 
 const lines = (text: string) => text.split('\n').filter((line) => line.trim() !== '');
 
 /** Run argv in the guest, stream its output into the step log, and throw on a non-zero exit. */
-export async function exec(ctx: ActionContext, target: GuestTarget, argv: string[], timeoutMs: number) {
+export async function exec(
+  ctx: ActionContext,
+  target: GuestTarget,
+  argv: string[],
+  timeoutMs: number,
+  /** The caller checks every line (an inventory): refuse output that was cut. */
+  complete = false,
+) {
   const out = await ctx.guest.run(target, argv, timeoutMs);
+  if (complete && out.truncated) throw new Error(`${argv[0]} output too long to check`);
   for (const line of [...lines(out.stdout), ...lines(out.stderr)]) ctx.log(line);
   if (out.exitCode !== 0) {
     const last = lines(out.stderr).at(-1) ?? lines(out.stdout).at(-1) ?? '';
@@ -271,9 +270,18 @@ function identityStep(target: GuestTarget, layout: DiskLayout): ExecStep {
     where: 'guest',
     command: show(LSBLK),
     run: async (ctx) => {
-      const tree = lsblkJson.safeParse(json(await exec(ctx, target, LSBLK, 20_000)));
+      const tree = lsblkJson.safeParse(json(await exec(ctx, target, LSBLK, 20_000, true)));
       const now = tree.data?.blockdevices.find((device) => devicePath(device) === layout.device);
-      if (!now || (now.serial ?? null) !== layout.serial || Number(now.size) !== layout.sizeBytes) {
+      // The by-id links matter only for a disk without a `drive-…` serial: re-resolve them, don't trust the plan.
+      const links = DRIVE.test(now?.serial ?? '')
+        ? new Map<string, string>()
+        : byIdLinks(await exec(ctx, target, BY_ID, 20_000, true));
+      if (
+        !now ||
+        (now.serial ?? null) !== layout.serial ||
+        Number(now.size) !== layout.sizeBytes ||
+        proxmoxDisk(now, links) !== layout.disk
+      ) {
         throw new Error(`${layout.device} changed since the plan; nothing changed`);
       }
     },

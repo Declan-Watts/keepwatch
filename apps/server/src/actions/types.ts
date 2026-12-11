@@ -61,11 +61,12 @@ export interface ProxmoxWriter {
 /** Runs a command inside a guest (QEMU guest agent `agent/exec`, or `pct exec` equivalent for LXC). Owner: Builder G. */
 export interface GuestExec {
   available(target: GuestTarget): Promise<boolean>;
+  /** `truncated`: the output was longer than the cap (or the agent cut it), so it is only the tail. */
   run(
     target: GuestTarget,
     argv: string[],
     timeoutMs: number,
-  ): Promise<{ exitCode: number; stdout: string; stderr: string }>;
+  ): Promise<{ exitCode: number; stdout: string; stderr: string; truncated?: boolean }>;
 }
 
 export interface ActionContext {

@@ -15,7 +15,8 @@ import { guestPath, type PveOptions, type PveRequest, pveRequest, sleep } from '
 import { type GuestExec, type GuestTarget, UnknownStateError } from './types';
 
 export const NO_CONTAINER_EXEC = 'No exec for containers';
-const MAX_LINES = 200;
+/** Output kept per stream. Callers that must see everything (inventories) refuse truncated output. */
+const MAX_OUTPUT = 1024 * 1024;
 const MAX_TIMEOUT_MS = 30 * 60_000;
 /** `timeout -k 10` needs up to 10 s after the deadline; allow a little more for the agent to report. */
 const GRACE_MS = 20_000;
@@ -27,10 +28,10 @@ export interface GuestExecOptions extends PveOptions {
   settleMs?: number;
 }
 
-/** Keep the last ~200 lines of output. */
-export function lastLines(text: string, max = MAX_LINES) {
-  const lines = text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
-  return lines.length > max ? lines.slice(-max).join('\n') : lines.join('\n');
+/** The last `max` characters of a stream, and whether anything was cut. */
+export function tail(text: string, max = MAX_OUTPUT) {
+  const clean = text.replace(/\r\n/g, '\n').replace(/\n$/, '');
+  return clean.length > max ? { text: clean.slice(-max), cut: true } : { text: clean, cut: false };
 }
 
 const execStatus = z.object({
@@ -38,6 +39,8 @@ const execStatus = z.object({
   exitcode: z.number().optional(),
   'out-data': z.string().optional(),
   'err-data': z.string().optional(),
+  'out-truncated': z.union([z.boolean(), z.number()]).optional(),
+  'err-truncated': z.union([z.boolean(), z.number()]).optional(),
 });
 
 export function guestExecFrom(request: PveRequest, options: GuestExecOptions = {}): GuestExec {
@@ -68,7 +71,8 @@ export function guestExecFrom(request: PveRequest, options: GuestExecOptions = {
           // No pid to poll: settled once Proxmox shows the guest stopped, or at the cap.
           const stopped = () =>
             request('GET', `${guestPath(target)}/status/current`, z.object({ status: z.string() })).then(
-              (current) => current.status !== 'running' || undefined,
+              // Only an explicit "stopped" proves nothing runs; "unknown" or a failed read keeps the host locked.
+              (current) => current.status === 'stopped' || undefined,
               () => undefined,
             );
           throw new UnknownStateError(settled(stopped, pollMs, settleMs));
@@ -87,10 +91,14 @@ export function guestExecFrom(request: PveRequest, options: GuestExecOptions = {
         if (status) {
           // 124: `timeout` stopped it at the deadline, so nothing is left running.
           if (status.exitcode === 124) throw new Error(`Command timed out after ${seconds} s`);
+          const out = tail(status['out-data'] ?? '');
+          const err = tail(status['err-data'] ?? '');
+          const agentCut = Boolean(status['out-truncated']) || Boolean(status['err-truncated']);
           return {
             exitCode: status.exitcode ?? -1,
-            stdout: lastLines(status['out-data'] ?? ''),
-            stderr: lastLines(status['err-data'] ?? ''),
+            stdout: out.text,
+            stderr: err.text,
+            truncated: out.cut || err.cut || agentCut,
           };
         }
         if (Date.now() >= deadline) throw new UnknownStateError(settled(poll, pollMs, settleMs));

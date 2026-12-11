@@ -233,6 +233,21 @@ describe('grow-disk', () => {
     expect(f.writes).toEqual([]);
   });
 
+  test('a disk known only by its by-id link is re-resolved at run time', async () => {
+    const f = lab();
+    f.replies.set(LSBLK.join(' '), { stdout: lvm.replace('"serial":"drive-scsi0",', '') });
+    f.replies.set(BY_ID.join(' '), { stdout: 'scsi-0QEMU_QEMU_HARDDISK_drive-scsi0 ../../sda\n' });
+    const planned = await growDisk.plan(f.ctx, 'pve:qemu:101', { size: 1000 });
+    expect(planned.plan.blockers).toBeUndefined();
+    // Same size, no serial, but the link now says /dev/sda is another Proxmox disk.
+    f.replies.set(BY_ID.join(' '), { stdout: 'scsi-0QEMU_QEMU_HARDDISK_drive-scsi1 ../../sda\n' });
+    expect(await runSteps(f.ctx, planned.steps)).toEqual({
+      ok: false,
+      error: '/dev/sda changed since the plan; nothing changed',
+    });
+    expect(f.writes).toEqual([]);
+  });
+
   test('undo fails when the guest does not start after the rollback', async () => {
     const f = lab();
     f.replies.set('pvresize /dev/sda3', { exitCode: 5, stderr: 'Device busy' });

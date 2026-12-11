@@ -105,13 +105,22 @@ const RECENT_RUNS = 50;
 const AUDIT_LINES = 200;
 const DRAIN_MS = 60_000;
 
-const redactParams = (params: ActionPlan['params']): ActionPlan['params'] =>
-  Object.fromEntries(
-    Object.entries(params).map(([key, value]) => [
+/**
+ * What the owner approves is exactly what runs: previews and pending approvals show commands and params unredacted.
+ * Once an approval is decided or expires it becomes history, and history keeps no credentials.
+ */
+const redactPlan = (plan: ActionPlan): ActionPlan => ({
+  ...plan,
+  params: Object.fromEntries(
+    Object.entries(plan.params).map(([key, value]) => [
       key,
       typeof value === 'string' ? redact(value) : Array.isArray(value) ? value.map(redact) : value,
     ]),
-  );
+  ),
+  steps: plan.steps.map((step) => (step.command ? { ...step, command: redact(step.command) } : step)),
+});
+const settledApproval = (approval: Approval): Approval =>
+  approval.plan ? { ...approval, plan: redactPlan(approval.plan) } : approval;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : 'Step failed');
 const noGuest: GuestExec = {
@@ -219,12 +228,9 @@ export class ActionEngine {
       id: randomUUID(),
       runbookId: input.runbookId,
       hostId: input.hostId,
-      // The runbook's cleaned params, with credentials hidden.
-      params: redactParams(planned.plan.params),
-      // The preview always shows exactly the steps that will run.
-      steps: planned.steps.map(({ label, where, command }) =>
-        command ? { label, where, command: redact(command) } : { label, where },
-      ),
+      // The runbook's cleaned params. Not redacted: the preview shows exactly what will run.
+      params: planned.plan.params,
+      steps: planned.steps.map(({ label, where, command }) => (command ? { label, where, command } : { label, where })),
       expiresAt,
     };
     this.plans.set(plan.id, { ...planned, plan, createdBy, hosts: [...new Set([input.hostId, ...planned.hosts])] });
@@ -342,7 +348,7 @@ export class ActionEngine {
       return decided;
     }
     this.waiting.delete(approvalId);
-    this.store.saveApproval(decided);
+    this.store.saveApproval(settledApproval(decided));
     if (run && planned && decision === 'approve') {
       this.start({ ...run, status: 'running' }, planned, planned.hosts, 'approved by owner');
     } else if (run) {
@@ -369,7 +375,7 @@ export class ActionEngine {
     const approval = this.store.approvals(500).find((a) => a.runId === runId && a.status === 'pending');
     if (approval) {
       this.waiting.delete(approval.id);
-      this.store.saveApproval({ ...approval, status: 'denied', decidedAt: this.iso() });
+      this.store.saveApproval(settledApproval({ ...approval, status: 'denied', decidedAt: this.iso() }));
     }
     const cancelled: ActionRun = { ...run, status: 'cancelled', finishedAt: this.iso(), result: 'Cancelled by owner' };
     this.change(cancelled, 'cancelled by owner');
@@ -716,7 +722,7 @@ export class ActionEngine {
     for (const approval of this.store.approvals(500)) {
       if (approval.status !== 'pending' || Date.parse(approval.expiresAt) > now) continue;
       this.waiting.delete(approval.id);
-      this.store.saveApproval({ ...approval, status: 'expired' });
+      this.store.saveApproval(settledApproval({ ...approval, status: 'expired' }));
       const run = approval.runId ? this.store.run(approval.runId) : undefined;
       if (run?.status === 'awaiting-approval') {
         this.change({ ...run, status: 'cancelled', finishedAt: this.iso(), result: 'Approval expired' }, 'expired');

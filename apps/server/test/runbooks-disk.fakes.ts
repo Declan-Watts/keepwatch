@@ -2,7 +2,7 @@
 import type { HostDetail, ServiceSummary } from '@keepwatch/shared';
 import type { ActionContext, ExecStep, GuestTarget, ProxmoxWriter } from '../src/actions/types';
 
-export type Reply = { exitCode?: number; stdout?: string; stderr?: string };
+export type Reply = { exitCode?: number; stdout?: string; stderr?: string; truncated?: boolean };
 
 export function host(vmid: number, overrides: Partial<HostDetail> = {}): HostDetail {
   return {
@@ -77,7 +77,12 @@ export function fake(hosts: HostDetail[], services: ServiceSummary[] = []): Fake
         counts.set(key, count);
         const reply = replies.get(key);
         const out = typeof reply === 'function' ? reply(count) : reply;
-        return { exitCode: out?.exitCode ?? (out ? 0 : 127), stdout: out?.stdout ?? '', stderr: out?.stderr ?? '' };
+        return {
+          exitCode: out?.exitCode ?? (out ? 0 : 127),
+          stdout: out?.stdout ?? '',
+          stderr: out?.stderr ?? '',
+          truncated: out?.truncated,
+        };
       },
     },
     hosts: () => hosts,
