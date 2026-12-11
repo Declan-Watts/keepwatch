@@ -58,6 +58,7 @@ async function connect() {
     read: () => watch.read(),
     host: (id) => watch.host(id),
     metrics: (...args) => watch.metrics(...args),
+    drifts: () => watch.drifts(),
     actions: engine,
   };
   const assistant = new Assistant(parseConfig('mode: live'), { dataDir: '', memory: true });

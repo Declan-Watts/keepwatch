@@ -227,6 +227,7 @@ export async function collectBackups(
       lastGood: latest ? iso(latest.time) : undefined,
       status: localCopies.length ? (failed ? 'warn' : 'ok') : incomplete ? 'unknown' : latest ? 'warn' : 'crit',
       nights: nights.map((day) => (successfulDays.has(day) ? '1' : '0')).join(''),
+      schedule: schedule.length ? schedule.join(', ') : undefined,
       note: planned.length
         ? `Scheduled backup${targets.length ? ` to ${targets.join(', ')}` : ''}${schedule.length ? ` (${schedule.join(', ')})` : ''}`
         : undefined,

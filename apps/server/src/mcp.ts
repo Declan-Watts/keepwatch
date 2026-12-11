@@ -8,7 +8,7 @@ import { type Assistant, type McpToolName, mcpTools } from './assistant';
 import type { Keepwatch } from './store/snapshot';
 
 /** What MCP reads from the store. The `Keepwatch` store satisfies it; tests pass a fake action engine. */
-export type McpLab = Pick<Keepwatch, 'read' | 'host' | 'metrics'> & {
+export type McpLab = Pick<Keepwatch, 'read' | 'host' | 'metrics' | 'drifts'> & {
   actions: Pick<ActionEngine, 'view' | 'plan' | 'run'>;
 };
 
@@ -201,6 +201,16 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
     guard('findings.list', ({ severity }) =>
       result(watch.read().findings.filter((finding) => !severity || finding.severity === severity)),
     ),
+  );
+
+  server.registerTool(
+    'findings.drifts',
+    {
+      description: 'List disk, volume, pool and memory trends: value now, change per day and days to the threshold.',
+      inputSchema: none,
+      annotations: annotations('findings.drifts'),
+    },
+    guard('findings.drifts', () => result(watch.drifts())),
   );
 
   server.registerTool(

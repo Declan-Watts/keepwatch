@@ -24,6 +24,7 @@ export const mcpTools = {
   'monitors.list': 'read',
   'backups.list': 'read',
   'findings.list': 'read',
+  'findings.drifts': 'read',
   'collectors.status': 'read',
   'actions.list': 'read',
   'actions.plan': 'read',

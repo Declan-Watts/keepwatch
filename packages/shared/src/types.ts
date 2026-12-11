@@ -209,6 +209,8 @@ export interface BackupItem {
   nights: string;
   /** True when it only lives on storage without redundancy. */
   noRedundancy?: boolean;
+  /** Calendar spec(s) of the jobs that cover it, comma-separated ("sat 03:00, 02:00"). */
+  schedule?: string;
   note?: string;
 }
 

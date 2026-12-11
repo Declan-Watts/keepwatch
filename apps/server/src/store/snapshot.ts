@@ -38,6 +38,7 @@ import type { Collection, Collector } from '../collectors/types';
 import type { AppInput, AppPatch, Config } from '../config';
 import { buildNetworkView } from '../network';
 import { linearDrift, ruleFindings } from '../rules';
+import { type DriftTrend, driftFindings, drifts, scheduleSeconds } from '../rules-drift';
 import { nasFindings } from '../rules-nas';
 import { networkFindings } from '../rules-network';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
@@ -263,6 +264,17 @@ export class Keepwatch {
 
   assistant(): AssistantView {
     return this.assistantStore.view(this.set, this.actions.approvals());
+  }
+
+  /** Disk, volume, pool and memory trends with days to threshold (MCP `findings.drifts`). Live only. */
+  drifts(): DriftTrend[] {
+    if (this.config.mode === 'demo') return [];
+    const at = epoch(new Date());
+    return drifts({
+      hosts: this.snapshot.details,
+      series: (id, metric, step, count) =>
+        this.liveSeries(id, this.snapshot.metricIds?.get(id), metric, step, count, at),
+    });
   }
 
   /** Tell SSE listeners an area changed outside the collector cycle (actions, assistant). */
@@ -550,6 +562,13 @@ export class Keepwatch {
       probe: { running: false },
       backups,
     });
+    const backupEvery = Object.fromEntries(
+      backups.items.flatMap((item) => {
+        const gaps = (item.schedule ?? '').split(', ').filter(Boolean).map(scheduleSeconds);
+        const known = gaps.filter((gap): gap is number => gap !== undefined);
+        return known.length && known.length === gaps.length ? [[item.id, Math.min(...known)]] : [];
+      }),
+    );
     const findings = this.history
       .dateFindings(
         [
@@ -560,6 +579,19 @@ export class Keepwatch {
             (hostId, diskId) => this.history.series(hostId, `badSectors:${diskId}`, DAY, 8, at).values[0] ?? undefined,
           ),
           ...probeFindings(network),
+          ...driftFindings({
+            now,
+            hosts: details,
+            checks: activeChecks.map((check) => ({
+              id: check.id,
+              name: appsById.get(check.appId ?? '')?.name ?? check.name,
+              hostId: monitors.find(({ id }) => id === check.id)?.hostId,
+              certDays: check.certDays,
+            })),
+            backups: backups.items,
+            backupEvery,
+            series: (id, metric, step, count) => this.liveSeries(id, metricIds.get(id), metric, step, count, at),
+          }),
           ...networkFindings(network, this.blockedBaseline(network, at)),
         ],
         generatedAt,
