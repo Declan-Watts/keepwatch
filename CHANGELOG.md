@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to Keepwatch. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+versions follow [Semantic Versioning](https://semver.org/).
+
+## 0.1.0 (unreleased)
+
+First release.
+
+### Added
+
+- Server: Bun + Hono API, web UI and MCP on one port. Config in `keepwatch.yaml`, checked at start.
+- Demo mode on a synthetic lab, with a typical and an incident set.
+- History in SQLite with 1 minute, 1 hour and 1 day rollups.
+- Collectors: Proxmox VE (hosts, guests, storage, pending changes, backups, snapshots, firewall, logs), Beszel, nginx
+  app discovery (local or over SSH), uptime checks, Synology DSM, ASUS router with UPnP, outside probe, AI agents and
+  scheduled jobs.
+- Outside probe: a Cloudflare Worker you deploy to your own account. It only probes the caller's own IP.
+- Web UI: Overview, Apps launcher, Hosts, Services, Network (map, exposure, firewall, traffic), Backups, Logs,
+  Monitors, Actions, Agents, Assistant, Settings. Hoot, the companion.
+- Findings ("needs you") with the evidence each is based on.
+- Actions with approval: plan, approve, run, roll back. Runbooks for pending changes, growing a disk, freeing space,
+  updating and restarting containers, running a command on many hosts, power schedules, and guest start, stop and
+  snapshot. Off unless `actions.enabled` is set.
+- MCP over HTTP and stdio. Read tools on by default. Write tools off by default, switchable per tool, and always
+  waiting for your approval.
+- Owner login (Argon2id), sliding browser sessions, CLI-issued test sessions, hashed MCP tokens.
+- Container image (`Dockerfile`, `compose.yaml`) and CI.
+- Docs: install, configuration, collectors, security, MCP.
