@@ -1,6 +1,7 @@
 import type { BackupItem, HostDetail, ServiceSummary } from '@keepwatch/shared';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useFindings, useHostDetail, useHosts, useLogs, useMonitors, useNetwork } from '../api/queries';
+import { useActions, useFindings, useHostDetail, useHosts, useLogs, useMonitors, useNetwork } from '../api/queries';
+import { ActionsBoard } from '../components/actions/ActionsBoard';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { LogList } from '../components/logs/LogList';
@@ -21,8 +22,9 @@ import {
   statusToTone,
 } from '../lib/format';
 import { nodeDisplayName, nodeGlyph } from '../lib/network';
+import { runbooksForHost } from '../lib/runFlow';
 
-type HostTab = 'overview' | 'containers' | 'metrics' | 'logs' | 'backups' | 'connections';
+type HostTab = 'overview' | 'actions' | 'containers' | 'metrics' | 'logs' | 'backups' | 'connections';
 
 function BigMetricRing({
   frac,
@@ -158,6 +160,7 @@ export function HostDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
   const activeTab: HostTab =
+    tabParam === 'actions' ||
     tabParam === 'containers' ||
     tabParam === 'metrics' ||
     tabParam === 'logs' ||
@@ -168,6 +171,7 @@ export function HostDetailPage() {
 
   const { data: host, isLoading, isError } = useHostDetail(id);
   const { data: allHosts = [] } = useHosts();
+  const { data: actionsView } = useActions();
   const { data: allFindings = [] } = useFindings();
   const { data: monitorsData } = useMonitors();
   const { data: networkRes } = useNetwork();
@@ -232,10 +236,16 @@ export function HostDetailPage() {
     </>
   );
 
+  const hostRunbookCount = actionsView && id ? runbooksForHost(actionsView.runbooks, id).length : 0;
+
   const tabsNode = (
     <nav className="seg" aria-label="Host tabs">
       <button type="button" className={activeTab === 'overview' ? 'on' : ''} onClick={() => setTab('overview')}>
         Overview
+      </button>
+      <button type="button" className={activeTab === 'actions' ? 'on' : ''} onClick={() => setTab('actions')}>
+        Actions
+        {hostRunbookCount > 0 && <i className="segn">{hostRunbookCount}</i>}
       </button>
       <button type="button" className={activeTab === 'containers' ? 'on' : ''} onClick={() => setTab('containers')}>
         Containers
@@ -781,6 +791,14 @@ export function HostDetailPage() {
   return (
     <Shell title={titleNode} tabs={tabsNode}>
       {activeTab === 'overview' && renderOverviewTab(host)}
+      {activeTab === 'actions' &&
+        (actionsView ? (
+          <ActionsBoard view={actionsView} hostId={host.id} />
+        ) : (
+          <div className="tile empty">
+            <Hoot mood="thinking" size={56} />
+          </div>
+        ))}
       {activeTab === 'containers' && renderContainersTab()}
       {activeTab === 'metrics' && renderMetricsTab()}
       {activeTab === 'logs' && renderLogsTab()}

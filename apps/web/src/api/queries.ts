@@ -1,6 +1,8 @@
 import type { KeepwatchEvent, LogsQuery } from '@keepwatch/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { runPollInterval } from '../lib/runFlow';
+import { actionsApi, type PlanRequest } from './actionsClient';
 import { apiClient } from './client';
 import type { CreateAppInput, PatchAppInput } from './demoStore';
 import { networkApiClient } from './networkClient';
@@ -19,6 +21,11 @@ export const queryKeys = {
   collectors: ['collectors'] as const,
   network: ['network'] as const,
   logs: (query: LogsQuery) => ['logs', query] as const,
+  actions: ['actions'] as const,
+  run: (id: string) => ['actions', 'run', id] as const,
+  approvals: ['approvals'] as const,
+  assistant: ['assistant'] as const,
+  agents: ['agents'] as const,
 };
 
 export function useSession() {
@@ -180,6 +187,87 @@ export function useIgnoreSuggestion() {
   });
 }
 
+export function useActions() {
+  return useQuery({ queryKey: queryKeys.actions, queryFn: () => actionsApi.getActions(), staleTime: 10_000 });
+}
+
+/** One run, polled every 2 s while it runs or waits (capped, see runPollInterval); SSE `actions` also refreshes it. */
+export function useRun(id: string | null) {
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: queryKeys.run(id ?? ''),
+    queryFn: () => actionsApi.getRun(id ?? ''),
+    enabled: Boolean(id),
+    refetchInterval: (q) => runPollInterval(q.state.data, q.state.dataUpdateCount),
+  });
+  const status = query.data?.status;
+  useEffect(() => {
+    if (status) void qc.invalidateQueries({ queryKey: queryKeys.actions, exact: true });
+  }, [status, qc]);
+  return query;
+}
+
+export function usePlanAction() {
+  return useMutation({ mutationFn: (input: PlanRequest) => actionsApi.plan(input) });
+}
+
+export function useRunPlan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (planId: string) => actionsApi.run(planId),
+    onSuccess: (run) => {
+      qc.setQueryData(queryKeys.run(run.id), run);
+      void qc.invalidateQueries({ queryKey: queryKeys.actions, exact: true });
+    },
+  });
+}
+
+export function useRunControl() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, verb }: { id: string; verb: 'rollback' | 'cancel' }) =>
+      verb === 'rollback' ? actionsApi.rollback(id) : actionsApi.cancel(id),
+    onSuccess: (run) => {
+      qc.setQueryData(queryKeys.run(run.id), run);
+      void qc.invalidateQueries({ queryKey: queryKeys.actions, exact: true });
+    },
+  });
+}
+
+export function useApprovals() {
+  return useQuery({ queryKey: queryKeys.approvals, queryFn: () => actionsApi.getApprovals(), staleTime: 10_000 });
+}
+
+export function useDecideApproval() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: 'approve' | 'deny' }) => actionsApi.decide(id, decision),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.approvals });
+      void qc.invalidateQueries({ queryKey: queryKeys.assistant });
+      void qc.invalidateQueries({ queryKey: queryKeys.actions, exact: true });
+    },
+  });
+}
+
+export function useAssistant() {
+  return useQuery({ queryKey: queryKeys.assistant, queryFn: () => actionsApi.getAssistant(), staleTime: 10_000 });
+}
+
+export function useSetTool() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, enabled }: { name: string; enabled: boolean }) => actionsApi.setTool(name, enabled),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.assistant });
+    },
+  });
+}
+
+export function useAgents() {
+  return useQuery({ queryKey: queryKeys.agents, queryFn: () => actionsApi.getAgents(), staleTime: 15_000 });
+}
+
 /** Subscribes to /api/events SSE whenever a server answers (live or server demo mode) and invalidates queries. */
 export function useKeepwatchEvents(enabled: boolean): void {
   const qc = useQueryClient();
@@ -216,6 +304,14 @@ export function useKeepwatchEvents(enabled: boolean): void {
               void qc.invalidateQueries({ queryKey: queryKeys.network });
             } else if (key === 'logs') {
               void qc.invalidateQueries({ queryKey: ['logs'] });
+            } else if (key === 'actions') {
+              void qc.invalidateQueries({ queryKey: queryKeys.actions });
+              void qc.invalidateQueries({ queryKey: queryKeys.approvals });
+            } else if (key === 'assistant') {
+              void qc.invalidateQueries({ queryKey: queryKeys.assistant });
+              void qc.invalidateQueries({ queryKey: queryKeys.approvals });
+            } else if (key === 'agents') {
+              void qc.invalidateQueries({ queryKey: queryKeys.agents });
             }
           }
         }
