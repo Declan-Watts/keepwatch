@@ -6,6 +6,7 @@ import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { Ring, StatusIcon } from '../components/Ring';
 import { Shell } from '../components/Shell';
+import { NotifyCard } from '../components/settings/NotifyCard';
 import { useAppContext } from '../context/AppContext';
 import { formatInterval, formatTimeAgo, type IconName, statusToTone } from '../lib/format';
 
@@ -120,6 +121,8 @@ export function SettingsPage() {
               </div>
               <span className="chip">{mode}</span>
             </div>
+
+            <NotifyCard />
 
             {mode === 'demo' && (
               <div className="tile yaml">
