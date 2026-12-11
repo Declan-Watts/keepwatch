@@ -88,6 +88,7 @@ const synologySettings = { interval: duration.prefault('5m'), insecure_tls: z.bo
 const asusSettings = { interval: duration.prefault('10m'), insecure_tls: z.boolean().default(false) };
 const probeSettings = { interval: duration.prefault('1h') };
 const agentsSettings = { interval: duration.prefault('2m') };
+const keepwatchAgentSettings = { interval: duration.prefault('30s') };
 const bindHost = z.string().refine((value) => isIP(value) !== 0 || /^[a-z0-9][a-z0-9.-]*$/i.test(value));
 const configSchema = z.object({
   mode: z.enum(['demo', 'live']).default('demo'),
@@ -204,6 +205,13 @@ const configSchema = z.object({
             sources: z.array(z.object({ kind: z.string(), path })).default([]),
             secret_dirs: z.array(path).default([]),
           }),
+        ])
+        .prefault({ enabled: false }),
+      /** Reports pushed by keepwatch-agent (apps/agent); one bearer token per host in `tokens_file`. */
+      keepwatch_agent: z
+        .discriminatedUnion('enabled', [
+          z.object({ ...keepwatchAgentSettings, enabled: z.literal(true), tokens_file: path }),
+          z.object({ ...keepwatchAgentSettings, enabled: z.literal(false), tokens_file: path.optional() }),
         ])
         .prefault({ enabled: false }),
       checks: z

@@ -123,6 +123,16 @@ Reads AI agent activity and scheduled jobs on the machine Keepwatch runs on.
 | `secret_dirs` | list of paths | `[]` | Directories of env-style secret files. Keepwatch lists names only, never values. |
 | `interval` | duration | `2m` | |
 
+### `collectors.keepwatch_agent`
+
+Accepts reports from [keepwatch-agent](../apps/agent/README.md) at `POST /api/agent/report`. Live mode only.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | When off, the report route answers 404. |
+| `tokens_file` | path | *required* | Hashed per-host agent tokens, managed with `cli.ts agent-token`. |
+| `interval` | duration | `30s` | How often Keepwatch reads the latest reports. Set the agents to the same or a longer interval. |
+
 ### `collectors.checks`
 
 Uptime checks. Every app URL is checked without extra config.

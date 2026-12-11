@@ -83,6 +83,13 @@ collectors:
   #   secret_dirs: [~/.secrets]
   #   interval: 2m
 
+  # keepwatch-agent (apps/agent) on your Linux hosts pushes containers, listening ports, firewall rules, warnings
+  # from the journal and SMART health. One token per host: bun apps/server/src/cli.ts agent-token add <host>
+  # keepwatch_agent:
+  #   enabled: true
+  #   tokens_file: ~/.config/keepwatch/agent-tokens.json
+  #   interval: 30s
+
 # Allow Keepwatch to change the lab. Off by default; every run still needs your approval.
 # actions:
 #   enabled: false

@@ -181,6 +181,33 @@ collectors:
       - { name: Mail, kind: tcp, target: mail.example.test:25 }
 ```
 
+## Keepwatch agent
+
+A small read-only agent for Linux hosts ([apps/agent](../apps/agent/README.md)). Each host pushes one report per
+interval to `POST /api/agent/report`: containers, listening ports, firewall rules (nft or iptables), journal warnings
+and SMART disk health. It never sends container commands, env, labels or mounts, process command lines or disk serials.
+Keepwatch only receives, so it needs no login on the host.
+
+Turn it on and create one token per host. The token is shown once:
+
+```yaml
+collectors:
+  keepwatch_agent:
+    enabled: true
+    tokens_file: ~/.config/keepwatch/agent-tokens.json
+```
+
+```sh
+bun apps/server/src/cli.ts agent-token add web-01      # prints the token for web-01
+bun apps/server/src/cli.ts agent-token list
+bun apps/server/src/cli.ts agent-token revoke web-01
+```
+
+A token only accepts reports for its own host id. Reports are capped at 256 KB and each host can send at most one every
+10 seconds. Keepwatch adds the SMART disks to the host with the same id. A host that only the agent knows shows up as
+a device, and turns unknown after three missed reports. Reports are kept in memory, so after a restart a host shows up
+again on its next push.
+
 ## Agents
 
 Reads AI agent session logs and scheduled jobs on the machine Keepwatch runs on. It keeps metadata only (time, model,

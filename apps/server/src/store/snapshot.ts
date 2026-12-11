@@ -25,6 +25,7 @@ import { cloudRunbooks } from '../actions/runbooks/cloud';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
 import { Assistant } from '../assistant';
 import { CloudBackup } from '../cloud';
+import { AgentInbox, agentCollector } from '../collectors/agent';
 import { agentsCollector } from '../collectors/agents';
 import { asusCollector } from '../collectors/asus';
 import { beszelCollector } from '../collectors/beszel';
@@ -137,6 +138,8 @@ export class Keepwatch {
   readonly actions: ActionEngine;
   readonly assistantStore: Assistant;
   readonly cloud: CloudBackup;
+  /** Latest keepwatch-agent report per host, filled by `POST /api/agent/report`. */
+  readonly agentInbox = new AgentInbox();
 
   constructor(
     readonly config: Config,
@@ -179,7 +182,7 @@ export class Keepwatch {
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
     if (config.mode === 'live') {
-      const { proxmox, beszel, nginx, checks, synology, asus, probe, agents } = config.collectors;
+      const { proxmox, beszel, nginx, checks, synology, asus, probe, agents, keepwatch_agent } = config.collectors;
       if (proxmox.enabled) {
         enabled.push(proxmoxCollector(proxmox, config.lab.timezone));
         if (proxmox.firewall) enabled.push(proxmoxFirewallCollector(proxmox));
@@ -192,6 +195,7 @@ export class Keepwatch {
       if (asus.enabled) enabled.push(asusCollector(asus));
       if (probe.enabled) enabled.push(probeCollector(probe));
       if (agents.enabled) enabled.push(agentsCollector(agents));
+      if (keepwatch_agent.enabled) enabled.push(agentCollector(this.agentInbox, keepwatch_agent.interval));
       for (const [id, name, source] of [
         ['proxmox', 'Proxmox', proxmox],
         ['proxmox-firewall', 'Proxmox firewall', { ...proxmox, enabled: proxmox.enabled && proxmox.firewall }],
@@ -203,6 +207,7 @@ export class Keepwatch {
         ['asus', 'ASUS router', asus],
         ['probe', 'Outside probe', probe],
         ['agents', 'Agents', agents],
+        ['agent', 'Keepwatch agents', keepwatch_agent],
       ] as const) {
         this.statuses.set(id, {
           id,
@@ -499,8 +504,18 @@ export class Keepwatch {
     const { guestIds, metricIds } = merged;
     // NAS and router hosts come from their own collectors; Proxmox/Beszel hosts win on id clashes.
     const extraHosts = ['synology', 'asus'].flatMap((id) => this.collection.get(id)?.hosts ?? []);
-    const sources = [...merged.hosts, ...extraHosts.filter((h) => !merged.hosts.some((m) => m.id === h.id))];
+    const known = [...merged.hosts, ...extraHosts.filter((h) => !merged.hosts.some((m) => m.id === h.id))];
     const canonicalHost = (hostId: string | undefined) => (hostId ? (guestIds.get(hostId) ?? hostId) : undefined);
+    // keepwatch-agent adds SMART disks to known hosts; a host only the agent reports joins as a device.
+    const agentHosts = this.collection.get('agent')?.hosts ?? [];
+    const agentFor = new Map(agentHosts.map((h) => [canonicalHost(h.id), h]));
+    const sources = [
+      ...known.map((h) => {
+        const disks = agentFor.get(h.id)?.disks;
+        return disks?.length ? { ...h, disks } : h;
+      }),
+      ...agentHosts.filter((a) => !known.some((h) => h.id === canonicalHost(a.id))),
+    ];
     const services = parts
       .flatMap((part) => part.services ?? [])
       .map((service) => ({
