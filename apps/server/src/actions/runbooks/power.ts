@@ -1,10 +1,12 @@
 /**
- * Power + snapshot runbooks: start-guest, stop-guest, snapshot, apply-pending, power-schedule. Owner: Builder H.
+ * Power + snapshot runbooks: start-guest, stop-guest, snapshot, apply-pending (Builder H), and power-schedule
+ * (`powerScheduleRunbook(schedules)`, Builder X).
  *
  * Plans only read `ctx.hosts()`; every write goes through `ctx.proxmox` inside a step's `run`/`undo`. State problems
  * (wrong power state, name clash) are plan blockers; malformed params throw ActionError 400.
  */
 import type { HostDetail, Runbook, RunbookId } from '@keepwatch/shared';
+import { daysLabel, describeSchedule, type PowerSchedules, parseDays, scheduleInput, WEEKDAYS } from '../../schedules';
 import { snapshotName } from '../proxmox-writer';
 import {
   type ActionContext,
@@ -22,6 +24,9 @@ const GIB = 1024 ** 3;
 const START_WAIT_MS = 120_000;
 const SNAPSHOT_WAIT_MS = 300_000;
 const SNAPSHOT_DESCRIPTION = 'Keepwatch manual snapshot';
+/** Power-state blockers. Power schedules read them as "already in the target state": a skip, not a failure. */
+export const NOT_RUNNING = 'Guest is not running';
+export const NOT_STOPPED = 'Guest is not stopped';
 
 const running = (h: HostDetail) => h.status === 'ok' || h.status === 'warn' || h.status === 'crit';
 const stopped = (h: HostDetail) => h.status === 'down' && h.reason !== 'Guest paused';
@@ -130,7 +135,7 @@ const startGuest: RunbookImpl = {
     const memory = numberParam(params, 'memory');
     const current = host.memory?.total ? Math.round((host.memory.total / GIB) * 100) / 100 : undefined;
     const blockers: string[] = [];
-    if (!stopped(host)) blockers.push('Guest is not stopped');
+    if (!stopped(host)) blockers.push(NOT_STOPPED);
     if (memory !== undefined && current !== undefined && memory < current) blockers.push('Memory below current');
     const steps: ExecStep[] = [];
     const resize = memory !== undefined && memory !== current;
@@ -188,7 +193,7 @@ const stopGuest: RunbookImpl = {
     const timeout = Math.round(numberParam(params, 'timeout') ?? 120);
     if (timeout < 10 || timeout > 3600) throw new ActionError('Invalid timeout');
     const force = selectParam(params, 'force', ['no', 'yes'], 'no') === 'yes';
-    const blockers = running(host) ? [] : ['Guest is not running'];
+    const blockers = running(host) ? [] : [NOT_RUNNING];
     let off = false;
     const steps: ExecStep[] = [
       {
@@ -269,7 +274,7 @@ const applyPending: RunbookImpl = {
     const { host, target } = guest(ctx, hostId);
     const changes = host.pending?.length ?? 0;
     const blockers: string[] = [];
-    if (!running(host)) blockers.push('Guest is not running');
+    if (!running(host)) blockers.push(NOT_RUNNING);
     if (!changes) blockers.push('No pending changes');
     const name = snapshotName(ctx.now());
     const timeout = 120;
@@ -312,12 +317,57 @@ const powerScheduleMeta = {
   snapshot: false,
 } as const;
 
-const powerSchedule: RunbookImpl = {
-  id: 'power-schedule',
-  describe: () => ({ ...powerScheduleMeta, targets: [], params: [], unavailable: 'Needs schedules' }),
-  async plan(_ctx, hostId, params) {
-    return planned('power-schedule', hostId, params, powerScheduleMeta, [], { blockers: ['Needs schedules'] });
-  },
-};
+/**
+ * Saves a schedule. The plan only stores it: the approval covers its future stop/start runs, which the schedule tick
+ * (schedules.ts) plans as `stop-guest` / `start-guest` when they are due.
+ */
+export function powerScheduleRunbook(schedules: PowerSchedules): RunbookImpl {
+  return {
+    id: 'power-schedule',
+    describe: (ctx) => ({
+      ...powerScheduleMeta,
+      targets: targetsWhere(ctx, (h) => (running(h) || stopped(h)) && !schedules.forHost(h.id)),
+      params: [
+        { key: 'off', label: 'Off at', kind: 'time', required: true, default: '23:30' },
+        { key: 'on', label: 'On at', kind: 'time', required: true, default: '07:00' },
+        {
+          key: 'days',
+          label: 'Days',
+          kind: 'select',
+          required: true,
+          default: WEEKDAYS.join(','),
+          options: [WEEKDAYS, WEEKDAYS.slice(0, 5), WEEKDAYS.slice(5)].map((days) => ({
+            value: days.join(','),
+            label: daysLabel(days),
+          })),
+        },
+      ],
+    }),
+    async plan(ctx, hostId, params) {
+      const { host } = guest(ctx, hostId);
+      const input = scheduleInput.safeParse({ hostId, off: params.off, on: params.on, days: parseDays(params.days) });
+      if (!input.success) throw new ActionError(input.error.issues[0]?.message ?? 'Invalid schedule');
+      const schedule = input.data;
+      const blockers = schedules.forHost(hostId) ? ['Already has a schedule'] : [];
+      const steps: ExecStep[] = [
+        {
+          label: 'Save power schedule',
+          where: 'keepwatch',
+          command: describeSchedule(host.name, schedule),
+          async run(c) {
+            schedules.create(schedule);
+            c.log('Schedule saved');
+          },
+        },
+      ];
+      const cleaned = { off: schedule.off, on: schedule.on, days: schedule.days };
+      return planned('power-schedule', hostId, cleaned, powerScheduleMeta, steps, {
+        estimate: 1,
+        blockers,
+        result: async () => `${schedule.off} off · ${schedule.on} on`,
+      });
+    },
+  };
+}
 
-export const powerRunbooks: RunbookImpl[] = [startGuest, stopGuest, snapshot, applyPending, powerSchedule];
+export const powerRunbooks: RunbookImpl[] = [startGuest, stopGuest, snapshot, applyPending];
