@@ -1,0 +1,123 @@
+{
+  "SYNO.API.Info.query": {
+    "SYNO.API.Auth": { "path": "entry.cgi", "minVersion": 1, "maxVersion": 7 },
+    "SYNO.DSM.Info": { "path": "entry.cgi", "minVersion": 1, "maxVersion": 2 },
+    "SYNO.Core.System": { "path": "entry.cgi", "minVersion": 1, "maxVersion": 3 },
+    "SYNO.Core.System.Utilization": { "path": "entry.cgi", "minVersion": 1, "maxVersion": 1 },
+    "SYNO.Storage.CGI.Storage": { "path": "entry.cgi", "minVersion": 1, "maxVersion": 1 },
+    "SYNO.Core.Share": { "path": "entry.cgi", "minVersion": 1, "maxVersion": 1 },
+    "SYNO.Backup.Task": { "path": "entry.cgi", "minVersion": 1, "maxVersion": 1 },
+    "SYNO.Core.SyslogClient.Log": { "path": "entry.cgi", "minVersion": 1, "maxVersion": 1 }
+  },
+  "SYNO.API.Auth.login": { "sid": "fixture-session-id" },
+  "SYNO.API.Auth.logout": {},
+  "SYNO.DSM.Info.getinfo": {
+    "model": "DS-EXAMPLE4",
+    "version_string": "DSM 7.2.2-72806 Update 3",
+    "uptime": 9676800,
+    "temperature": 41
+  },
+  "SYNO.Core.System.info": { "server_name": "vault-example" },
+  "SYNO.Core.System.Utilization.get": {
+    "cpu": { "user_load": 9, "system_load": 4, "other_load": 1 },
+    "memory": { "total_real": 2097152, "avail_real": 629146 }
+  },
+  "SYNO.Storage.CGI.Storage.load_info": {
+    "disks": [
+      {
+        "id": "sata1",
+        "name": "Drive 1",
+        "num_id": 1,
+        "slot_id": 1,
+        "vendor": "ExampleCo",
+        "model": "EX12000",
+        "size_total": "12000138625024",
+        "status": "normal",
+        "smart_status": "normal",
+        "temp": 34,
+        "unc": 0
+      },
+      {
+        "id": "sata2",
+        "name": "Drive 2",
+        "num_id": 2,
+        "slot_id": 2,
+        "vendor": "ExampleCo",
+        "model": "EX12000",
+        "size_total": "12000138625024",
+        "status": "normal",
+        "smart_status": "normal",
+        "temp": 36,
+        "unc": 8
+      }
+    ],
+    "storagePools": [
+      {
+        "id": "reuse_1",
+        "pool_path": "reuse_1",
+        "device_type": "raid_0",
+        "status": "normal",
+        "disks": ["sata1", "sata2"],
+        "size": { "total": "23000000000000", "used": "23000000000000" }
+      }
+    ],
+    "volumes": [
+      {
+        "id": "volume_1",
+        "vol_path": "/volume1",
+        "pool_path": "reuse_1",
+        "status": "normal",
+        "size": { "total": "23000000000000", "used": "21160000000000" }
+      }
+    ]
+  },
+  "SYNO.Core.Share.list": {
+    "shares": [
+      { "name": "photos", "vol_path": "/volume1" },
+      { "name": "archive", "vol_path": "/volume1" },
+      { "name": "backups", "vol_path": "/volume1" }
+    ],
+    "total": 3
+  },
+  "SYNO.Backup.Task.list": {
+    "task_list": [
+      {
+        "task_id": 1,
+        "name": "Photos to cloud",
+        "status": "none",
+        "last_bkp_result": "done",
+        "last_bkp_time": "2026/10/15 02:14",
+        "repository": { "name": "Example Cloud", "transfer_type": "cloud", "target_type": "image" },
+        "source": { "folder_list": ["/photos"] }
+      },
+      {
+        "task_id": 2,
+        "name": "Photos local copy",
+        "status": "none",
+        "last_bkp_result": "failed",
+        "last_bkp_time": "2026/10/15 03:00",
+        "repository": { "name": "backups", "transfer_type": "local", "path": "/volume1/backups" },
+        "source": { "folder_list": ["/photos"] }
+      }
+    ],
+    "total": 2
+  },
+  "SYNO.Core.SyslogClient.Log.list": {
+    "items": [
+      {
+        "time": "2026/10/15 10:20:11",
+        "level": "warn",
+        "logtype": "System",
+        "descr": "Drive 2 reallocated sectors increased to 8"
+      },
+      {
+        "time": "2026/10/15 03:00:42",
+        "level": "info",
+        "logtype": "Hyper Backup",
+        "descr": "Backup task [Photos local copy] failed"
+      },
+      { "time": "2026/10/15 09:00:00", "level": "info", "logtype": "Connection", "descr": "User example signed in" }
+    ],
+    "total": 3
+  }
+}
