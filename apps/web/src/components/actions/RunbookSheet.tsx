@@ -1,5 +1,5 @@
 import type { ActionPlan, ActionRun, HostSummary, Runbook, RunbookParam, ServiceSummary } from '@keepwatch/shared';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { actionErrorText } from '../../api/actionsClient';
 import { useHosts, usePlanAction, useRun, useRunControl, useRunPlan, useServices } from '../../api/queries';
 import { formatBytes, formatDuration, hostDisplayName, hostGlyph } from '../../lib/format';
@@ -29,6 +29,10 @@ export interface SheetTarget {
   hostId?: string;
   /** Open straight on an existing run (history, live progress). */
   runId?: string;
+  /** Preset param values (over the runbook defaults). */
+  params?: ParamValues;
+  /** Skip the form: plan at once and open on the preview. Back closes the sheet. */
+  autoPlan?: boolean;
 }
 
 interface RunbookSheetProps {
@@ -60,7 +64,7 @@ export function RunbookSheet({ target, runbooks, enabled, onClose }: RunbookShee
     >
       {target && runbook && (
         <Flow
-          key={`${target.runbookId}:${target.hostId ?? ''}:${target.runId ?? ''}`}
+          key={`${target.runbookId}:${target.hostId ?? ''}:${target.runId ?? ''}:${JSON.stringify(target.params ?? {})}`}
           {...{ target, runbook, enabled, onClose }}
         />
       )}
@@ -68,7 +72,11 @@ export function RunbookSheet({ target, runbooks, enabled, onClose }: RunbookShee
   );
 }
 
-type Stage = { kind: 'form' } | { kind: 'plan'; plan: ActionPlan } | { kind: 'run'; runId: string };
+type Stage =
+  | { kind: 'form' }
+  | { kind: 'planning' }
+  | { kind: 'plan'; plan: ActionPlan }
+  | { kind: 'run'; runId: string };
 
 function Flow({
   target,
@@ -84,12 +92,32 @@ function Flow({
   const { data: hosts = [] } = useHosts();
   const { data: services = [] } = useServices();
   const [stage, setStage] = useState<Stage>(() =>
-    target.runId ? { kind: 'run', runId: target.runId } : { kind: 'form' },
+    target.runId ? { kind: 'run', runId: target.runId } : target.autoPlan ? { kind: 'planning' } : { kind: 'form' },
   );
   const [hostId, setHostId] = useState(target.hostId ?? runbook.targets[0] ?? '');
-  const [values, setValues] = useState<ParamValues>(() => paramDefaults(runbook, target.hostId));
+  const [values, setValues] = useState<ParamValues>(() => ({
+    ...paramDefaults(runbook, target.hostId),
+    ...target.params,
+  }));
   const planner = usePlanAction();
   const runner = useRunPlan();
+  const plan = () =>
+    planner.mutate(
+      { runbookId: runbook.id, hostId, params: planParams(runbook.params, values) },
+      {
+        onSuccess: (p) => setStage({ kind: 'plan', plan: p }),
+        // A failed auto plan falls back to the form, which shows the error.
+        onError: () => setStage((s) => (s.kind === 'planning' ? { kind: 'form' } : s)),
+      },
+    );
+  // Auto plan once on open (the ref keeps StrictMode's double effect from planning twice).
+  const autoPlanned = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: plans once, on open
+  useEffect(() => {
+    if (stage.kind !== 'planning' || autoPlanned.current) return;
+    autoPlanned.current = true;
+    plan();
+  }, []);
   const { data: run } = useRun(stage.kind === 'run' ? stage.runId : null);
   const nameOf = (id: string) =>
     hostDisplayName(
@@ -143,13 +171,14 @@ function Flow({
           busy={planner.isPending}
           error={planner.error ? actionErrorText(planner.error) : null}
           onClose={onClose}
-          onPlan={() =>
-            planner.mutate(
-              { runbookId: runbook.id, hostId, params: planParams(runbook.params, values) },
-              { onSuccess: (plan) => setStage({ kind: 'plan', plan }) },
-            )
-          }
+          onPlan={plan}
         />
+      )}
+
+      {stage.kind === 'planning' && (
+        <div className="kwempty">
+          <span className="spin" />
+        </div>
       )}
 
       {stage.kind === 'plan' && (
@@ -159,7 +188,8 @@ function Flow({
           enabled={enabled}
           busy={runner.isPending}
           error={runner.error ? actionErrorText(runner.error) : null}
-          onBack={() => setStage({ kind: 'form' })}
+          backLabel={target.autoPlan ? 'Cancel' : 'Back'}
+          onBack={target.autoPlan ? onClose : () => setStage({ kind: 'form' })}
           onRun={() => runner.mutate(stage.plan.id, { onSuccess: (r) => setStage({ kind: 'run', runId: r.id }) })}
         />
       )}
@@ -369,6 +399,7 @@ function PlanStage({
   enabled,
   busy,
   error,
+  backLabel,
   onBack,
   onRun,
 }: {
@@ -377,6 +408,7 @@ function PlanStage({
   enabled: boolean;
   busy: boolean;
   error: string | null;
+  backLabel: string;
   onBack: () => void;
   onRun: () => void;
 }) {
@@ -453,7 +485,7 @@ function PlanStage({
       )}
       <div className="sact">
         <button type="button" className="btn soft" onClick={onBack}>
-          Back
+          {backLabel}
         </button>
         <button type="button" className="btn primary wide" disabled={Boolean(blocked) || busy} onClick={onRun}>
           <Icon name="check" size={17} />
