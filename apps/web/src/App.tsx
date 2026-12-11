@@ -4,7 +4,10 @@ import { ApiError } from './api/client';
 import { useSession } from './api/queries';
 import { Hoot } from './components/Hoot';
 import { AppProvider } from './context/AppContext';
+import { ActionsPage } from './pages/ActionsPage';
+import { AgentsPage } from './pages/AgentsPage';
 import { AppsPage } from './pages/AppsPage';
+import { AssistantPage } from './pages/AssistantPage';
 import { BackupsPage } from './pages/BackupsPage';
 import { HostDetailPage } from './pages/HostDetailPage';
 import { HostsPage } from './pages/HostsPage';
@@ -13,7 +16,6 @@ import { LogsPage } from './pages/LogsPage';
 import { MonitorsPage } from './pages/MonitorsPage';
 import { NetworkPage } from './pages/NetworkPage';
 import { OverviewPage } from './pages/OverviewPage';
-import { PlaceholderPage } from './pages/PlaceholderPage';
 import { ServicesPage } from './pages/ServicesPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -71,10 +73,9 @@ export function App() {
 
             <Route path="/network" element={<NetworkPage />} />
             <Route path="/logs" element={<LogsPage />} />
-            {/* Phase 3–4 placeholders */}
-            <Route path="/actions" element={<PlaceholderPage title="Actions" phase={3} />} />
-            <Route path="/agents" element={<PlaceholderPage title="Agents" phase={4} />} />
-            <Route path="/assistant" element={<PlaceholderPage title="Assistant" phase={4} />} />
+            <Route path="/actions" element={<ActionsPage />} />
+            <Route path="/agents" element={<AgentsPage />} />
+            <Route path="/assistant" element={<AssistantPage />} />
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

@@ -10,7 +10,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/styles/glance.css"],
+      "includes": ["src/styles/glance.css", "src/styles/actions.css"],
       "linter": {
         "rules": {
           "style": { "noDescendingSpecificity": "off" },

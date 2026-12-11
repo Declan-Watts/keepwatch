@@ -1,7 +1,8 @@
 import type { Drift, Finding, HostSummary } from '@keepwatch/shared';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useOverview } from '../api/queries';
+import { useApprovals, useOverview } from '../api/queries';
+import { ApprovalStrip } from '../components/actions/Approvals';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { Ring, type RingTone } from '../components/Ring';
@@ -66,6 +67,7 @@ function groupIcon(groupId: string): IconName {
 export function OverviewPage() {
   const navigate = useNavigate();
   const { data: ov, isLoading } = useOverview();
+  const { data: approvals } = useApprovals();
   const [selectedFinding, setSelectedFinding] = useState<Finding | null>(null);
 
   if (isLoading || !ov) {
@@ -180,6 +182,7 @@ export function OverviewPage() {
 
   return (
     <Shell title="Overview">
+      <ApprovalStrip approvals={approvals} />
       <div className="ov-grid">
         <section className="col">
           {/* Hero Rings */}

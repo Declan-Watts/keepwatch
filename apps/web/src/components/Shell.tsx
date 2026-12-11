@@ -1,8 +1,9 @@
 import { type ReactNode, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useApps, useFindings, useMonitors } from '../api/queries';
+import { useApprovals, useApps, useFindings, useMonitors } from '../api/queries';
 import { useAppContext } from '../context/AppContext';
 import type { IconName } from '../lib/format';
+import { pendingApprovals } from '../lib/runFlow';
 import { Hoot } from './Hoot';
 import { Icon } from './Icon';
 import { Sheet } from './Sheet';
@@ -45,6 +46,7 @@ export function Shell({ title, tabs, children }: ShellProps) {
   const { data: findings = [] } = useFindings();
   const { data: appsData } = useApps();
   const { data: monitorsData } = useMonitors();
+  const { data: approvals } = useApprovals();
   const [moreOpen, setMoreOpen] = useState(false);
 
   const critCount = findings.filter((f) => f.severity === 'crit').length;
@@ -53,14 +55,18 @@ export function Shell({ title, tabs, children }: ShellProps) {
   const critMonitors = monitorsData?.monitors.filter((m) => m.status === 'crit' || m.status === 'down').length ?? 0;
 
   const isIncident = critCount > 0 || (mode === 'demo' && demoSet === 'incident');
-  const hootMood = critCount > 0 ? 'alert' : 'idle';
+  const waiting = pendingApprovals(approvals).length;
+  const hootMood = critCount > 0 ? 'alert' : waiting > 0 ? 'asking' : 'idle';
 
   const isActive = (item: NavItem) => {
     if (item.path === '/') return location.pathname === '/';
     return location.pathname === item.path || location.pathname.startsWith(`${item.path}/`);
   };
 
-  const badgeFor = (id: string): { count: number; tone: 'crit' | 'warn' } | null => {
+  const badgeFor = (id: string): { count: number; tone: 'crit' | 'warn' | 'ai' } | null => {
+    if (id === 'assistant' && waiting > 0) {
+      return { count: waiting, tone: 'ai' };
+    }
     if (id === 'overview' && totalFindings > 0) {
       return { count: totalFindings, tone: critCount > 0 ? 'crit' : 'warn' };
     }
@@ -200,7 +206,11 @@ export function Shell({ title, tabs, children }: ShellProps) {
         >
           <span className="rt">
             <Icon name="dots" size={20} />
-            {critMonitors > 0 && <em className="rb t-crit">{critMonitors}</em>}
+            {critMonitors > 0 ? (
+              <em className="rb t-crit">{critMonitors}</em>
+            ) : (
+              waiting > 0 && <em className="rb t-ai">{waiting}</em>
+            )}
           </span>
           <small>More</small>
         </button>
