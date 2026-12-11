@@ -4275,3 +4275,77 @@ html.rm .gl *::before {
     transition: none !important;
   }
 }
+
+/* Owner sign-in */
+.login-screen {
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.login-card {
+  display: grid;
+  width: min(100%, 360px);
+  padding: clamp(20px, 6vw, 32px);
+}
+
+.login-card > span,
+.login-card > h1,
+.login-card > p:not(.login-error) {
+  justify-self: center;
+}
+
+.login-card h1 {
+  margin: 12px 0 24px;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+
+.login-card label {
+  margin-bottom: 6px;
+  color: var(--ink2);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.login-card input {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--faint);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 16px;
+}
+
+.login-card input:focus-visible,
+.login-card button:focus-visible,
+.settings-logout:focus-visible {
+  outline: 2px solid var(--sky);
+  outline-offset: 2px;
+}
+
+.login-card input[aria-invalid="true"] {
+  border-color: var(--brick);
+}
+
+.login-card .btn {
+  margin-top: 16px;
+}
+
+.login-card .btn:disabled,
+.settings-logout:disabled {
+  cursor: wait;
+  opacity: 0.75;
+}
+
+.login-error {
+  margin: 8px 0 0;
+  color: #9d3930;
+  font-size: 14px;
+}
+
+.settings-logout {
+  align-self: flex-start;
+}

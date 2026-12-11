@@ -23,6 +23,26 @@ The read-only MCP tools are available via streamable HTTP at `/mcp` or the confi
 or `bun run mcp` from `apps/server` with an absolute `KEEPWATCH_CONFIG`. The HTTP API and
 HTTP MCP endpoint share one snapshot. A standalone stdio process collects its own snapshot.
 
+## Owner login
+
+Set `auth.password_hash_file` in the YAML config to enable owner login. From the repository
+root, run `bun apps/server/src/cli.ts set-password` and enter the password at the hidden
+prompt or supply it on stdin. The CLI writes an Argon2id hash to a mode-0600 file.
+Restart the server after setting the password. Sign in at `/login` or open any dashboard
+page. Use **Sign out** in Settings to end the current session.
+
+Set `server.host` to a tailnet address or hostname for direct binding. The server requires
+a valid password hash for any non-loopback bind. To use HTTPS with a reverse proxy on
+the same machine, forward the original `Host`, set `X-Forwarded-Proto: https`, and set or
+append the client address in `X-Forwarded-For`. Keepwatch honors the forwarding headers
+from a loopback peer and sends a Secure session cookie.
+
+With owner login enabled, set `mcp.tokens_file` to allow HTTP MCP clients. Run
+`bun apps/server/src/cli.ts mcp-token add <name>` and save the token it prints once.
+Send it as `Authorization: Bearer <token>`. Use `mcp-token list` to see names or
+`mcp-token revoke <name>` to revoke a token immediately. The file contains only names
+and token hashes. Stdio MCP still runs with the local user's permissions.
+
 ```sh
 bun run typecheck
 bun test apps/server

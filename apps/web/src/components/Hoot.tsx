@@ -9,13 +9,21 @@ interface HootProps {
   tone?: CompanionTone;
   progress?: number | null;
   className?: string;
+  celebrate?: boolean;
 }
 
 /**
  * React wrapper over window.KWCompanion (vendored kit).
  * Mounts once per size, updates mood/tone/progress via effects, and destroys cleanly on unmount.
  */
-export function Hoot({ mood = 'idle', size = 40, tone = 'light', progress = null, className = '' }: HootProps) {
+export function Hoot({
+  mood = 'idle',
+  size = 40,
+  tone = 'light',
+  progress = null,
+  className = '',
+  celebrate = false,
+}: HootProps) {
   const hostRef = useRef<HTMLSpanElement | null>(null);
   const apiRef = useRef<CompanionInstance | null>(null);
 
@@ -54,6 +62,10 @@ export function Hoot({ mood = 'idle', size = 40, tone = 'light', progress = null
   useEffect(() => {
     apiRef.current?.progress(progress);
   }, [progress]);
+
+  useEffect(() => {
+    if (celebrate) apiRef.current?.celebrate();
+  }, [celebrate]);
 
   return (
     <span

@@ -26,13 +26,43 @@ function ip(value: unknown) {
   if (address && isIP(address) > 0) return address;
 }
 
+function privateIpv4(value: unknown) {
+  const address = ip(value);
+  if (address && isIP(address) === 4 && /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/.test(address)) {
+    return address;
+  }
+}
+
+const ignoredInterface = /^(?:lo$|docker|br-|veth)/i;
+
 function guestIp(config: RecordData) {
   for (const [key, value] of Object.entries(config)) {
     if (!/^(?:ipconfig|net)\d+$/.test(key)) continue;
-    const match = /(?:^|,)ip6?=([^,]+)/.exec(str(value) ?? '');
-    const address = ip(match?.[1]);
+    const settings = str(value) ?? '';
+    const name = /(?:^|,)name=([^,]+)/.exec(settings)?.[1] ?? '';
+    if (ignoredInterface.test(name)) continue;
+    const address = privateIpv4(/(?:^|,)ip=([^,]+)/.exec(settings)?.[1]);
     if (address) return address;
   }
+}
+
+function interfaceIp(rows: RecordData[]) {
+  for (const row of rows) {
+    if (ignoredInterface.test(str(row.name) ?? '')) continue;
+    const addresses = records.safeParse(row['ip-addresses']).data ?? [];
+    const address = privateIpv4(row.inet) ?? addresses.map((entry) => privateIpv4(entry['ip-address'])).find(Boolean);
+    if (address) return address;
+  }
+}
+
+async function readGuestIp(get: PveGet, path: string, kind: GuestKind, agent: unknown) {
+  if (kind === 'lxc') {
+    return interfaceIp(await get(`${path}/interfaces`, records).catch(() => []));
+  }
+  const enabled = flag(agent) || (typeof agent === 'string' && /(?:^1(?:,|$)|(?:^|,)enabled=1(?:,|$))/.test(agent));
+  if (!enabled) return;
+  const data = await get(`${path}/agent/network-get-interfaces`, z.object({ result: records })).catch(() => undefined);
+  return interfaceIp(data?.result ?? []);
 }
 
 function usage(used: unknown, total: unknown): Usage | undefined {
@@ -85,6 +115,7 @@ export function mapGuest(
   config: RecordData,
   pending: RecordData[],
   snapshots: RecordData[],
+  address?: string,
 ): HostDetail {
   const vmid = num(summary.vmid);
   if (vmid === undefined) throw new CollectorError('Proxmox guest has no VM ID');
@@ -117,7 +148,7 @@ export function mapGuest(
         : pct !== undefined && pct > 90
           ? `Disk ${Math.round(pct)}%`
           : undefined,
-    ip: guestIp(config),
+    ip: address ?? guestIp(config),
     os: str(config.ostype),
     uptimeSeconds: num(data.uptime),
     cpuPct: online && cpu !== undefined ? percent(cpu * 100) : undefined,
@@ -231,9 +262,12 @@ async function guests(get: PveGet, path: string, name: string, kind: GuestKind) 
       const guest = `${path}/${kind}/${vmid}`;
       const current = await get(`${guest}/status/current`, record);
       const config = await get(`${guest}/config`, record);
-      const pending = await get(`${guest}/pending`, records);
-      const snapshots = await get(`${guest}/snapshot`, records);
-      return mapGuest(kind, name, summary, current, config, pending, snapshots);
+      const [pending, snapshots, address] = await Promise.all([
+        get(`${guest}/pending`, records),
+        get(`${guest}/snapshot`, records),
+        readGuestIp(get, guest, kind, config.agent),
+      ]);
+      return mapGuest(kind, name, summary, current, config, pending, snapshots, address);
     },
   );
 }

@@ -45,6 +45,13 @@ const migrations = [
     ) WITHOUT ROWID;
     CREATE INDEX check_days_by_day ON check_days(day);
   `,
+  `
+    CREATE TABLE sessions (
+      id_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+      expires INTEGER NOT NULL, user_agent TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX sessions_by_expiry ON sessions(expires);
+  `,
 ];
 
 export class History {
@@ -71,6 +78,32 @@ export class History {
 
   close() {
     this.db.close();
+  }
+
+  createSession(hash: string, now: number, expires: number, userAgent: string, replaces?: string) {
+    this.db.transaction(() => {
+      this.db.query('DELETE FROM sessions WHERE expires <= ?').run(now);
+      this.db.query('INSERT INTO sessions VALUES (?, ?, ?, ?, ?)').run(hash, now, now, expires, userAgent);
+      if (replaces) this.deleteSession(replaces);
+    })();
+  }
+
+  renewSession(hash: string, now: number, expires: number) {
+    return (
+      this.db
+        .query(
+          'UPDATE sessions SET last_seen = MAX(last_seen, ?), expires = MAX(expires, ?) WHERE id_hash = ? AND expires > ?',
+        )
+        .run(now, expires, hash, now).changes !== 0
+    );
+  }
+
+  hasSession(hash: string, now: number) {
+    return this.db.query('SELECT 1 FROM sessions WHERE id_hash = ? AND expires > ?').get(hash, now) !== null;
+  }
+
+  deleteSession(hash: string) {
+    this.db.query('DELETE FROM sessions WHERE id_hash = ?').run(hash);
   }
 
   record(raw: MetricSample[], hourly: MetricSample[], checks: CheckSample[]) {

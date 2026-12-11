@@ -50,8 +50,25 @@
   },
   "/nodes/orbit-test/qemu/701/config": {
     "ostype": "l26",
-    "ipconfig0": "ip=192.0.2.71/24,gw=192.0.2.1",
+    "agent": "enabled=1,type=virtio",
+    "ipconfig0": "ip=dhcp",
     "tags": "lab;demo"
+  },
+  "/nodes/orbit-test/qemu/701/agent/network-get-interfaces": {
+    "result": [
+      { "name": "lo", "ip-addresses": [{ "ip-address": "127.0.0.1" }] },
+      { "name": "docker0", "ip-addresses": [{ "ip-address": "172.17.0.1" }] },
+      { "name": "br-123", "ip-addresses": [{ "ip-address": "172.19.0.1" }] },
+      {
+        "name": "eth0",
+        "ip-addresses": [
+          { "ip-address": "2001:db8::1" },
+          { "ip-address": "192.0.2.71" },
+          { "ip-address": "10.240.71.15" },
+          { "ip-address": "10.240.71.16" }
+        ]
+      }
+    ]
   },
   "/nodes/orbit-test/qemu/701/pending": [
     {
@@ -88,9 +105,13 @@
   },
   "/nodes/orbit-test/lxc/702/config": {
     "hostname": "meteor-test",
-    "net0": "name=eth0,ip=192.0.2.72/24",
+    "net0": "name=eth0,ip=10.240.72.8/24",
     "ostype": "debian"
   },
+  "/nodes/orbit-test/lxc/702/interfaces": [
+    { "name": "lo", "inet": "127.0.0.1/8" },
+    { "name": "eth0", "inet": "10.240.72.15/24" }
+  ],
   "/nodes/orbit-test/lxc/702/pending": [],
   "/nodes/orbit-test/lxc/702/snapshot": [],
   "/nodes/orbit-test/rrddata?timeframe=month": [

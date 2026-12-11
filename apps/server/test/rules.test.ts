@@ -29,6 +29,7 @@ test('rules carry evidence for outages, disk thresholds, pending changes, and ba
       {
         id: 'probe',
         name: 'Invented site',
+        hostId: 'vm',
         kind: 'http',
         target: 'https://status.example.test',
         status: 'down',
@@ -49,14 +50,15 @@ test('rules carry evidence for outages, disk thresholds, pending changes, and ba
     ],
   );
   expect(findings.map(({ title, severity }) => [title, severity])).toEqual([
-    ['Host down', 'crit'],
-    ['Disk filling up', 'crit'],
-    ['Disk filling up', 'warn'],
-    ['Pending changes waiting', 'warn'],
-    ['No storage redundancy', 'warn'],
-    ['Check down', 'crit'],
-    ['Never backed up', 'warn'],
+    ['Invented VM down', 'crit'],
+    ['Invented VM disk 96% full', 'crit'],
+    ['Invented VM / Vault 91% full', 'warn'],
+    ['Invented VM changes pending', 'warn'],
+    ['Data lacks redundancy', 'warn'],
+    ['Invented site down', 'crit'],
+    ['Invented VM never backed up', 'warn'],
   ]);
+  expect(findings.find(({ id }) => id === 'check:probe:down')?.hostId).toBe('vm');
   expect(findings.every(({ basedOn, link }) => basedOn.length > 0 && link !== undefined)).toBe(true);
 });
 

@@ -23,7 +23,8 @@ export function ruleFindings(hosts: HostDetail[], monitors: Monitor[], backups: 
     const add = (rule: string, severity: Finding['severity'], title: string, basedOn: string[]) => {
       findings.push({ id: `${host.id}:${rule}`, severity, title, hostId: host.id, source: 'rule', basedOn, link });
     };
-    if (host.status === 'down') add('down', 'crit', 'Host down', [host.name, host.reason ?? 'Host reported offline']);
+    if (host.status === 'down')
+      add('down', 'crit', `${host.name} down`, [host.name, host.reason ?? 'Host reported offline']);
     const filesystems = [
       { id: 'disk', name: 'Disk', usage: host.disk },
       ...(host.pools ?? []),
@@ -33,19 +34,20 @@ export function ruleFindings(hosts: HostDetail[], monitors: Monitor[], backups: 
       const pct = usagePct(usage);
       const status = diskStatus(pct);
       if (pct !== undefined && (status === 'warn' || status === 'crit')) {
-        add(`disk:${id}`, status, 'Disk filling up', [host.name, `${name} ${pct.toFixed(1)}% used`]);
+        const label = id === 'disk' ? `${host.name} disk` : `${host.name} / ${name}`;
+        add(`disk:${id}`, status, `${label} ${Math.round(pct)}% full`, [host.name, `${name} ${pct.toFixed(1)}% used`]);
       }
     }
     if (host.pending?.length)
       add(
         'pending',
         'warn',
-        'Pending changes waiting',
+        `${host.name} changes pending`,
         host.pending.map(({ label }) => label),
       );
     for (const volume of host.volumes ?? []) {
       if (!volume.redundancy)
-        add(`redundancy:${volume.id}`, 'warn', 'No storage redundancy', [
+        add(`redundancy:${volume.id}`, 'warn', `${volume.name} lacks redundancy`, [
           volume.name,
           volume.layout ?? 'Volume has no redundancy',
         ]);
@@ -56,7 +58,7 @@ export function ruleFindings(hosts: HostDetail[], monitors: Monitor[], backups: 
     findings.push({
       id: `check:${monitor.id}:down`,
       severity: 'crit',
-      title: 'Check down',
+      title: `${monitor.name} down`,
       hostId: monitor.hostId,
       source: 'rule',
       basedOn: [monitor.name, `${monitor.kind.toUpperCase()} check failed`],
@@ -75,9 +77,9 @@ export function ruleFindings(hosts: HostDetail[], monitors: Monitor[], backups: 
         link: { page: 'backups', id: backup.id },
       });
     if (!backup.lastGood && !backup.cloud && backup.localCopies.length === 0 && backup.status !== 'unknown') {
-      add('missing', 'Never backed up', 'No successful backup recorded');
+      add('missing', `${backup.name} never backed up`, 'No successful backup recorded');
     }
-    if (backup.noRedundancy) add('redundancy', 'No backup redundancy', 'Storage has no redundancy');
+    if (backup.noRedundancy) add('redundancy', `${backup.name} backup lacks redundancy`, 'Storage has no redundancy');
   }
   return findings;
 }

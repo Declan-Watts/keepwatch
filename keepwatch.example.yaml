@@ -5,9 +5,14 @@
 mode: demo
 
 server:
+  host: 127.0.0.1
   port: 8762
   # Where Keepwatch keeps its SQLite database and history.
   data_dir: ./data
+
+# Required to bind beyond loopback. Create the 0600 file with cli.ts set-password.
+# auth:
+#   password_hash_file: ~/.config/keepwatch/password.hash
 
 lab:
   name: Home lab
@@ -59,3 +64,5 @@ mcp:
   enabled: true
   # Phase 1 exposes read-only tools only.
   http_path: /mcp
+  # Required for HTTP MCP with owner login. Manage the 0600 file with cli.ts mcp-token.
+  # tokens_file: ~/.config/keepwatch/mcp-tokens.json
