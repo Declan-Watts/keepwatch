@@ -2,12 +2,12 @@ import type { HostDetail, HostSummary, NetworkView, PortForward, TopologyNode, V
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatBytes, statusToTone } from '../../lib/format';
+import { clampView, defaultView, fitView, type MapView, PHONE_MIN_SCALE, zoomAt } from '../../lib/mapView';
 import {
   buildMapEdges,
   findDefaultTraceTarget,
   layoutTopology,
-  MAP_HEIGHT,
-  MAP_WIDTH,
+  mapWorldSize,
   type NodeBox,
   nodeDisplayName,
   nodeGlyph,
@@ -18,6 +18,7 @@ import {
   type TracedPath,
   tracePath,
 } from '../../lib/network';
+import { PHONE_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { Icon } from '../Icon';
 import { StatusIcon } from '../Ring';
 
@@ -35,7 +36,21 @@ interface NetworkMapProps {
   compact?: boolean;
 }
 
-const NAS_SHARES = ['photos', 'archive', 'homes', 'media'];
+/** Demo NAS shares; a live NAS shows its own volumes instead (shares are not part of HostDetail yet). */
+const DEMO_NAS_SHARES = ['photos', 'archive', 'homes', 'media'];
+
+/** Overlay controls that keep their own pointer handling (never start a pan). */
+const OVERLAY = '.mcontrols, .minspector, .pathcard, .mlegend-wrap, .mtrace';
+
+interface Gesture {
+  pointers: Map<number, { x: number; y: number }>;
+  start: MapView;
+  /** Single-pointer drag origin. */
+  origin?: { x: number; y: number };
+  /** Two-pointer pinch: starting distance and midpoint. */
+  pinch?: { dist: number; mid: { x: number; y: number } };
+  moved: boolean;
+}
 
 export function NetworkMap({
   network,
@@ -52,13 +67,15 @@ export function NetworkMap({
 }: NetworkMapProps) {
   const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const isPhone = useMediaQuery(PHONE_QUERY);
   const [boxSize, setBoxSize] = useState({ w: compact ? 760 : 1140, h: compact ? 460 : 668 });
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  /** null = the default view for the current size (fit on desktop, readable on phone). */
+  const [userView, setUserView] = useState<MapView | null>(null);
   const [dragging, setDragging] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [legendOpen, setLegendOpen] = useState(false);
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
+  const gestureRef = useRef<Gesture | null>(null);
+  const suppressClickRef = useRef(false);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -67,6 +84,7 @@ export function NetworkMap({
       const rect = entries[0]?.contentRect;
       if (rect && rect.width > 0 && rect.height > 0) {
         setBoxSize({ w: rect.width, h: rect.height });
+        setUserView(null);
       }
     });
     ro.observe(el);
@@ -81,6 +99,7 @@ export function NetworkMap({
     () => layoutTopology(network.nodes, network.forwards, { hasHypervisorPool: hasPool }),
     [network.nodes, network.forwards, hasPool],
   );
+  const world = useMemo(() => mapWorldSize(boxes), [boxes]);
 
   const traceTargetPort = useMemo(() => {
     if (!tracedPath?.vhost) return undefined;
@@ -90,72 +109,128 @@ export function NetworkMap({
 
   const edges = useMemo(() => buildMapEdges(network, boxes, traceTargetPort), [network, boxes, traceTargetPort]);
 
-  const fitScale = useMemo(() => {
-    const padX = compact ? 12 : 24;
-    const padY = compact ? 12 : 20;
-    const sx = (boxSize.w - padX) / MAP_WIDTH;
-    const sy = (boxSize.h - padY) / MAP_HEIGHT;
-    return Math.max(0.26, Math.min(1.05, Math.min(sx, sy)));
-  }, [boxSize.w, boxSize.h, compact]);
+  const view = useMemo(
+    () => userView ?? defaultView(boxSize, world, isPhone ? PHONE_MIN_SCALE : undefined),
+    [userView, boxSize, world, isPhone],
+  );
 
-  const effectiveScale = fitScale * zoom;
-  const baseLeft = (boxSize.w - MAP_WIDTH * effectiveScale) / 2;
-  const baseTop = (boxSize.h - MAP_HEIGHT * effectiveScale) / 2;
+  const resetView = useCallback(() => setUserView(fitView(boxSize, world)), [boxSize, world]);
 
-  const resetView = useCallback(() => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  }, []);
+  const zoomBy = useCallback(
+    (factor: number) => setUserView(zoomAt(view, view.s * factor, boxSize.w / 2, boxSize.h / 2, boxSize, world)),
+    [view, boxSize, world],
+  );
 
-  const zoomBy = useCallback((delta: number) => {
-    setZoom((z) => Math.max(0.65, Math.min(2.4, Number((z + delta).toFixed(2)))));
-  }, []);
+  const localPoint = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  };
+
+  const startPinch = (g: Gesture) => {
+    const [a, b] = [...g.pointers.values()];
+    if (!a || !b) return;
+    g.start = view;
+    g.origin = undefined;
+    g.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('button, [role="button"], .mcontrols, .minspector, .pathcard, .mlegend-wrap')) {
-      return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest(OVERLAY)) return;
+    const p = localPoint(e);
+    const g: Gesture = gestureRef.current ?? { pointers: new Map(), start: view, moved: false };
+    g.pointers.set(e.pointerId, p);
+    gestureRef.current = g;
+    if (g.pointers.size === 2) {
+      // Second finger: switch to pinch and own both pointers so node taps don't fire.
+      e.currentTarget.setPointerCapture(e.pointerId);
+      g.moved = true;
+      startPinch(g);
+    } else if (g.pointers.size === 1) {
+      g.start = view;
+      g.origin = p;
+      g.moved = false;
     }
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: pan.x,
-      origY: pan.y,
-      moved: false,
-    };
-    setDragging(true);
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const d = dragRef.current;
-    if (!d) return;
-    const dx = e.clientX - d.startX;
-    const dy = e.clientY - d.startY;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
-      d.moved = true;
+    const g = gestureRef.current;
+    if (!g?.pointers.has(e.pointerId)) return;
+    const p = localPoint(e);
+    g.pointers.set(e.pointerId, p);
+    if (g.pinch && g.pointers.size >= 2) {
+      const [a, b] = [...g.pointers.values()];
+      if (!a || !b) return;
+      const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const zoomed = zoomAt(g.start, g.start.s * (dist / g.pinch.dist), g.pinch.mid.x, g.pinch.mid.y, boxSize, world);
+      setUserView(
+        clampView(
+          { ...zoomed, x: zoomed.x + mid.x - g.pinch.mid.x, y: zoomed.y + mid.y - g.pinch.mid.y },
+          boxSize,
+          world,
+        ),
+      );
+      return;
     }
-    setPan({ x: d.origX + dx, y: d.origY + dy });
+    if (!g.origin) return;
+    const dx = p.x - g.origin.x;
+    const dy = p.y - g.origin.y;
+    if (!g.moved && Math.hypot(dx, dy) > 4) {
+      // A real drag (not a tap): capture so it continues outside nodes, and swallow the click that follows.
+      g.moved = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setDragging(true);
+    }
+    if (g.moved) setUserView(clampView({ s: g.start.s, x: g.start.x + dx, y: g.start.y + dy }, boxSize, world));
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const d = dragRef.current;
-    if (!d) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+    const g = gestureRef.current;
+    if (!g?.pointers.has(e.pointerId)) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    g.pointers.delete(e.pointerId);
+    if (g.pointers.size > 0) {
+      // Pinch → one finger left: continue as a drag from here.
+      const [rest] = [...g.pointers.values()];
+      g.pinch = undefined;
+      g.origin = rest;
+      g.start = view;
+      return;
     }
-    if (!d.moved) {
+    if (g.moved) {
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+    } else if (!(e.target as HTMLElement | null)?.closest('button')) {
       setSelectedNodeId(null);
     }
-    dragRef.current = null;
+    gestureRef.current = null;
     setDragging(false);
+  };
+
+  const onClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!suppressClickRef.current) return;
+    suppressClickRef.current = false;
+    e.preventDefault();
+    e.stopPropagation();
   };
 
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
-    zoomBy(e.deltaY < 0 ? 0.15 : -0.15);
+    const rect = e.currentTarget.getBoundingClientRect();
+    setUserView(
+      zoomAt(
+        view,
+        view.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15),
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        boxSize,
+        world,
+      ),
+    );
   };
 
   const tracedEdgeSet = useMemo(() => (tracedPath ? new Set(tracedPath.edgeIds) : null), [tracedPath]);
@@ -293,7 +368,7 @@ export function NetworkMap({
             <StatusIcon tone={st === 'down' ? 'crit' : st} size={10} />
             {cpu != null && <small>{Math.round(cpu)}%</small>}
           </button>
-          {primaryPool && (
+          {primaryPool && (!pveDetail || !node.hostId || node.hostId === pveDetail.id) && (
             <button
               type="button"
               className="mn pool"
@@ -384,7 +459,8 @@ export function NetworkMap({
     if (box.shape === 'nas') {
       const disks = nasDetail?.disks;
       const vol = nasDetail?.volumes?.[0];
-      const volPct = vol ? Math.round((vol.usage.used / vol.usage.total) * 100) : 62;
+      const volPct = vol && vol.usage.total > 0 ? Math.round((vol.usage.used / vol.usage.total) * 100) : null;
+      const shares = node.id === 'nas' ? DEMO_NAS_SHARES : (nasDetail?.volumes ?? []).map((v) => v.name);
       const raidTone = node.status === 'crit' ? 'crit' : 'warn';
       return (
         <button
@@ -408,9 +484,11 @@ export function NetworkMap({
               ))}
             </span>
           )}
-          <span className="mbar">
-            <i style={{ width: `${volPct}%` }} />
-          </span>
+          {volPct !== null && (
+            <span className="mbar">
+              <i style={{ width: `${volPct}%` }} />
+            </span>
+          )}
           {vol && !vol.redundancy && (
             <span className={`mraid t-${raidTone}`}>
               <Icon name="alert" size={13} />
@@ -418,7 +496,7 @@ export function NetworkMap({
             </span>
           )}
           <span className="mshares">
-            {NAS_SHARES.map((sh) => (
+            {shares.slice(0, 4).map((sh) => (
               <span key={sh}>
                 <Icon name="folder" size={13} />
                 {sh}
@@ -503,6 +581,7 @@ export function NetworkMap({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onClickCapture={onClickCapture}
       onWheel={onWheel}
     >
       <div
@@ -515,14 +594,16 @@ export function NetworkMap({
         <div
           className="mworld"
           style={{
-            transform: `translate(${baseLeft + pan.x}px, ${baseTop + pan.y}px) scale(${effectiveScale})`,
+            width: world.w,
+            height: world.h,
+            transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})`,
           }}
         >
           <svg
             className="medges"
-            width={MAP_WIDTH}
-            height={MAP_HEIGHT}
-            viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+            width={world.w}
+            height={world.h}
+            viewBox={`0 0 ${world.w} ${world.h}`}
             aria-hidden="true"
           >
             {edges.map(renderEdge)}
@@ -538,13 +619,13 @@ export function NetworkMap({
 
       {/* Pan / Zoom / Fit controls */}
       <div className="mcontrols" role="toolbar" aria-label="Map zoom controls">
-        <button type="button" onClick={() => zoomBy(-0.2)} aria-label="Zoom out" title="Zoom out">
+        <button type="button" onClick={() => zoomBy(1 / 1.25)} aria-label="Zoom out" title="Zoom out">
           −
         </button>
         <button type="button" onClick={resetView} aria-label="Fit map" title="Fit to view">
           Fit
         </button>
-        <button type="button" onClick={() => zoomBy(0.2)} aria-label="Zoom in" title="Zoom in">
+        <button type="button" onClick={() => zoomBy(1.25)} aria-label="Zoom in" title="Zoom in">
           +
         </button>
       </div>
@@ -648,7 +729,15 @@ export function NetworkMap({
           }}
         >
           <Icon name="route" size={16} />
-          Trace {defaultTrace.vhost ? shortSiteName(defaultTrace.vhost.host) : defaultTrace.targetNodeId}
+          Trace{' '}
+          {defaultTrace.vhost
+            ? shortSiteName(defaultTrace.vhost.host)
+            : nodeDisplayName(
+                network.nodes.find((n) => n.id === defaultTrace.targetNodeId) ?? {
+                  id: defaultTrace.targetNodeId,
+                  label: defaultTrace.targetNodeId,
+                },
+              )}
         </button>
       )}
 
