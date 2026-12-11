@@ -1,0 +1,195 @@
+import { expect, test } from 'bun:test';
+import type { CollectorStatus } from '@keepwatch/shared';
+import { visibleSuggestions } from '../src/apps';
+import { beszelCollector } from '../src/collectors/beszel';
+import { checksCollector } from '../src/collectors/checks';
+import type { Fetch } from '../src/collectors/http';
+import { parseNginx } from '../src/collectors/nginx';
+import { Scheduler } from '../src/collectors/scheduler';
+import type { CollectorContext } from '../src/collectors/types';
+import { parseConfig } from '../src/config';
+
+const context = () =>
+  ({
+    now: new Date('2026-10-15T11:00:00Z'),
+    signal: new AbortController().signal,
+    hosts: () => [],
+    apps: () => [],
+  }) satisfies CollectorContext;
+
+test('nginx discovery prefers TLS and matches a named upstream to its host and port', () => {
+  const result = parseNginx(`
+    upstream atlas { server 192.0.2.14:7443; server 192.0.2.15:7443 backup; }
+    server { listen 80; server_name atlas.example.test; return 301 https://\${host}$request_uri; }
+    server {
+      listen [::]:443 ssl;
+      server_name "atlas.example.test" *.example.test;
+      location / { proxy_pass http://atlas; }
+    }
+    # server { server_name ignored.example.test; }
+    server { listen 8088; server_name static.example.test; root /srv/synthetic; }
+  `);
+  expect(result).toHaveLength(2);
+  const suggestions = visibleSuggestions(
+    result,
+    [],
+    new Set(),
+    [
+      {
+        id: 'atlas',
+        name: 'Synthetic atlas',
+        kind: 'vm',
+        status: 'ok',
+        ip: '192.0.2.14',
+      },
+    ],
+    [],
+  );
+  expect(suggestions[0]).toMatchObject({
+    hostId: 'atlas',
+    url: 'https://atlas.example.test',
+    port: 7443,
+    source: 'nginx',
+  });
+  expect(suggestions[1]?.url).toBe('http://static.example.test:8088');
+});
+
+test('Beszel authenticates through PocketBase and reads metrics and container bindings', async () => {
+  const { beszel } = parseConfig(`
+    collectors:
+      beszel:
+        enabled: true
+        url: https://agent.example.test
+        credentials_file: env:KEEPWATCH_FAKE_BESZEL
+  `).collectors;
+  if (!beszel.enabled) throw new Error('Invalid fixture config');
+  process.env.KEEPWATCH_FAKE_BESZEL = JSON.stringify({ email: 'reader@example.test', password: 'fixture-placeholder' });
+  const fetcher: Fetch = async (url, options) => {
+    const { pathname } = new URL(url);
+    if (pathname.endsWith('/auth-with-password')) {
+      expect(options?.method).toBe('POST');
+      expect(JSON.parse(String(options?.body))).toMatchObject({ identity: 'reader@example.test' });
+      return Response.json({ token: 'synthetic-auth-token' });
+    }
+    expect(options?.method ?? 'GET').toBe('GET');
+    expect(new Headers(options?.headers).get('Authorization')).toBe('synthetic-auth-token');
+    const collection = pathname.split('/').at(-2);
+    const responses: Record<string, unknown[]> = {
+      systems: [{ id: 'alpha', name: 'Synthetic agent', host: '192.0.2.78', status: 'up', info: { u: 900 } }],
+      system_stats: [{ stats: { cpu: 23, mem: [900, 450], du: 20, d: 40 } }],
+      containers: [
+        {
+          id: 'worker',
+          system: 'alpha',
+          name: 'worker-old',
+          status: 'running',
+          cpu: 5,
+          memory: 2,
+          ports: '0.0.0.0:8080->80/tcp, [::]:1443->443/tcp, 0.0.0.0:53->53/udp, 9000/tcp',
+        },
+      ],
+    };
+    if (!collection || !responses[collection]) throw new Error('Unexpected synthetic Beszel request');
+    return Response.json({ items: responses[collection], totalPages: 1 });
+  };
+  try {
+    const result = await beszelCollector(beszel, fetcher).run(context());
+    expect(result.hosts?.[0]).toMatchObject({ status: 'ok', cpuPct: 23, memory: { used: 450, total: 900 } });
+    expect(result.metrics?.find(({ metric }) => metric === 'diskPct')?.value).toBe(50);
+    expect(result.services?.[0]).toMatchObject({
+      hostId: 'beszel:alpha',
+      source: 'beszel',
+      state: 'running',
+      memoryBytes: 2 * 1024 * 1024,
+      ports: [
+        { port: 8080, protocol: 'tcp' },
+        { port: 1443, protocol: 'tcp' },
+        { port: 53, protocol: 'udp' },
+      ],
+    });
+  } finally {
+    delete process.env.KEEPWATCH_FAKE_BESZEL;
+  }
+});
+
+test('probes HTTP and TCP on loopback and records degradation', async () => {
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(request) {
+      expect(request.method).toBe('GET');
+      return new Response(null, { status: request.url.endsWith('/missing') ? 404 : 204 });
+    },
+  });
+  try {
+    const checks = parseConfig('').collectors.checks;
+    checks.extra.push({ name: 'Synthetic TCP', kind: 'tcp', target: `127.0.0.1:${server.port}` });
+    const result = await checksCollector(checks, 'UTC').run({
+      ...context(),
+      apps: () => [
+        {
+          id: 'portal',
+          name: 'Synthetic app',
+          group: 'Test',
+          status: 'unknown',
+          auth: 'unknown',
+          pinned: false,
+          source: 'config',
+          urls: [
+            { kind: 'lan', url: `${server.url.origin}/missing` },
+            { kind: 'lan', url: server.url.origin },
+          ],
+        },
+      ],
+    });
+    expect(result.checks?.map(({ status }) => status)).toEqual(['warn', 'ok', 'ok']);
+    expect(result.checkSamples?.map(({ state }) => state)).toEqual(['d', 'u', 'u']);
+    expect(result.metrics).toHaveLength(3);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test('scheduler waits for each run before retrying and reports a sanitized failure', async () => {
+  let calls = 0;
+  let concurrent = 0;
+  let maxConcurrent = 0;
+  const seen: CollectorStatus[] = [];
+  let ready: () => void = () => {};
+  const twoResults = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const scheduler = new Scheduler(
+    [
+      {
+        id: 'sample',
+        name: 'Synthetic collector',
+        kind: 'test',
+        intervalSeconds: 0.005,
+        async run() {
+          calls++;
+          maxConcurrent = Math.max(maxConcurrent, ++concurrent);
+          await Bun.sleep(15);
+          concurrent--;
+          if (calls === 1) return { items: 'synthetic host' };
+          throw new Error('fixture-placeholder');
+        },
+      },
+    ],
+    context(),
+    (status) => {
+      seen.push(status);
+      if (seen.length === 2) ready();
+    },
+  );
+  try {
+    scheduler.start();
+    scheduler.start();
+    await twoResults;
+    expect(maxConcurrent).toBe(1);
+    expect(seen.map(({ status }) => status)).toEqual(['ok', 'error']);
+    expect(seen[1]?.error).toBe('Collection failed');
+  } finally {
+    await scheduler.stop();
+  }
+});

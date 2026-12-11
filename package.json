@@ -8,9 +8,9 @@
     "packages/*"
   ],
   "scripts": {
-    "dev:server": "bun --cwd apps/server run dev",
+    "dev:server": "bun --watch apps/server/src/index.ts",
     "dev:web": "bun --cwd apps/web run dev",
-    "typecheck": "bun --filter '*' run typecheck",
+    "typecheck": "bun run --workspaces typecheck",
     "lint": "biome check .",
     "format": "biome format --write .",
     "test": "bun test"

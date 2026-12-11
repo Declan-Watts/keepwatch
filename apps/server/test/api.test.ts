@@ -1,0 +1,152 @@
+import { expect, test } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ApiRoutes, KeepwatchEvent } from '@keepwatch/shared';
+import { createApi } from '../src/api';
+import { parseConfig } from '../src/config';
+import { Keepwatch } from '../src/store/snapshot';
+
+const payload = (method: string, data: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(data),
+});
+
+async function get<T extends keyof ApiRoutes & `GET ${string}`>(api: ReturnType<typeof createApi>, route: T) {
+  const response = await api.request(route.slice(4));
+  expect(response.status).toBe(200);
+  return (await response.json()) as ApiRoutes[T];
+}
+
+test('serves every typed GET route, with ISO timestamps and CORS for web dev', async () => {
+  const watch = new Keepwatch(parseConfig(''), { memory: true });
+  const api = createApi(watch);
+  try {
+    const overview = await get(api, 'GET /api/overview');
+    const hosts = await get(api, 'GET /api/hosts');
+    const services = await get(api, 'GET /api/services');
+    const apps = await get(api, 'GET /api/apps');
+    const monitors = await get(api, 'GET /api/monitors');
+    const backups = await get(api, 'GET /api/backups');
+    const findings = await get(api, 'GET /api/findings');
+    const collectors = await get(api, 'GET /api/collectors');
+    const health = await get(api, 'GET /api/health');
+    expect(overview).toMatchObject({ mode: 'demo', hostSummaries: hosts, findings });
+    expect(hosts[0]).toMatchObject({ id: expect.any(String), kind: expect.any(String), status: expect.any(String) });
+    expect(services[0]).toMatchObject({ hostId: expect.any(String), ports: expect.any(Array) });
+    expect(apps.suggestions[0]).toMatchObject({ source: expect.any(String), why: expect.any(String) });
+    expect(monitors.monitors[0]?.days).toMatch(/^[udx-]{90}$/);
+    expect(backups.items[0]?.lastGood).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(backups.jobs.every(({ time }) => Number.isFinite(Date.parse(time)))).toBe(true);
+    expect(collectors[0]).toMatchObject({ intervalSeconds: expect.any(Number) });
+    expect(health).toMatchObject({ mode: 'demo', ok: true, version: expect.any(String) });
+
+    const guest = hosts.find(({ kind }) => kind === 'vm');
+    const response = await api.request(`/api/hosts/${guest?.id}`, { headers: { Origin: 'http://localhost:8763' } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('access-control-allow-origin')).toBe('http://localhost:8763');
+    expect(await response.json()).toMatchObject({ ...guest, pending: expect.any(Array) });
+    expect((await api.request('/api/hosts/missing')).status).toBe(404);
+    expect((await api.request('/api/health', { headers: { Origin: 'https://untrusted.example.test' } })).status).toBe(
+      403,
+    );
+  } finally {
+    await watch.close();
+  }
+});
+
+test('saves launcher edits and suggestion decisions across restarts, and switches demo sets', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'keepwatch-apps-'));
+  const config = parseConfig(`server: {data_dir: ${dir}}`);
+  const watch = new Keepwatch(config);
+  const api = createApi(watch);
+  try {
+    const response = await api.request(
+      '/api/apps',
+      payload('POST', {
+        name: 'Synthetic portal',
+        pinned: true,
+        urls: [{ kind: 'lan', url: 'https://portal.example.test' }],
+      }),
+    );
+    expect(response.status).toBe(201);
+    const created = (await response.json()) as ApiRoutes['POST /api/apps'];
+    expect(created).toMatchObject({ name: 'Synthetic portal', pinned: true, source: 'config' });
+    const edited = await api.request(`/api/apps/${created.id}`, payload('PATCH', { name: 'Renamed portal' }));
+    expect(await edited.json()).toMatchObject({ name: 'Renamed portal', pinned: true });
+    expect(
+      (await api.request('/api/apps', payload('POST', { name: 'Invalid', urls: [{ kind: 'lan', url: 'invalid' }] })))
+        .status,
+    ).toBe(400);
+    const model = await get(api, 'GET /api/apps');
+    const [accept, ignore] = model.suggestions;
+    const accepted = await api.request(`/api/apps/suggestions/${accept?.id}/accept`, { method: 'POST' });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({ name: accept?.name, source: accept?.source });
+    expect((await api.request(`/api/apps/suggestions/${accept?.id}/accept`, { method: 'POST' })).status).toBe(200);
+    const ignored = await api.request(`/api/apps/suggestions/${ignore?.id}/ignore`, { method: 'POST' });
+    expect(await ignored.json()).toEqual({ ok: true });
+
+    expect((await api.request('/api/demo', payload('POST', { set: 'incident' }))).status).toBe(200);
+    const other = await get(api, 'GET /api/findings');
+    expect(other.some((finding) => finding.severity === 'crit')).toBe(true);
+    expect((await api.request('/api/demo', payload('POST', { set: 'bad-input' }))).status).toBe(400);
+
+    const restored = new Keepwatch(config);
+    try {
+      expect(restored.read().apps.apps.find(({ id }) => id === created.id)).toMatchObject({
+        name: 'Renamed portal',
+        pinned: true,
+      });
+      expect(restored.read().apps.apps.some(({ id }) => id === `accepted-${accept?.id}`)).toBe(true);
+      expect(restored.read().apps.suggestions.map(({ id }) => id)).not.toContain(ignore?.id);
+    } finally {
+      await restored.close();
+    }
+  } finally {
+    await watch.close();
+    await rm(dir, { recursive: true });
+  }
+});
+
+test('rejects demo switching in live mode and serves built SPA routes when present', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'keepwatch-spa-'));
+  const watch = new Keepwatch(parseConfig('mode: live\ncollectors: {checks: {enabled: false}}'), { memory: true });
+  try {
+    await writeFile(join(dir, 'index.html'), '<html>Keepwatch UI</html>');
+    await writeFile(join(dir, 'test.js'), 'console.log("test")');
+    const api = createApi(watch, dir);
+    expect((await api.request('/api/demo', payload('POST', { set: 'incident' }))).status).toBe(404);
+    expect((await api.request('/api/hosts')).status).toBe(200);
+    expect(await (await api.request('/')).text()).toContain('Keepwatch UI');
+    expect(await (await api.request('/hosts/node', { headers: { Accept: 'text/html' } })).text()).toContain(
+      'Keepwatch UI',
+    );
+    expect(await (await api.request('/test.js')).text()).toContain('console.log');
+    expect((await api.request('/api/missing', { headers: { Accept: 'text/html' } })).status).toBe(404);
+  } finally {
+    await watch.close();
+    await rm(dir, { recursive: true });
+  }
+});
+
+test('streams snapshot changes over SSE', async () => {
+  const watch = new Keepwatch(parseConfig(''), { memory: true });
+  const api = createApi(watch);
+  const response = await api.request('/api/events');
+  const reader = response.body?.getReader();
+  try {
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(reader).toBeDefined();
+    await reader?.read();
+    await api.request('/api/demo', payload('POST', { set: 'incident' }));
+    const chunk = await reader?.read();
+    const line = new TextDecoder().decode(chunk?.value).trim();
+    const event = JSON.parse(line.slice('data: '.length)) as KeepwatchEvent;
+    expect(event).toMatchObject({ type: 'snapshot', changed: expect.arrayContaining(['hosts', 'findings']) });
+  } finally {
+    await reader?.cancel();
+    await watch.close();
+  }
+});
