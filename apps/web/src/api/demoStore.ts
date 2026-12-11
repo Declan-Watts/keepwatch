@@ -1,0 +1,168 @@
+import type { DemoSet } from '@keepwatch/fixtures';
+import * as fixturesApi from '@keepwatch/fixtures/api';
+import type {
+  App,
+  AppSuggestion,
+  BackupsView,
+  CollectorStatus,
+  Drift,
+  Finding,
+  HostDetail,
+  HostSummary,
+  Monitor,
+  OverviewView,
+  ServiceSummary,
+} from '@keepwatch/shared';
+
+export interface CreateAppInput {
+  name: string;
+  group: string;
+  url: string;
+  urlKind?: 'lan' | 'tailnet' | 'public';
+  hostId?: string;
+  port?: number;
+  tint?: string;
+  pinned?: boolean;
+}
+
+export interface PatchAppInput {
+  pinned?: boolean;
+  name?: string;
+  group?: string;
+  note?: string;
+}
+
+interface DemoOverlay {
+  pins: Record<string, boolean>;
+  ignoredSuggestions: Set<string>;
+  addedApps: App[];
+}
+
+const overlays: Record<DemoSet, DemoOverlay> = {
+  typical: { pins: {}, ignoredSuggestions: new Set(), addedApps: [] },
+  incident: { pins: {}, ignoredSuggestions: new Set(), addedApps: [] },
+};
+
+const SUGG_GROUPS: Record<string, string> = {
+  docker: 'Home',
+  nginx: 'Dev',
+  dns: 'Sites',
+};
+
+export function getDemoOverview(set: DemoSet): OverviewView {
+  return fixturesApi.overview(set);
+}
+
+export function getDemoHosts(set: DemoSet): HostSummary[] {
+  return fixturesApi.hosts(set);
+}
+
+export function getDemoHostDetail(id: string, set: DemoSet): HostDetail | undefined {
+  return fixturesApi.hostDetail(id, set);
+}
+
+export function getDemoServices(set: DemoSet): ServiceSummary[] {
+  return fixturesApi.services(set);
+}
+
+export function getDemoApps(set: DemoSet): { apps: App[]; suggestions: AppSuggestion[] } {
+  const base = fixturesApi.apps(set);
+  const ov = overlays[set];
+  const merged = [...base.apps, ...ov.addedApps].map((app) => ({
+    ...app,
+    pinned: ov.pins[app.id] ?? app.pinned,
+  }));
+  const suggestions = base.suggestions.filter((s) => !ov.ignoredSuggestions.has(s.id));
+  return { apps: merged, suggestions };
+}
+
+export function patchDemoApp(id: string, patch: PatchAppInput, set: DemoSet): App {
+  const ov = overlays[set];
+  if (typeof patch.pinned === 'boolean') {
+    ov.pins[id] = patch.pinned;
+  }
+  const existingAdded = ov.addedApps.find((a) => a.id === id);
+  if (existingAdded) {
+    if (patch.name !== undefined) existingAdded.name = patch.name;
+    if (patch.group !== undefined) existingAdded.group = patch.group;
+    if (patch.note !== undefined) existingAdded.note = patch.note;
+    if (patch.pinned !== undefined) existingAdded.pinned = patch.pinned;
+  }
+  const found = getDemoApps(set).apps.find((a) => a.id === id);
+  if (!found) {
+    throw new Error(`App not found: ${id}`);
+  }
+  return found;
+}
+
+export function createDemoApp(input: CreateAppInput, set: DemoSet): App {
+  const ov = overlays[set];
+  const created: App = {
+    id: `manual-${Date.now()}`,
+    name: input.name.trim(),
+    group: input.group || 'Infrastructure',
+    tint: input.tint || '#6C8EE6',
+    urls: [{ kind: input.urlKind ?? 'lan', url: input.url.trim() }],
+    hostId: input.hostId || undefined,
+    port: input.port,
+    status: 'ok',
+    auth: 'login',
+    source: 'config',
+    pinned: Boolean(input.pinned),
+  };
+  ov.addedApps.push(created);
+  return created;
+}
+
+export function acceptDemoSuggestion(id: string, set: DemoSet): App {
+  const base = fixturesApi.apps(set);
+  const sugg = base.suggestions.find((s) => s.id === id);
+  if (!sugg) {
+    throw new Error(`Suggestion not found: ${id}`);
+  }
+  const ov = overlays[set];
+  ov.ignoredSuggestions.add(id);
+
+  const host = fixturesApi.hosts(set).find((h) => h.id === sugg.hostId);
+  const isDns = sugg.source === 'dns';
+  const url =
+    sugg.url ??
+    (isDns ? `https://${sugg.name}` : `http://${host?.ip ?? '192.168.20.1'}${sugg.port ? `:${sugg.port}` : ''}`);
+
+  const app: App = {
+    id: `accepted-${sugg.id}`,
+    name: sugg.name,
+    group: SUGG_GROUPS[sugg.source] ?? 'Infrastructure',
+    tint: '#7C8494',
+    urls: [{ kind: isDns ? 'public' : 'lan', url }],
+    hostId: sugg.hostId,
+    port: sugg.port,
+    status: 'ok',
+    auth: 'login',
+    source: sugg.source,
+    pinned: false,
+  };
+  ov.addedApps.push(app);
+  return app;
+}
+
+export function ignoreDemoSuggestion(id: string, set: DemoSet): { ok: true } {
+  overlays[set].ignoredSuggestions.add(id);
+  return { ok: true };
+}
+
+export function getDemoMonitors(set: DemoSet): { monitors: Monitor[]; drifts: Drift[] } {
+  return fixturesApi.monitors(set);
+}
+
+export function getDemoBackups(set: DemoSet): BackupsView {
+  return fixturesApi.backups(set);
+}
+
+export function getDemoFindings(set: DemoSet): Finding[] {
+  return fixturesApi.findings(set);
+}
+
+export function getDemoCollectors(set: DemoSet): CollectorStatus[] {
+  return fixturesApi.collectors(set);
+}

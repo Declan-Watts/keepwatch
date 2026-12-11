@@ -1,0 +1,213 @@
+import type { DemoSet } from '@keepwatch/fixtures';
+import type { ApiRoutes } from '@keepwatch/shared';
+import {
+  acceptDemoSuggestion,
+  type CreateAppInput,
+  createDemoApp,
+  getDemoApps,
+  getDemoBackups,
+  getDemoCollectors,
+  getDemoFindings,
+  getDemoHostDetail,
+  getDemoHosts,
+  getDemoMonitors,
+  getDemoOverview,
+  getDemoServices,
+  ignoreDemoSuggestion,
+  type PatchAppInput,
+  patchDemoApp,
+} from './demoStore';
+
+export type RuntimeMode = 'live' | 'demo';
+
+const FORCE_DEMO = import.meta.env.VITE_DEMO === '1';
+
+let fallbackDemo = FORCE_DEMO;
+let currentDemoSet: DemoSet = 'typical';
+const listeners = new Set<() => void>();
+
+function notifyModeChange(): void {
+  for (const fn of listeners) fn();
+}
+
+export function subscribeMode(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function getRuntimeMode(): RuntimeMode {
+  return fallbackDemo ? 'demo' : 'live';
+}
+
+export function getDemoSet(): DemoSet {
+  return currentDemoSet;
+}
+
+export function setDemoSet(set: DemoSet): void {
+  if (currentDemoSet === set) return;
+  currentDemoSet = set;
+  notifyModeChange();
+}
+
+export function isForcedDemo(): boolean {
+  return FORCE_DEMO;
+}
+
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      Accept: 'application/json',
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init?.headers,
+    },
+  });
+  const contentType = res.headers.get('content-type') ?? '';
+  if (!res.ok || !contentType.includes('application/json')) {
+    throw new Error(`API ${res.status} for ${url}`);
+  }
+  return (await res.json()) as T;
+}
+
+async function withFallback<T>(liveCall: () => Promise<T>, demoCall: () => T): Promise<T> {
+  if (fallbackDemo) {
+    return demoCall();
+  }
+  try {
+    return await liveCall();
+  } catch {
+    if (!fallbackDemo) {
+      fallbackDemo = true;
+      notifyModeChange();
+    }
+    return demoCall();
+  }
+}
+
+export const apiClient = {
+  getHealth(): Promise<ApiRoutes['GET /api/health']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/health']>('/api/health'),
+      () => ({ ok: true, version: '0.1.0-demo', mode: 'demo' }),
+    );
+  },
+
+  getOverview(): Promise<ApiRoutes['GET /api/overview']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/overview']>('/api/overview'),
+      () => getDemoOverview(currentDemoSet),
+    );
+  },
+
+  getHosts(): Promise<ApiRoutes['GET /api/hosts']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/hosts']>('/api/hosts'),
+      () => getDemoHosts(currentDemoSet),
+    );
+  },
+
+  getHostDetail(id: string): Promise<ApiRoutes['GET /api/hosts/:id']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/hosts/:id']>(`/api/hosts/${encodeURIComponent(id)}`),
+      () => {
+        const detail = getDemoHostDetail(id, currentDemoSet);
+        if (!detail) throw new Error(`Host not found: ${id}`);
+        return detail;
+      },
+    );
+  },
+
+  getServices(): Promise<ApiRoutes['GET /api/services']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/services']>('/api/services'),
+      () => getDemoServices(currentDemoSet),
+    );
+  },
+
+  getApps(): Promise<ApiRoutes['GET /api/apps']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/apps']>('/api/apps'),
+      () => getDemoApps(currentDemoSet),
+    );
+  },
+
+  createApp(input: CreateAppInput): Promise<ApiRoutes['POST /api/apps']> {
+    return withFallback(
+      () =>
+        fetchJson<ApiRoutes['POST /api/apps']>('/api/apps', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: input.name,
+            group: input.group,
+            urls: [{ kind: input.urlKind ?? 'lan', url: input.url }],
+            hostId: input.hostId,
+            port: input.port,
+            tint: input.tint,
+            pinned: input.pinned ?? false,
+          }),
+        }),
+      () => createDemoApp(input, currentDemoSet),
+    );
+  },
+
+  patchApp(id: string, patch: PatchAppInput): Promise<ApiRoutes['PATCH /api/apps/:id']> {
+    return withFallback(
+      () =>
+        fetchJson<ApiRoutes['PATCH /api/apps/:id']>(`/api/apps/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }),
+      () => patchDemoApp(id, patch, currentDemoSet),
+    );
+  },
+
+  acceptSuggestion(id: string): Promise<ApiRoutes['POST /api/apps/suggestions/:id/accept']> {
+    return withFallback(
+      () =>
+        fetchJson<ApiRoutes['POST /api/apps/suggestions/:id/accept']>(
+          `/api/apps/suggestions/${encodeURIComponent(id)}/accept`,
+          { method: 'POST' },
+        ),
+      () => acceptDemoSuggestion(id, currentDemoSet),
+    );
+  },
+
+  ignoreSuggestion(id: string): Promise<ApiRoutes['POST /api/apps/suggestions/:id/ignore']> {
+    return withFallback(
+      () =>
+        fetchJson<ApiRoutes['POST /api/apps/suggestions/:id/ignore']>(
+          `/api/apps/suggestions/${encodeURIComponent(id)}/ignore`,
+          { method: 'POST' },
+        ),
+      () => ignoreDemoSuggestion(id, currentDemoSet),
+    );
+  },
+
+  getMonitors(): Promise<ApiRoutes['GET /api/monitors']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/monitors']>('/api/monitors'),
+      () => getDemoMonitors(currentDemoSet),
+    );
+  },
+
+  getBackups(): Promise<ApiRoutes['GET /api/backups']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/backups']>('/api/backups'),
+      () => getDemoBackups(currentDemoSet),
+    );
+  },
+
+  getFindings(): Promise<ApiRoutes['GET /api/findings']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/findings']>('/api/findings'),
+      () => getDemoFindings(currentDemoSet),
+    );
+  },
+
+  getCollectors(): Promise<ApiRoutes['GET /api/collectors']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/collectors']>('/api/collectors'),
+      () => getDemoCollectors(currentDemoSet),
+    );
+  },
+};
