@@ -19,43 +19,49 @@ export function networkFindings(view: NetworkView, baseline: BlockedBaseline = {
       basedOn,
       link: { page: 'network', id: linkId },
     });
-  // One finding per device that opened doors through UPnP, not one per port.
-  const upnp = new Map<string, typeof view.forwards>();
-  for (const f of view.forwards) {
-    if (f.source !== 'upnp') continue;
-    const key = f.targetHostId ?? f.targetIp ?? 'unknown';
-    upnp.set(key, [...(upnp.get(key) ?? []), f]);
-  }
   const label = (ref: string) => view.nodes.find((n) => n.id === ref)?.label ?? ref;
-  for (const [target, doors] of upnp) {
-    const [first] = doors;
-    if (!first) continue;
-    const ports = doors.map((f) => f.externalPort).sort((a, b) => a - b);
+  const list = (items: string[]) => (items.length > 4 ? [...items.slice(0, 4), `+${items.length - 4} more`] : items);
+
+  // Doors devices opened themselves through UPnP: one finding, grouped by device in the evidence.
+  const upnp = view.forwards.filter((f) => f.source === 'upnp');
+  const [firstUpnp] = upnp;
+  if (firstUpnp) {
+    const byDevice = new Map<string, number[]>();
+    for (const f of upnp) {
+      const device = label(f.targetHostId ?? f.targetIp ?? 'unknown');
+      byDevice.set(device, [...(byDevice.get(device) ?? []), f.externalPort]);
+    }
     add(
-      `upnp:${target}`,
-      doors.length === 1 ? `UPnP opened port ${first.externalPort}` : `UPnP opened ${doors.length} ports`,
-      [label(target), ports.join(', '), `Added by ${first.addedBy ?? 'UPnP'}`],
-      first.targetHostId,
-      first.id,
+      'upnp',
+      upnp.length === 1 ? `UPnP opened port ${firstUpnp.externalPort}` : `UPnP opened ${upnp.length} ports`,
+      list([...byDevice].map(([device, ports]) => `${device}: ${ports.sort((a, b) => a - b).join(', ')}`)),
+      byDevice.size === 1 ? firstUpnp.targetHostId : undefined,
+      firstUpnp.id,
+    );
+  }
+
+  // Public sites with no login at the proxy (the app may still have its own): one finding, each site once.
+  const open = new Map<string, (typeof view.forwards)[number]>();
+  for (const f of view.forwards) {
+    for (const v of f.vhosts ?? []) if (!v.login && !v.publicOk && !open.has(v.host)) open.set(v.host, f);
+  }
+  const [firstOpen] = open;
+  if (firstOpen) {
+    const [host, forward] = firstOpen;
+    add(
+      'nologin',
+      open.size === 1 ? `${host} public, no login` : `${open.size} public sites, no login`,
+      list([...open.keys()]),
+      forward.targetHostId,
+      forward.id,
     );
   }
   for (const f of view.forwards) {
-    const door = `${f.externalPort}/${f.protocol}`;
-    const open = (f.vhosts ?? []).filter((v) => !v.login && !v.publicOk);
-    for (const v of open) {
-      add(
-        `nologin:${f.id}:${v.host}`,
-        `${v.host} public, no login`,
-        [door, `${v.host} → ${v.upstream}`],
-        f.targetHostId,
-        f.id,
-      );
-    }
     if (!f.vhosts?.length && f.auth === 'none') {
       add(
         `nologin:${f.id}`,
         `Port ${f.externalPort} open, no login`,
-        [door, f.service ?? 'No login seen'],
+        [`${f.externalPort}/${f.protocol}`, f.service ?? 'No login seen'],
         f.targetHostId,
         f.id,
       );
