@@ -157,25 +157,21 @@ export function beszelCollector(config: BeszelConfig, fetcher: Fetch = fetch): C
       } catch (error) {
         if (!(error instanceof SourceHttpError) || error.code !== 404) throw error;
       }
-      const proxmox = ctx.hosts().filter((host) => host.id.startsWith('pve:'));
       const gathered = await batch(systems, 4, async (system) => {
         const id = str(system.id);
         if (!id || !/^[a-z0-9_-]+$/i.test(id)) throw new CollectorError('Beszel system has an invalid ID');
         const stats = system.status === 'up' ? obj((await latest('system_stats', id))?.stats) : {};
         const host = mapSystem(system, stats, id);
-        const pveMatch =
-          proxmox.find(({ ip }) => ip && ip === host.ip) ??
-          proxmox.find(({ name }) => name.toLowerCase() === host.name.toLowerCase());
         const historical =
           containers === undefined && system.status === 'up' ? (await latest('container_stats', id))?.stats : undefined;
         const rows = containers?.filter((row) => row.system === id) ?? records.safeParse(historical).data ?? [];
         const services = rows.flatMap((row) => {
-          const service = container(row, pveMatch?.id ?? host.id, containers === undefined);
+          const service = container(row, host.id, containers === undefined);
           return service ? [system.status === 'up' ? service : { ...service, state: 'unknown' as const }] : [];
         });
-        return { host: pveMatch ? undefined : host, services };
+        return { host, services };
       });
-      const hosts = gathered.flatMap(({ host }) => (host ? [host] : []));
+      const hosts = gathered.map(({ host }) => host);
       const services = gathered.flatMap((row) => row.services);
       return {
         hosts,

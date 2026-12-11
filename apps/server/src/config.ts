@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
@@ -71,14 +72,17 @@ const ssh = z.object({
 const proxmoxSettings = { interval: duration.prefault('30s'), insecure_tls: z.boolean().default(false) };
 const beszelSettings = { interval: duration.prefault('60s') };
 const nginxSettings = { interval: duration.prefault('10m') };
+const bindHost = z.string().refine((value) => isIP(value) !== 0 || /^[a-z0-9][a-z0-9.-]*$/i.test(value));
 const configSchema = z.object({
   mode: z.enum(['demo', 'live']).default('demo'),
   server: z
     .object({
+      host: bindHost.default('127.0.0.1'),
       port: z.number().int().min(1).max(65535).default(8762),
       data_dir: path.prefault('./data'),
     })
     .prefault({}),
+  auth: z.object({ password_hash_file: path.optional() }).prefault({}),
   lab: z
     .object({
       name: z.string().min(1).default('Home lab'),
@@ -149,6 +153,7 @@ const configSchema = z.object({
   mcp: z
     .object({
       enabled: z.boolean().default(true),
+      tokens_file: path.optional(),
       http_path: z
         .string()
         .regex(/^\/(?:[\w-]+\/)*[\w-]+$/)
