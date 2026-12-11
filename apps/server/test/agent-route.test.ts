@@ -84,12 +84,14 @@ test('bearer per host, size cap and rate limit, without a session; a valid repor
     expect((await api.request(url, report(big, token))).status).toBe(413);
     expect(watch.agentInbox.latest()).toEqual([]);
 
+    // One report per half interval (2.5 s here), counted from the last attempt.
+    clock += 3000;
     expect((await api.request(url, report(body, token))).status).toBe(204);
-    clock += 5000;
+    clock += 1000;
     const limited = await api.request(url, report(body, token));
     expect(limited.status).toBe(429);
-    expect(limited.headers.get('retry-after')).toBe('10');
-    clock += 6000;
+    expect(limited.headers.get('retry-after')).toBe('2');
+    clock += 2000;
     expect((await api.request(url, report(body, token))).status).toBe(204);
     expect(watch.agentInbox.latest().map(({ report }) => report.hostId)).toEqual(['web-01']);
 

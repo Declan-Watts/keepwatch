@@ -49,7 +49,8 @@ export function loadConfig(env: Env = process.env, read: Read = readText): Agent
     throw new Error('Set KEEPWATCH_URL (or url) to the Keepwatch server, e.g. https://keepwatch.example.test.');
 
   const hostId = text(env.KEEPWATCH_HOST_ID) ?? text(yaml.host_id);
-  if (!hostId || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(hostId))
+  // The exact host id Keepwatch shows, which may hold `:` (such as `pve:qemu:122`).
+  if (!hostId || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$/.test(hostId))
     throw new Error('Set KEEPWATCH_HOST_ID (or host_id) to the host id the token was made for.');
 
   const tokenFile = text(yaml.token_file);

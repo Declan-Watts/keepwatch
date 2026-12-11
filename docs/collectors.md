@@ -198,14 +198,16 @@ collectors:
 ```
 
 ```sh
-bun apps/server/src/cli.ts agent-token add web-01      # prints the token for web-01
+bun apps/server/src/cli.ts agent-token add web-01      # prints the token for host id web-01
 bun apps/server/src/cli.ts agent-token list
 bun apps/server/src/cli.ts agent-token revoke web-01
 ```
 
-A token only accepts reports for its own host id. Reports are capped at 256 KB and each host can send at most one every
-10 seconds. Keepwatch adds the SMART disks to the host with the same id. A host that only the agent knows shows up as
-a device, and turns unknown after three missed reports. Reports are kept in memory, so after a restart a host shows up
+Name each token with the exact host id Keepwatch shows (`pve:qemu:122` for a Proxmox guest); there is no name or IP
+matching. A token only accepts reports for its own host, and a report only describes that host. Reports are capped at
+256 KB and must arrive within 10 s; each host can send one per half the server interval. Keepwatch adds the SMART disks
+to the host with the same id. A host that only the agent knows shows up as a device, turns unknown after three missed
+reports, and is dropped after ten or when its token is revoked. Use a different file than `mcp.tokens_file`. Reports are kept in memory, so after a restart a host shows up
 again on its next push.
 
 ## Agents

@@ -3,6 +3,7 @@
  * command. Anything that could carry a secret (env, command lines, labels) is never requested or is dropped.
  */
 import { createHash } from 'node:crypto';
+import { redact } from '../../server/src/actions/redact';
 import type { Container, FirewallSummary, JournalLine, Listening, Protocol, SmartDisk } from './report';
 
 type Json = Record<string, unknown>;
@@ -156,7 +157,8 @@ function nftValue(value: unknown): string | undefined {
   if (Array.isArray(value)) return value.map(nftValue).filter(Boolean).join(',');
 }
 
-function nftRule(chain: string, direction: Rule['direction'], expr: unknown[], comment?: string): Rule | undefined {
+/** Rule comments are free text (often credentials or names): they never leave the host. */
+function nftRule(chain: string, direction: Rule['direction'], expr: unknown[]): Rule | undefined {
   let action: Rule['action'] | undefined;
   let from = 'any';
   let to = 'any';
@@ -186,7 +188,6 @@ function nftRule(chain: string, direction: Rule['direction'], expr: unknown[], c
   if (!action) return;
   if (proto && port !== 'any') port = `${port}/${proto}`;
   else if (proto) port = `any/${proto}`;
-  if (comment) notes.push(comment);
   return { chain, direction, action, from, to, port, note: notes.join(' · ').slice(0, 80) || undefined };
 }
 
@@ -220,7 +221,7 @@ export function parseNft(stdout: string): FirewallSummary | undefined {
     const rule = obj(item?.rule);
     const base = rule && chains.get(`${str(rule.family)} ${str(rule.table)} ${str(rule.chain)}`);
     if (rule && base && Array.isArray(rule.expr) && rules.length < maxRules) {
-      const summary = nftRule(base.name, base.direction, rule.expr, str(rule.comment, 60));
+      const summary = nftRule(base.name, base.direction, rule.expr);
       if (summary) rules.push(summary);
     }
   }
@@ -285,7 +286,6 @@ export function parseIptables(stdout: string): FirewallSummary | undefined {
       else if (flag === '-p') proto = value;
       else if (flag === '--dport' || flag === '--dports') rule.port = negate + value.replace(/:/g, '-');
       else if (flag === '-i') notes.push(`in ${value}`);
-      else if (flag === '--comment') notes.push(value);
       else if (flag === '--state' || flag === '--ctstate') notes.push(`ct ${value.toLowerCase()}`);
       else if (flag === '-j') target = value;
       else continue;
@@ -315,13 +315,17 @@ export const journalArgv = (since: Date) => [
   '--quiet',
 ];
 
-const secretPattern =
-  /\b(password|passwd|pwd|secret|token|api[_-]?key|authorization|bearer)(\s*[=:]\s*|\s+)("[^"]*"|\S+)/gi;
+/** An `Authorization` header or field: the whole value goes (Basic, Bearer, Digest, anything), to the end of the line. */
+const authorizationValue = /(\bauthorization"?\s*[:=]\s*)[^\r\n]+/gi;
+/** `scheme://user:pass@host` → `scheme://•••@host`. */
+const urlUserinfo = /(\b[a-z][\w+.-]*:\/\/)[^\s/@]+@/gi;
 
-/** Masks values after words like password= or token: and turns control characters (newlines too) into spaces. */
+/**
+ * Masks secrets with the server's rules (actions/redact.ts: `key=value`, `key: value`, JSON keys, `Bearer …`), plus
+ * any Authorization value in full and URL credentials, then turns control characters (newlines too) into spaces.
+ */
 export function scrub(message: string) {
-  return message
-    .replace(secretPattern, (_, key: string, sep: string) => `${key}${sep}[redacted]`)
+  return redact(message.replace(authorizationValue, '$1•••').replace(urlUserinfo, '$1•••@'))
     .replace(/\p{Cc}+/gu, ' ')
     .trim();
 }

@@ -1,6 +1,7 @@
 /**
  * Recent log lines from every collector, kept in SQLite next to the history database. Owner after the phase-2 skeleton:
- * Builder D (logs). Keeps at most `maxLines` lines and `maxAgeDays` days.
+ * Builder D (logs). Keeps at most `maxLines` lines and `maxAgeDays` days, and at most `maxAgentLinesPerHost` lines from
+ * keepwatch-agent (`source` `agent/…`) per host, so one host can't push the others' lines out.
  */
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
@@ -17,6 +18,7 @@ export class LogStore {
     memory = false,
     private readonly maxLines = 50_000,
     private readonly maxAgeDays = 14,
+    private readonly maxAgentLinesPerHost = 5_000,
   ) {
     if (!memory) mkdirSync(dataDir, { recursive: true });
     this.db = new Database(memory ? ':memory:' : join(dataDir, 'logs.db'), { strict: true });
@@ -39,12 +41,18 @@ export class LogStore {
   add(lines: LogLine[], now = Date.now()) {
     if (!lines.length) return;
     const insert = this.db.query('INSERT OR IGNORE INTO logs VALUES (?, ?, ?, ?, ?, ?)');
+    const agentHosts = new Set(lines.flatMap((line) => (line.source.startsWith('agent/') ? [line.hostId] : [])));
+    const trimHost = this.db.query(
+      `DELETE FROM logs WHERE id IN (SELECT id FROM logs WHERE host_id = ? AND source LIKE 'agent/%'
+       ORDER BY ts DESC LIMIT -1 OFFSET ?)`,
+    );
     this.db.transaction(() => {
       for (const line of lines) {
         const ts = Date.parse(line.time);
         if (!Number.isFinite(ts)) continue;
         insert.run(line.id, ts, line.hostId, line.source, RANK[line.level], line.message.slice(0, 2000));
       }
+      for (const hostId of agentHosts) trimHost.run(hostId, this.maxAgentLinesPerHost);
       this.db.query('DELETE FROM logs WHERE ts < ?').run(now - this.maxAgeDays * 86_400_000);
       this.db
         .query('DELETE FROM logs WHERE id IN (SELECT id FROM logs ORDER BY ts DESC LIMIT -1 OFFSET ?)')

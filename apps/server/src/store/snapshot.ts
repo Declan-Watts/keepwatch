@@ -139,7 +139,7 @@ export class Keepwatch {
   readonly assistantStore: Assistant;
   readonly cloud: CloudBackup;
   /** Latest keepwatch-agent report per host, filled by `POST /api/agent/report`. */
-  readonly agentInbox = new AgentInbox();
+  readonly agentInbox: AgentInbox;
 
   constructor(
     readonly config: Config,
@@ -150,6 +150,8 @@ export class Keepwatch {
     this.history = new History(dataDir, option.memory);
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory);
+    // One report per half server interval per host.
+    this.agentInbox = new AgentInbox(config.collectors.keepwatch_agent.interval * 500);
     this.cloud = new CloudBackup(config.cloud_backup, {
       dataDir,
       memory: option.memory,
@@ -195,7 +197,15 @@ export class Keepwatch {
       if (asus.enabled) enabled.push(asusCollector(asus));
       if (probe.enabled) enabled.push(probeCollector(probe));
       if (agents.enabled) enabled.push(agentsCollector(agents));
-      if (keepwatch_agent.enabled) enabled.push(agentCollector(this.agentInbox, keepwatch_agent.interval));
+      if (keepwatch_agent.enabled)
+        enabled.push(
+          agentCollector(this.agentInbox, {
+            intervalSeconds: keepwatch_agent.interval,
+            tokensFile: keepwatch_agent.tokens_file,
+            // Peers resolve against every host Keepwatch shows, not only Proxmox's.
+            knownHosts: () => this.snapshot.details,
+          }),
+        );
       for (const [id, name, source] of [
         ['proxmox', 'Proxmox', proxmox],
         ['proxmox-firewall', 'Proxmox firewall', { ...proxmox, enabled: proxmox.enabled && proxmox.firewall }],

@@ -9,14 +9,16 @@ A small read-only agent for Linux hosts. It shows Keepwatch what Proxmox and Bes
 | --- | --- | --- |
 | Containers | `docker ps --all --format <fixed template>` | id, name, image, state, published ports |
 | Listening sockets | `ss -Htulnp`, `ss -Htn state established` | protocol, port, process name, loopback only, peer addresses |
-| Host firewall | `nft -j list ruleset`, else `iptables-save -t filter` | rule summaries for input, forward and output |
+| Host firewall | `nft -j list ruleset`, else `iptables-save -t filter` | rule summaries for input, forward and output, without comments |
 | Journal | `journalctl --priority=warning --since … --output-fields=…` | the last 200 warnings and errors, 500 characters each |
 | Disks | `smartctl --scan --json`, `smartctl --json --all -n standby` | model, size, health, reallocated and pending sectors, temperature, hours |
 
-It never sends environment variables, command lines, container labels or mounts, disk serial numbers, or secret
-values. The docker template only asks for the listed fields. journald only returns the message, priority and unit.
-Journal messages have values after words like `password=` or `token:` replaced with `[redacted]`. Each command runs
-with a 10 s timeout, a 4 MB output cap and an environment of only `PATH`, `LANG` and `LC_ALL`. A report stays under the
+It never sends environment variables, command lines, container labels or mounts, firewall rule comments, disk serial
+numbers, or secret values. The docker template only asks for the listed fields. journald only returns the time,
+message, priority and unit. Journal messages are masked with the server's rules (values after `password=`, `token:`,
+JSON keys like `"secret": …`, `Bearer …`), plus any `Authorization` value in full and `user:pass@` in URLs. Each tool
+is taken from `/usr/bin`, `/usr/sbin`, `/bin` or `/sbin` (never `PATH`) and runs with a 10 s deadline (then SIGTERM,
+SIGKILL 2 s later), a 4 MB output cap and an environment of only `PATH`, `LANG` and `LC_ALL`. A report stays under the
 server's 256 KB cap; the oldest journal lines are dropped first. A missing tool or a failed command is listed under
 `skipped` with a short reason. The other sources are still sent.
 
@@ -24,13 +26,15 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
 
 ## Set up
 
-1. On the Keepwatch server, set `collectors.keepwatch_agent.tokens_file` in `keepwatch.yaml`. Then make a token for the host.
-   Use the host id Keepwatch already shows for it (such as the Proxmox guest id), so the reports attach to that host:
+1. On the Keepwatch server, set `collectors.keepwatch_agent.tokens_file` in `keepwatch.yaml` (not the MCP tokens
+   file). Then make a token for the host, named with the exact host id Keepwatch shows for it, such as
+   `pve:qemu:122` for a Proxmox guest. Keepwatch never matches by name or IP: a token for an id it doesn't show
+   adds a new device.
 
    ```sh
-   bun apps/server/src/cli.ts agent-token add web-01   # prints the token once
+   bun apps/server/src/cli.ts agent-token add pve:qemu:122   # prints the token once
    bun apps/server/src/cli.ts agent-token list
-   bun apps/server/src/cli.ts agent-token revoke web-01
+   bun apps/server/src/cli.ts agent-token revoke pve:qemu:122
    ```
 
 2. On the host, build the single-file binary and install it (or run `bun apps/agent/src/index.ts` with Bun):
@@ -44,7 +48,7 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
 
    ```yaml
    url: https://keepwatch.example.test   # the Keepwatch server
-   host_id: web-01                       # the name the token was made for
+   host_id: pve:qemu:122                 # the exact host id the token was made for
    token_file: /etc/keepwatch/agent.token
    interval: 60s                         # 10s to 24h
    ```
@@ -94,11 +98,18 @@ journalctl -u keepwatch-agent -f
 
 ## On the server
 
-The server checks the bearer token against `collectors.keepwatch_agent.tokens_file` (names and SHA-256 hashes only). A report
-must be for the token's own host. It must be JSON, at most 256 KB, and at most one every 10 s per host. Keepwatch
-keeps the latest report per host in memory and maps it to services (containers and listening daemons), host
-firewall rules, logs, SMART disks, and map edges from peers it already knows. A host goes `unknown` after three
-missed intervals.
+The server checks the bearer token against `collectors.keepwatch_agent.tokens_file` (names and SHA-256 hashes only;
+an MCP token never works here, nor an agent token for MCP). A report must be for the token's own host, and only
+describes that host: its services, disks and logs attach to it, its inbound rules point at it, its outbound rules
+start from it, a rule naming another host is dropped, and every map edge it adds has it as one end.
+
+Each host may send one report per half the server's `interval`, one at a time, and the server takes at most 8 at
+once. A report must be JSON, at most 256 KB, and fully sent within 10 s. Log lines more than 5 minutes ahead or
+older than 24 hours are dropped, their source is always `agent/<unit>`, and each host keeps at most its newest
+5 000 lines. Keepwatch keeps the latest report per host in memory (at most 256 hosts) and maps it to services
+(containers and listening daemons), host firewall rules, logs, SMART disks, and map edges from peers it already
+knows (any host Keepwatch shows). A host goes `unknown` after three missed intervals and is dropped after ten, or
+as soon as its token is revoked.
 
 ## Develop
 

@@ -9,6 +9,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { isIP } from 'node:net';
@@ -91,23 +92,49 @@ export function readPasswordHash(config: Config) {
 }
 
 export const tokenName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/);
-const tokenFile = z.array(z.object({ name: tokenName, hash: z.string().regex(/^[a-f0-9]{64}$/) }));
+/** Agent tokens are named for the host id Keepwatch shows, which may hold `:` (`pve:qemu:122`). */
+export const agentHostId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$/);
+export type TokenPurpose = 'mcp' | 'agent';
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+// Entries written before tokens had a purpose are MCP tokens.
+const tokenFile = z.array(
+  z.union([
+    z.object({ name: tokenName, hash, purpose: z.literal('mcp').default('mcp') }),
+    z.object({ name: agentHostId, hash, purpose: z.literal('agent') }),
+  ]),
+);
 type Tokens = z.infer<typeof tokenFile>;
 
+/** Parsed token files by path, reused while inode, size, mtime and ctime are unchanged (a revoke changes them). */
+const tokenCache = new Map<string, { key: string; tokens: Tokens }>();
+
 function readTokens(file: string): Tokens {
+  let key: string;
+  try {
+    const info = statSync(file);
+    key = `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+  } catch (error) {
+    tokenCache.delete(file);
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new Error('Cannot read Keepwatch tokens file.');
+  }
+  const cached = tokenCache.get(file);
+  if (cached?.key === key) return cached.tokens;
   const content = readPrivate(file, 'MCP tokens', true);
   if (content === undefined) return [];
+  let tokens: Tokens;
   try {
-    const tokens = tokenFile.parse(JSON.parse(content));
+    tokens = tokenFile.parse(JSON.parse(content));
     if (new Set(tokens.map(({ name }) => name)).size !== tokens.length) throw new Error('Duplicate token name');
-    return tokens;
   } catch {
     throw new Error('Invalid Keepwatch MCP tokens file.');
   }
+  tokenCache.set(file, { key, tokens });
+  return tokens;
 }
 
-export function listTokens(file: string) {
-  return readTokens(file).map(({ name }) => name);
+export function listTokens(file: string, purpose: TokenPurpose = 'mcp') {
+  return readTokens(file).flatMap((token) => (token.purpose === purpose ? [token.name] : []));
 }
 
 export function updateTokens(file: string, update: (tokens: Tokens) => Tokens) {
@@ -128,15 +155,19 @@ export function updateTokens(file: string, update: (tokens: Tokens) => Tokens) {
   }
 }
 
-/** The matching MCP token's name, or undefined. Compares against every token in constant time. */
-export function bearerName(file: string | undefined, authorization: string | undefined): string | undefined {
+/** The matching token's name, or undefined. Only tokens of `purpose` count. Compares every token in constant time. */
+export function bearerName(
+  file: string | undefined,
+  authorization: string | undefined,
+  purpose: TokenPurpose = 'mcp',
+): string | undefined {
   const credential = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(authorization ?? '')?.[1];
   if (!file || !credential) return;
   try {
     const digest = Buffer.from(credentialHash(credential), 'hex');
     let match: string | undefined;
-    for (const { hash, name } of readTokens(file)) {
-      if (timingSafeEqual(Buffer.from(hash, 'hex'), digest)) match = name;
+    for (const token of readTokens(file)) {
+      if (timingSafeEqual(Buffer.from(token.hash, 'hex'), digest) && token.purpose === purpose) match = token.name;
     }
     return match;
   } catch {

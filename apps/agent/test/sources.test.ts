@@ -77,7 +77,7 @@ test('nft: base-chain rules summarised, sets and prefixes kept, drop policy last
       from: '192.0.2.0/24',
       to: 'any',
       port: '22/tcp',
-      note: 'ssh from lan',
+      note: undefined,
     },
     {
       chain: 'filter/input',
@@ -102,19 +102,11 @@ test('nft: base-chain rules summarised, sets and prefixes kept, drop policy last
   expect(parseNft('{"nftables":[]}')?.rules).toEqual([]);
 });
 
-test('iptables-save: built-in chains only, negation, port ranges, comments and policies', () => {
+test('iptables-save: built-in chains only, negation, port ranges and policies', () => {
   const fw = parseIptables(iptablesOut);
   expect(fw?.rules).toEqual([
     { chain: 'INPUT', direction: 'in', action: 'allow', from: 'any', to: 'any', port: 'any', note: 'in lo' },
-    {
-      chain: 'INPUT',
-      direction: 'in',
-      action: 'allow',
-      from: '192.0.2.0/24',
-      to: 'any',
-      port: '22/tcp',
-      note: 'ssh from lan',
-    },
+    { chain: 'INPUT', direction: 'in', action: 'allow', from: '192.0.2.0/24', to: 'any', port: '22/tcp' },
     { chain: 'INPUT', direction: 'in', action: 'deny', from: '!198.51.100.0/24', to: 'any', port: '6000-6002/udp' },
     {
       chain: 'INPUT',
@@ -137,14 +129,11 @@ test('journal: warnings and errors since a time, only safe fields, secrets maske
   const lines = parseJournal(journalOut);
   expect(lines.map((l) => [l.time, l.priority, l.unit, l.message])).toEqual([
     ['2026-10-15T10:58:00.000Z', 4, 'tasks.service', 'disk usage above 80%'],
-    ['2026-10-15T10:59:00.000Z', 3, 'panel.service', 'login failed: password=[redacted] for user demo'],
+    ['2026-10-15T10:59:00.000Z', 3, 'panel.service', 'login failed: password=••• for user demo'],
     ['2026-10-15T10:59:30.000Z', 2, 'kernel', 'ext4 err'],
   ]);
   expect(lines[0]?.id).toMatch(/^[a-f0-9]{32}$/);
   expect(parseJournal(journalOut)[0]?.id).toBe(lines[0]?.id);
-  expect(scrub('Authorization: Bearer abc.def token=xyz api_key "q r"')).toBe(
-    'Authorization: [redacted] abc.def token=[redacted] api_key [redacted]',
-  );
   expect(
     parseJournal(
       JSON.stringify({ __CURSOR: 'c', __REALTIME_TIMESTAMP: '1', PRIORITY: '3', MESSAGE: 'x'.repeat(900) }),
@@ -172,4 +161,47 @@ test('smart: scan drops unsafe device names; ATA sectors and NVMe media errors; 
   expect(JSON.stringify(sda)).not.toContain('SERIAL');
   expect(parseSmart('/dev/nvme0', smartNvmeOut)).toMatchObject({ mediaErrors: 0, tempC: 44, passed: true });
   expect(parseSmart('/dev/sdc', '{"smartctl":{"exit_status":2}}')).toBeUndefined();
+});
+
+test('no secrets in free text: Authorization values in full, URL credentials, server rules; no firewall comments', () => {
+  expect(scrub('upstream sent Authorization: Basic dXNlcjpzZWNyZXQ=\nnext line ok')).toBe(
+    'upstream sent Authorization: ••• next line ok',
+  );
+  expect(scrub('{"authorization": "Digest username=demo, response=abc123", "status": 401}')).not.toContain('abc123');
+  expect(scrub('pull from https://demo:s3cret@registry.example.test/v2 failed')).toBe(
+    'pull from https://•••@registry.example.test/v2 failed',
+  );
+  expect(scrub('api_key: q1w2e3 then Bearer abc.def and {"token": "t0k"}')).toBe(
+    'api_key: ••• then Bearer ••• and {"token": •••}',
+  );
+  const nft = JSON.stringify({
+    nftables: [
+      { chain: { family: 'inet', table: 'filter', name: 'input', hook: 'input', policy: 'accept' } },
+      {
+        rule: {
+          family: 'inet',
+          table: 'filter',
+          chain: 'input',
+          comment: 'vpn key hunter2',
+          expr: [{ accept: null }],
+        },
+      },
+    ],
+  });
+  expect(JSON.stringify(parseNft(nft))).not.toContain('hunter2');
+  const ipt = '*filter\n-A INPUT -m comment --comment "vpn key hunter2" -j ACCEPT\nCOMMIT\n';
+  expect(JSON.stringify(parseIptables(ipt))).not.toContain('hunter2');
+  const docker = parseDocker(
+    JSON.stringify({
+      id: 'a'.repeat(64),
+      name: 'web',
+      image: 'nginx',
+      state: 'running',
+      ports: '',
+      Labels: 'secret=hunter2',
+      Command: 'run --password hunter2',
+      Env: ['PASSWORD=hunter2'],
+    }),
+  );
+  expect(docker).toEqual([{ id: 'aaaaaaaaaaaa', name: 'web', image: 'nginx', state: 'running', ports: [] }]);
 });

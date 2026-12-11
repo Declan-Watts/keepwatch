@@ -90,171 +90,180 @@ const probeSettings = { interval: duration.prefault('1h') };
 const agentsSettings = { interval: duration.prefault('2m') };
 const keepwatchAgentSettings = { interval: duration.prefault('30s') };
 const bindHost = z.string().refine((value) => isIP(value) !== 0 || /^[a-z0-9][a-z0-9.-]*$/i.test(value));
-const configSchema = z.object({
-  mode: z.enum(['demo', 'live']).default('demo'),
-  server: z
-    .object({
-      host: bindHost.default('127.0.0.1'),
-      port: z.number().int().min(1).max(65535).default(8762),
-      data_dir: path.prefault('./data'),
-    })
-    .prefault({}),
-  auth: z.object({ password_hash_file: path.optional() }).prefault({}),
-  lab: z
-    .object({
-      name: z.string().min(1).default('Home lab'),
-      timezone: z
-        .string()
-        .refine((value) => {
-          try {
-            new Intl.DateTimeFormat('en', { timeZone: value });
-            return true;
-          } catch {
-            return false;
-          }
-        })
-        .default('UTC'),
-    })
-    .prefault({}),
-  collectors: z
-    .object({
-      proxmox: z
-        .discriminatedUnion('enabled', [
-          z.object({ ...proxmoxSettings, enabled: z.literal(true), url: sourceUrl, token_file: secretRef }),
-          z.object({
-            ...proxmoxSettings,
-            enabled: z.literal(false),
-            url: sourceUrl.optional(),
-            token_file: secretRef.optional(),
-          }),
-        ])
-        .prefault({ enabled: false }),
-      beszel: z
-        .discriminatedUnion('enabled', [
-          z.object({ ...beszelSettings, enabled: z.literal(true), url: sourceUrl, credentials_file: secretRef }),
-          z.object({
-            ...beszelSettings,
-            enabled: z.literal(false),
-            url: sourceUrl.optional(),
-            credentials_file: secretRef.optional(),
-          }),
-        ])
-        .prefault({ enabled: false }),
-      nginx: z
-        .discriminatedUnion('enabled', [
-          z
-            .object({ ...nginxSettings, enabled: z.literal(true), conf_dir: path.optional(), ssh: ssh.optional() })
-            .refine(({ conf_dir, ssh }) => Boolean(conf_dir) !== Boolean(ssh)),
-          z.object({ ...nginxSettings, enabled: z.literal(false), conf_dir: path.optional(), ssh: ssh.optional() }),
-        ])
-        .prefault({ enabled: false }),
-      synology: z
-        .discriminatedUnion('enabled', [
-          z.object({ ...synologySettings, enabled: z.literal(true), url: sourceUrl, credentials_file: secretRef }),
-          z.object({
-            ...synologySettings,
-            enabled: z.literal(false),
-            url: sourceUrl.optional(),
-            credentials_file: secretRef.optional(),
-          }),
-        ])
-        .prefault({ enabled: false }),
-      asus: z
-        .discriminatedUnion('enabled', [
-          z.object({
-            ...asusSettings,
-            enabled: z.literal(true),
-            url: sourceUrl,
-            credentials_file: secretRef,
-            /** Read UPnP mappings over the LAN (UPnP IGD, no login) as a fallback. */
-            upnp: z.boolean().default(true),
-          }),
-          z.object({
-            ...asusSettings,
-            enabled: z.literal(false),
-            url: sourceUrl.optional(),
-            credentials_file: secretRef.optional(),
-            upnp: z.boolean().default(true),
-          }),
-        ])
-        .prefault({ enabled: false }),
-      probe: z
-        .discriminatedUnion('enabled', [
-          z.object({ ...probeSettings, enabled: z.literal(true), url: sourceUrl, secret_file: secretRef }),
-          z.object({
-            ...probeSettings,
-            enabled: z.literal(false),
-            url: sourceUrl.optional(),
-            secret_file: secretRef.optional(),
-          }),
-        ])
-        .prefault({ enabled: false }),
-      agents: z
-        .discriminatedUnion('enabled', [
-          z.object({
-            ...agentsSettings,
-            enabled: z.literal(true),
-            /** Where agent activity lives on this machine (Builder K defines what each source reads). */
-            sources: z.array(z.object({ kind: z.string().min(1), path: path })).default([]),
-            /** Directories with env-style secret files: Keepwatch reads NAMES only, never values. */
-            secret_dirs: z.array(path).default([]),
-          }),
-          z.object({
-            ...agentsSettings,
-            enabled: z.literal(false),
-            sources: z.array(z.object({ kind: z.string(), path })).default([]),
-            secret_dirs: z.array(path).default([]),
-          }),
-        ])
-        .prefault({ enabled: false }),
-      /** Reports pushed by keepwatch-agent (apps/agent); one bearer token per host in `tokens_file`. */
-      keepwatch_agent: z
-        .discriminatedUnion('enabled', [
-          z.object({ ...keepwatchAgentSettings, enabled: z.literal(true), tokens_file: path }),
-          z.object({ ...keepwatchAgentSettings, enabled: z.literal(false), tokens_file: path.optional() }),
-        ])
-        .prefault({ enabled: false }),
-      checks: z
-        .object({
-          enabled: z.boolean().default(true),
-          interval: duration.prefault('60s'),
-          extra: z
-            .array(
-              z.object({
-                name: z.string().min(1),
-                kind: z.enum(['http', 'tcp', 'ping']),
-                target: z.string().trim().min(1),
-                hostId: z.string().min(1).optional(),
-              }),
-            )
-            .default([]),
-        })
-        .prefault({}),
-    })
-    .prefault({}),
-  /** rclone cloud backup (see cloud.ts): off by default; `items` is everything that can ever be synced. */
-  cloud_backup: cloudBackupSchema.prefault({}),
-  /** Phase 3: allow Keepwatch to change the lab (each run still needs an approval). Off by default. */
-  actions: z
-    .object({
-      enabled: z.boolean().default(false),
-      /** Minutes a plan stays valid for approval. */
-      plan_ttl: duration.prefault('30m'),
-    })
-    .prefault({}),
-  apps: z.array(appInput).default([]),
-  mcp: z
-    .object({
-      enabled: z.boolean().default(true),
-      tokens_file: path.optional(),
-      http_path: z
-        .string()
-        .regex(/^\/(?:[\w-]+\/)*[\w-]+$/)
-        .refine((value) => value !== '/api' && !value.startsWith('/api/'))
-        .default('/mcp'),
-    })
-    .prefault({}),
-});
+const configSchema = z
+  .object({
+    mode: z.enum(['demo', 'live']).default('demo'),
+    server: z
+      .object({
+        host: bindHost.default('127.0.0.1'),
+        port: z.number().int().min(1).max(65535).default(8762),
+        data_dir: path.prefault('./data'),
+      })
+      .prefault({}),
+    auth: z.object({ password_hash_file: path.optional() }).prefault({}),
+    lab: z
+      .object({
+        name: z.string().min(1).default('Home lab'),
+        timezone: z
+          .string()
+          .refine((value) => {
+            try {
+              new Intl.DateTimeFormat('en', { timeZone: value });
+              return true;
+            } catch {
+              return false;
+            }
+          })
+          .default('UTC'),
+      })
+      .prefault({}),
+    collectors: z
+      .object({
+        proxmox: z
+          .discriminatedUnion('enabled', [
+            z.object({ ...proxmoxSettings, enabled: z.literal(true), url: sourceUrl, token_file: secretRef }),
+            z.object({
+              ...proxmoxSettings,
+              enabled: z.literal(false),
+              url: sourceUrl.optional(),
+              token_file: secretRef.optional(),
+            }),
+          ])
+          .prefault({ enabled: false }),
+        beszel: z
+          .discriminatedUnion('enabled', [
+            z.object({ ...beszelSettings, enabled: z.literal(true), url: sourceUrl, credentials_file: secretRef }),
+            z.object({
+              ...beszelSettings,
+              enabled: z.literal(false),
+              url: sourceUrl.optional(),
+              credentials_file: secretRef.optional(),
+            }),
+          ])
+          .prefault({ enabled: false }),
+        nginx: z
+          .discriminatedUnion('enabled', [
+            z
+              .object({ ...nginxSettings, enabled: z.literal(true), conf_dir: path.optional(), ssh: ssh.optional() })
+              .refine(({ conf_dir, ssh }) => Boolean(conf_dir) !== Boolean(ssh)),
+            z.object({ ...nginxSettings, enabled: z.literal(false), conf_dir: path.optional(), ssh: ssh.optional() }),
+          ])
+          .prefault({ enabled: false }),
+        synology: z
+          .discriminatedUnion('enabled', [
+            z.object({ ...synologySettings, enabled: z.literal(true), url: sourceUrl, credentials_file: secretRef }),
+            z.object({
+              ...synologySettings,
+              enabled: z.literal(false),
+              url: sourceUrl.optional(),
+              credentials_file: secretRef.optional(),
+            }),
+          ])
+          .prefault({ enabled: false }),
+        asus: z
+          .discriminatedUnion('enabled', [
+            z.object({
+              ...asusSettings,
+              enabled: z.literal(true),
+              url: sourceUrl,
+              credentials_file: secretRef,
+              /** Read UPnP mappings over the LAN (UPnP IGD, no login) as a fallback. */
+              upnp: z.boolean().default(true),
+            }),
+            z.object({
+              ...asusSettings,
+              enabled: z.literal(false),
+              url: sourceUrl.optional(),
+              credentials_file: secretRef.optional(),
+              upnp: z.boolean().default(true),
+            }),
+          ])
+          .prefault({ enabled: false }),
+        probe: z
+          .discriminatedUnion('enabled', [
+            z.object({ ...probeSettings, enabled: z.literal(true), url: sourceUrl, secret_file: secretRef }),
+            z.object({
+              ...probeSettings,
+              enabled: z.literal(false),
+              url: sourceUrl.optional(),
+              secret_file: secretRef.optional(),
+            }),
+          ])
+          .prefault({ enabled: false }),
+        agents: z
+          .discriminatedUnion('enabled', [
+            z.object({
+              ...agentsSettings,
+              enabled: z.literal(true),
+              /** Where agent activity lives on this machine (Builder K defines what each source reads). */
+              sources: z.array(z.object({ kind: z.string().min(1), path: path })).default([]),
+              /** Directories with env-style secret files: Keepwatch reads NAMES only, never values. */
+              secret_dirs: z.array(path).default([]),
+            }),
+            z.object({
+              ...agentsSettings,
+              enabled: z.literal(false),
+              sources: z.array(z.object({ kind: z.string(), path })).default([]),
+              secret_dirs: z.array(path).default([]),
+            }),
+          ])
+          .prefault({ enabled: false }),
+        /** Reports pushed by keepwatch-agent (apps/agent); one bearer token per host in `tokens_file`. */
+        keepwatch_agent: z
+          .discriminatedUnion('enabled', [
+            z.object({ ...keepwatchAgentSettings, enabled: z.literal(true), tokens_file: path }),
+            z.object({ ...keepwatchAgentSettings, enabled: z.literal(false), tokens_file: path.optional() }),
+          ])
+          .prefault({ enabled: false }),
+        checks: z
+          .object({
+            enabled: z.boolean().default(true),
+            interval: duration.prefault('60s'),
+            extra: z
+              .array(
+                z.object({
+                  name: z.string().min(1),
+                  kind: z.enum(['http', 'tcp', 'ping']),
+                  target: z.string().trim().min(1),
+                  hostId: z.string().min(1).optional(),
+                }),
+              )
+              .default([]),
+          })
+          .prefault({}),
+      })
+      .prefault({}),
+    /** rclone cloud backup (see cloud.ts): off by default; `items` is everything that can ever be synced. */
+    cloud_backup: cloudBackupSchema.prefault({}),
+    /** Phase 3: allow Keepwatch to change the lab (each run still needs an approval). Off by default. */
+    actions: z
+      .object({
+        enabled: z.boolean().default(false),
+        /** Minutes a plan stays valid for approval. */
+        plan_ttl: duration.prefault('30m'),
+      })
+      .prefault({}),
+    apps: z.array(appInput).default([]),
+    mcp: z
+      .object({
+        enabled: z.boolean().default(true),
+        tokens_file: path.optional(),
+        http_path: z
+          .string()
+          .regex(/^\/(?:[\w-]+\/)*[\w-]+$/)
+          .refine((value) => value !== '/api' && !value.startsWith('/api/'))
+          .default('/mcp'),
+      })
+      .prefault({}),
+  })
+  // Agent and MCP tokens live in separate files so neither kind can pass for the other.
+  .refine(
+    ({ mcp, collectors }) => {
+      const agent = collectors.keepwatch_agent.tokens_file;
+      return !agent || !mcp.tokens_file || resolve(agent) !== resolve(mcp.tokens_file);
+    },
+    { path: ['collectors', 'keepwatch_agent', 'tokens_file'] },
+  );
 
 export type Config = z.infer<typeof configSchema>;
 export type AppInput = z.infer<typeof appInput>;

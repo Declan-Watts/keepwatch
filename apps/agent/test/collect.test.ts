@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { collect } from '../src/collect';
 import { loadConfig } from '../src/config';
 import { send } from '../src/index';
 import { fitReport } from '../src/report';
-import { commandRunner } from '../src/run';
+import { commandRunner, resolveTool } from '../src/run';
 import { fakeRun, fullOutputs, iptablesOut } from './fakes';
 
 const options = {
@@ -137,3 +140,28 @@ test('command runner: missing tool, minimal env, output cap', async () => {
   expect(await run(['seq', '1', '1000'])).toEqual({ ok: false, reason: 'output too large' });
   expect(await commandRunner(50)(['sleep', '2'])).toEqual({ ok: false, reason: 'timed out' });
 });
+
+test('trusted binaries only: PATH is never searched; a run that ignores SIGTERM ends by deadline + 3 s', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kw-run-'));
+  const fake = join(dir, 'env');
+  writeFileSync(fake, '#!/bin/sh\necho HIJACKED\n');
+  chmodSync(fake, 0o755);
+  const stubborn = join(dir, 'stubborn');
+  writeFileSync(stubborn, "#!/bin/sh\ntrap '' TERM PIPE\nwhile :; do echo tick; sleep 0.05; done\n");
+  chmodSync(stubborn, 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${dir}:${path ?? ''}`;
+  try {
+    expect(resolveTool('env', (file) => file === '/sbin/env' || file === '/bin/env')).toBe('/bin/env');
+    expect(resolveTool('../env')).toBeUndefined();
+    const env = await commandRunner()(['env']);
+    expect(env.ok && env.stdout).not.toContain('HIJACKED');
+    const started = Date.now();
+    const result = await commandRunner(100, 4 * 1024 * 1024, () => stubborn)(['stubborn']);
+    expect(result).toEqual({ ok: false, reason: 'timed out' });
+    expect(Date.now() - started).toBeLessThan(3100 + 500);
+  } finally {
+    process.env.PATH = path;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 8000);

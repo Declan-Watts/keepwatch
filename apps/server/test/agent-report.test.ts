@@ -58,7 +58,8 @@ test('the agent report validates against the server contract and unknown fields 
 
 test('POST /api/agent/report: 401 without or with an unknown token, 403 for another host, 413 over 256 KB', async () => {
   const token = addAgentToken(tokensFile, 'edge-01');
-  const inbox = new AgentInbox();
+  // No rate limit here: every call below is refused for its own reason.
+  const inbox = new AgentInbox(0);
   const body = JSON.stringify(await sample());
   const call = (request: Request) => handleAgentReport(request, { inbox, tokensFile, now });
 
@@ -85,7 +86,7 @@ test('accepted reports are kept per host and rate limited', async () => {
   expect((await handleAgentReport(post(body, token), { inbox, tokensFile, now })).status).toBe(204);
   const limited = await handleAgentReport(post(body, token), { inbox, tokensFile, now: now + 5000 });
   expect(limited.status).toBe(429);
-  expect(limited.headers.get('retry-after')).toBe('10');
+  expect(limited.headers.get('retry-after')).toBe('5');
   expect((await handleAgentReport(post(body, token), { inbox, tokensFile, now: now + 11_000 })).status).toBe(204);
   expect(inbox.latest().map(({ report, receivedAt }) => [report.hostId, receivedAt])).toEqual([
     ['app-01', now + 11_000],
@@ -123,19 +124,19 @@ test('mapping: services, host firewall, logs, SMART disks and edges from known p
     direction: 'in',
     action: 'allow',
     from: '192.0.2.0/24',
-    to: 'any',
+    to: 'web-01',
     port: '22/tcp',
-    note: 'filter/input · ssh from lan',
+    note: 'filter/input',
   });
 
   expect(part.network?.edges).toEqual([
-    { id: 'agent:desk>web-01:tcp/22', from: 'desk', to: 'web-01', ports: '22', allowed: true, via: 'LAN' },
+    { id: 'agent:desk>web-01:tcp/22', from: 'desk', to: 'web-01', ports: '22', allowed: true, via: 'agent' },
   ]);
 
   expect(part.logs?.map((l) => [l.level, l.source, l.message])).toEqual([
-    ['warn', 'tasks.service', 'disk usage above 80%'],
-    ['error', 'panel.service', 'login failed: password=[redacted] for user demo'],
-    ['error', 'kernel', 'ext4 err'],
+    ['warn', 'agent/tasks.service', 'disk usage above 80%'],
+    ['error', 'agent/panel.service', 'login failed: password=••• for user demo'],
+    ['error', 'agent/kernel', 'ext4 err'],
   ]);
   expect(part.logs?.[0]?.id).toStartWith('agent:web-01:');
 
@@ -178,7 +179,7 @@ test('stale agents turn unknown and are named in the warning; failed SMART healt
 
 test('the collector hands journal lines to the log store once', async () => {
   const inbox = new AgentInbox();
-  inbox.accept(agentReport.parse(await sample()), now);
+  inbox.accept('web-01', agentReport.parse(await sample()), now);
   const collector = agentCollector(inbox);
   const ctx = { now: new Date(now), signal: new AbortController().signal, hosts: () => [], apps: () => [] };
   expect((await collector.run(ctx)).logs).toHaveLength(3);

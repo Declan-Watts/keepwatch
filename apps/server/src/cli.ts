@@ -162,12 +162,12 @@ async function main(args: string[]) {
       const token = newCredential();
       updateTokens(file, (tokens) => {
         if (tokens.some((entry) => entry.name === name)) throw new Error('A token with that name already exists.');
-        return [...tokens, { name, hash: credentialHash(token) }];
+        return [...tokens, { name, hash: credentialHash(token), purpose: 'mcp' }];
       });
       console.log(token);
     } else {
       updateTokens(file, (tokens) => {
-        const kept = tokens.filter((entry) => entry.name !== name);
+        const kept = tokens.filter((entry) => entry.name !== name || entry.purpose !== 'mcp');
         if (kept.length === tokens.length) throw new Error('No token with that name.');
         return kept;
       });

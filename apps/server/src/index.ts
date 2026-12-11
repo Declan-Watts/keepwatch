@@ -9,7 +9,8 @@ async function main() {
   const server = Bun.serve({
     hostname: config.server.host,
     port: config.server.port,
-    idleTimeout: 0,
+    // Closes connections that stall: above the 15 s SSE heartbeat on /api/events, so live streams stay open.
+    idleTimeout: 60,
     fetch: (request, server) => api.fetch(request, { clientIp: server.requestIP(request)?.address }),
   });
   watch.start();
