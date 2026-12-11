@@ -74,7 +74,7 @@ export class LogStore {
       .query<
         { id: string; ts: number; host_id: string; source: string; level: number; message: string },
         (string | number)[]
-      >(`SELECT * FROM logs WHERE ${where.join(' AND ')} ORDER BY ts DESC LIMIT ?`)
+      >(`SELECT * FROM logs WHERE ${where.join(' AND ')} ORDER BY ts DESC, id DESC LIMIT ?`)
       .all(...args, limit + 1);
     const levels: LogLevel[] = ['info', 'warn', 'error'];
     const step = 1800;
