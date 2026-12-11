@@ -19,17 +19,28 @@ export function networkFindings(view: NetworkView, baseline: BlockedBaseline = {
       basedOn,
       link: { page: 'network', id: linkId },
     });
+  // One finding per device that opened doors through UPnP, not one per port.
+  const upnp = new Map<string, typeof view.forwards>();
+  for (const f of view.forwards) {
+    if (f.source !== 'upnp') continue;
+    const key = f.targetHostId ?? f.targetIp ?? 'unknown';
+    upnp.set(key, [...(upnp.get(key) ?? []), f]);
+  }
+  const label = (ref: string) => view.nodes.find((n) => n.id === ref)?.label ?? ref;
+  for (const [target, doors] of upnp) {
+    const [first] = doors;
+    if (!first) continue;
+    const ports = doors.map((f) => f.externalPort).sort((a, b) => a - b);
+    add(
+      `upnp:${target}`,
+      doors.length === 1 ? `UPnP opened port ${first.externalPort}` : `UPnP opened ${doors.length} ports`,
+      [label(target), ports.join(', '), `Added by ${first.addedBy ?? 'UPnP'}`],
+      first.targetHostId,
+      first.id,
+    );
+  }
   for (const f of view.forwards) {
     const door = `${f.externalPort}/${f.protocol}`;
-    if (f.source === 'upnp') {
-      add(
-        `upnp:${f.id}`,
-        `UPnP opened port ${f.externalPort}`,
-        [door, `Added by ${f.addedBy ?? 'UPnP'}`],
-        f.targetHostId,
-        f.id,
-      );
-    }
     const open = (f.vhosts ?? []).filter((v) => !v.login && !v.publicOk);
     for (const v of open) {
       add(

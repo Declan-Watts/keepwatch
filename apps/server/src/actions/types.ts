@@ -67,6 +67,8 @@ export interface ExecStep {
 export interface PlannedRunbook {
   plan: Omit<ActionPlan, 'id' | 'expiresAt'>;
   steps: ExecStep[];
+  /** Name of the `kw-` snapshot this run takes, so the engine can offer rollback and clean it up later. */
+  snapshot?: string;
   /** ≤ 6 words for the finished run ("750 → 1000 GB"). */
   result?: (ctx: ActionContext) => Promise<string | undefined>;
 }

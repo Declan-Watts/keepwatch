@@ -152,7 +152,8 @@ export function mapGuest(
     os: str(config.ostype),
     uptimeSeconds: num(data.uptime),
     cpuPct: online && cpu !== undefined ? percent(cpu * 100) : undefined,
-    memory: online ? usage(data.mem, data.maxmem) : undefined,
+    // Stopped guests still report their configured size, so runbooks can show "8 → 12 GB".
+    memory: usage(online ? data.mem : 0, data.maxmem),
     // QEMU returns zero in the disk usage field when guest filesystem data is unavailable.
     disk: kind === 'qemu' && !disk?.used ? undefined : disk,
     tags: str(config.tags ?? data.tags)

@@ -208,11 +208,19 @@ test('an empty lab still has an internet node and no edges', () => {
 test('network findings: UPnP doors, sites without a login, blocked spikes', () => {
   const findings = networkFindings(view, { 'Port scans': 200 });
   expect(findings.map((f) => f.title)).toEqual([
-    'open.example.test public, no login',
     'UPnP opened port 8096',
+    'open.example.test public, no login',
     'Port scans spiking',
   ]);
   expect(findings.every((f) => f.link?.page === 'network')).toBe(true);
   expect(networkFindings(view, { 'Port scans': 600 }).some((f) => f.title.includes('spiking'))).toBe(false);
   expect(networkFindings(view).some((f) => f.title.includes('spiking'))).toBe(false);
+  const door = view.forwards.find((f) => f.source === 'upnp');
+  if (!door) throw new Error('fixture has a UPnP door');
+  const twoDoors = { ...view, forwards: [...view.forwards, { ...door, id: 'upnp-2', externalPort: 9000 }] };
+  expect(
+    networkFindings(twoDoors)
+      .filter((f) => f.title.startsWith('UPnP'))
+      .map((f) => f.title),
+  ).toEqual(['UPnP opened 2 ports']);
 });
