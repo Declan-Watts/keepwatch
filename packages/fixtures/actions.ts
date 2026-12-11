@@ -133,7 +133,11 @@ export function plan(runbookId: RunbookId, hostId: string, set: DemoSet = 'typic
     params: {},
     steps: (raw?.steps ?? ['Run']).map((label) => ({
       label,
-      where: /guest|inside|growpart|pvresize|filesystem|fstrim|prune|vacuum|images|cache|volumes|logs|dry run/i.test(label) ? 'guest' : 'hypervisor',
+      where: /guest|inside|growpart|pvresize|filesystem|fstrim|prune|vacuum|images|cache|volumes|logs|dry run/i.test(
+        label,
+      )
+        ? 'guest'
+        : 'hypervisor',
     })),
     dryRun: dry?.map((d) => ({ label: d.what, count: d.n, bytes: Math.round(d.gb * 1024 ** 3) })),
     risk: 'low',
