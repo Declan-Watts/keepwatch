@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
-import { ApiError } from './api/client';
+import { ApiError, isForcedDemo } from './api/client';
 import { useSession } from './api/queries';
+import { DemoBanner } from './components/DemoBanner';
 import { Hoot } from './components/Hoot';
 import { AppProvider } from './context/AppContext';
 import { ActionsPage } from './pages/ActionsPage';
@@ -58,9 +59,10 @@ function AuthGate() {
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.BASE_URL}>
+        <DemoBanner />
         <Routes>
-          <Route path="/login" element={<LoginPage />} />
+          <Route path="/login" element={isForcedDemo() ? <Navigate to="/" replace /> : <LoginPage />} />
           <Route element={<AuthGate />}>
             <Route path="/" element={<OverviewPage />} />
             <Route path="/apps" element={<AppsPage />} />
