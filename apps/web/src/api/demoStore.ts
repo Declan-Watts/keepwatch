@@ -1,5 +1,6 @@
 import type { DemoSet } from '@keepwatch/fixtures';
 import * as fixturesApi from '@keepwatch/fixtures/api';
+import * as fixturesNetwork from '@keepwatch/fixtures/network';
 import type {
   App,
   AppSuggestion,
@@ -9,7 +10,10 @@ import type {
   Finding,
   HostDetail,
   HostSummary,
+  LogsQuery,
+  LogsView,
   Monitor,
+  NetworkView,
   OverviewView,
   ServiceSummary,
 } from '@keepwatch/shared';
@@ -165,4 +169,41 @@ export function getDemoFindings(set: DemoSet): Finding[] {
 
 export function getDemoCollectors(set: DemoSet): CollectorStatus[] {
   return fixturesApi.collectors(set);
+}
+
+const demoProbeAt: Partial<Record<DemoSet, string>> = {};
+
+export function getDemoNetwork(set: DemoSet): NetworkView {
+  const base = fixturesNetwork.network(set);
+  const lastRunAt = demoProbeAt[set] ?? base.probe?.lastRunAt;
+  return {
+    ...base,
+    probe: { lastRunAt, running: false },
+    forwards: base.forwards.map((f) =>
+      f.probe && demoProbeAt[set] ? { ...f, probe: { ...f.probe, at: demoProbeAt[set] } } : f,
+    ),
+  };
+}
+
+export function runDemoProbe(set: DemoSet): { started: boolean } {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  demoProbeAt[set] = `${hh}:${mm}`;
+  return { started: true };
+}
+
+export function getDemoLogs(set: DemoSet, query: LogsQuery = {}): LogsView {
+  const normalizedHost = query.host === 'router' ? 'gateway' : query.host;
+  const view = fixturesNetwork.logs(set, { ...query, host: normalizedHost });
+  const before = query.before;
+  if (!before) return view;
+  const idx = view.lines.findIndex((l) => l.time === before);
+  const sliced = idx >= 0 ? view.lines.slice(idx + 1) : view.lines.filter((l) => l.time < before);
+  const limit = Math.min(query.limit ?? 200, 500);
+  return {
+    lines: sliced.slice(0, limit),
+    histogram: view.histogram,
+    more: sliced.length > limit,
+  };
 }

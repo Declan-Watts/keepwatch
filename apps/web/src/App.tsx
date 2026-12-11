@@ -9,7 +9,9 @@ import { BackupsPage } from './pages/BackupsPage';
 import { HostDetailPage } from './pages/HostDetailPage';
 import { HostsPage } from './pages/HostsPage';
 import { LoginPage, LoginSurface } from './pages/LoginPage';
+import { LogsPage } from './pages/LogsPage';
 import { MonitorsPage } from './pages/MonitorsPage';
+import { NetworkPage } from './pages/NetworkPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PlaceholderPage } from './pages/PlaceholderPage';
 import { ServicesPage } from './pages/ServicesPage';
@@ -67,9 +69,9 @@ export function App() {
             <Route path="/backups" element={<BackupsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
 
-            {/* Phase 2–4 placeholders */}
-            <Route path="/network" element={<PlaceholderPage title="Network" phase={2} />} />
-            <Route path="/logs" element={<PlaceholderPage title="Logs" phase={2} />} />
+            <Route path="/network" element={<NetworkPage />} />
+            <Route path="/logs" element={<LogsPage />} />
+            {/* Phase 3–4 placeholders */}
             <Route path="/actions" element={<PlaceholderPage title="Actions" phase={3} />} />
             <Route path="/agents" element={<PlaceholderPage title="Agents" phase={4} />} />
             <Route path="/assistant" element={<PlaceholderPage title="Assistant" phase={4} />} />

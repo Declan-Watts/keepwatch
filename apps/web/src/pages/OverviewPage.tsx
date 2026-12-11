@@ -124,7 +124,7 @@ export function OverviewPage() {
     } else if (link.page === 'monitors') {
       navigate('/monitors');
     } else if (link.page === 'network') {
-      navigate('/network');
+      navigate('/network?tab=exposure');
     } else if (link.page === 'app') {
       navigate('/apps');
     }
@@ -227,7 +227,7 @@ export function OverviewPage() {
             {ov.ports && portSegs && (
               <>
                 <i className="vr" />
-                <button type="button" className="rbtn" onClick={() => navigate('/network')}>
+                <button type="button" className="rbtn" onClick={() => navigate('/network?tab=exposure')}>
                   <div className="rcell">
                     <div className="rwell">
                       <Ring size={150} stroke={13} segs={portSegs} />
