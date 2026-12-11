@@ -35,8 +35,19 @@ jobs:
         env:
           VITE_DEMO: "1"
           VITE_BASE: /keepwatch/
-      # Pages serves 404.html for unknown paths, so deep links still load the app.
-      - run: cp apps/web/dist/index.html apps/web/dist/404.html
+      # Each app route (and each demo host page) gets its own index.html, so deep links answer 200 rather than
+      # Pages' 404 fallback. 404.html still catches anything else.
+      - name: Route pages
+        run: |
+          cd apps/web/dist
+          cp index.html 404.html
+          for route in actions agents apps assistant backups hosts logs monitors network services settings; do
+            mkdir -p "$route" && cp index.html "$route/index.html"
+          done
+          hosts=$(cd ../../.. && bun -e "import { demoLab } from './packages/fixtures/index.ts'; console.log([...new Set(Object.values(demoLab).flatMap((lab) => lab.hosts.map((h) => h.id)))].join(' '))")
+          for host in $hosts; do
+            mkdir -p "hosts/$host" && cp index.html "hosts/$host/index.html"
+          done
       - uses: actions/upload-pages-artifact@v5
         with:
           path: apps/web/dist
