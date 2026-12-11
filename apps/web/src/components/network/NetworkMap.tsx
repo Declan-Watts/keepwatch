@@ -285,12 +285,13 @@ export function NetworkMap({
     return { focus: activeFocus, litEdges, nearNodes };
   }, [focusNodeId, selectedNodeId, tracedPath, edges]);
 
-  // Port pills: phone shows every visible edge's; desktop only the traced, focused or hovered ones, never piled up.
+  // Port pills only for traced or focused edges (and hovered ones on desktop), never piled up. Phones have no hover,
+  // so a tap on a node or Trace shows them.
   const labelSpots = useMemo(() => {
     const lit = tracedEdgeSet ?? focusedSets?.litEdges;
     const ids = new Set<string>();
     for (const e of edges) {
-      if (vertical ? !lit || lit.has(e.id) : lit?.has(e.id) || e.id === hoverEdgeId) ids.add(e.id);
+      if (lit?.has(e.id) || (!vertical && e.id === hoverEdgeId)) ids.add(e.id);
     }
     return placeEdgeLabels(edges, ids);
   }, [edges, vertical, tracedEdgeSet, focusedSets, hoverEdgeId]);
