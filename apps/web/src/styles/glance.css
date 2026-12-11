@@ -4349,3 +4349,15 @@ html.rm .gl *::before {
 .settings-logout {
   align-self: flex-start;
 }
+
+/* Phone: the 50×30 switch gets a 44 px tall tap area without changing its look. */
+@media (max-width: 639px) {
+  .sw {
+    overflow: visible;
+  }
+  .sw::before {
+    content: "";
+    position: absolute;
+    inset: -7px -2px;
+  }
+}

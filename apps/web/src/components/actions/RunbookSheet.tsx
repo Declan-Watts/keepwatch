@@ -444,7 +444,7 @@ function PlanStage({
           {plan.dryRun.map((d) => (
             <span className="dr" key={d.label}>
               <b>{d.label}</b>
-              <small>{d.count ?? ''}</small>
+              <small>{d.count != null ? compactCount(d.count) : ''}</small>
               <span className="drb">
                 <i style={{ width: `${((d.bytes ?? 0) / maxBytes) * 100}%` }} />
               </span>
@@ -620,4 +620,9 @@ function RunStage({ run, onClose }: { run: ActionRun | undefined; onClose: () =>
       </div>
     </div>
   );
+}
+
+/** "6800" → "6.8k", so big dry-run counts don't crowd the bar. */
+function compactCount(n: number) {
+  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n);
 }

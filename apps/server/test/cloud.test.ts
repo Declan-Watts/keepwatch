@@ -12,7 +12,6 @@ import {
   parseSync,
   rcloneBytes,
   syncArgv,
-  toggleCloud,
 } from '../src/cloud';
 import { parseConfig } from '../src/config';
 import { fake, host, runSteps } from './runbooks-disk.fakes';
@@ -412,17 +411,24 @@ describe('through the action engine', () => {
     throw new Error('run did not finish');
   }
 
+  /** What the web's switch does after the owner approves the preview: plan, then the owner's own run. */
+  async function toggle(engine: ActionEngine, item: string, on: boolean) {
+    const params = { item, mode: on ? 'enable' : 'disable' };
+    const plan = await engine.plan({ runbookId: 'cloud-backup', hostId: 'pve:qemu:120', params }, 'owner');
+    return engine.run(plan.id, 'owner');
+  }
+
   test('owner toggle on: dry run, switch on, first sync; toggle off keeps the copy', async () => {
     const { cloud, f, engine } = engineLab();
-    const on = await toggleCloud(engine, cloud, 'backup:pve:qemu:101', true);
+    const on = await toggle(engine, 'backup:pve:qemu:101', true);
     expect(on.requestedBy).toBe('owner');
     expect(await settled(engine, on.id)).toMatchObject({ status: 'done', result: 'On · 1.6 GB synced' });
     expect(cloud.enabled('backup:pve:qemu:101')).toBe(true);
-    const off = await toggleCloud(engine, cloud, 'backup:pve:qemu:101', false);
+    const off = await toggle(engine, 'backup:pve:qemu:101', false);
     expect(await settled(engine, off.id)).toMatchObject({ status: 'done', result: 'Off · cloud copy kept' });
     expect(cloud.enabled('backup:pve:qemu:101')).toBe(false);
     expect(f.execs.filter((line) => line.includes('rclone'))).toEqual([`120: ${DRY_101}`, `120: ${SYNC_101}`]);
-    await expect(toggleCloud(engine, cloud, 'nas:secrets', true)).rejects.toMatchObject({ status: 404 });
+    await expect(toggle(engine, 'nas:secrets', true)).rejects.toThrow('Not a cloud backup item');
     await engine.close();
   });
 

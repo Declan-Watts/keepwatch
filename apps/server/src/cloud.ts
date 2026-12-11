@@ -411,18 +411,3 @@ export class CloudBackup {
     this.db.close();
   }
 }
-
-/**
- * `POST /api/backups/:id/cloud {enabled}`: the owner's own click plans and runs at once (enable = dry run, switch on,
- * first sync; disable = switch off, remote copy kept). Refusals (blockers, busy runner) come back as ActionError.
- */
-export async function toggleCloud(engine: CloudEngine, cloud: CloudBackup, id: string, enabled: boolean) {
-  const runner = cloud.config.runner;
-  if (!cloud.config.enabled || !runner) throw new ActionError('Cloud backup is off in config', 409);
-  if (!cloud.item(id)) throw new ActionError('Not a cloud backup item', 404);
-  const plan = await engine.plan(
-    { runbookId: 'cloud-backup', hostId: runner, params: { item: id, mode: enabled ? 'enable' : 'disable' } },
-    'owner',
-  );
-  return engine.run(plan.id, 'owner');
-}
