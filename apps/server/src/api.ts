@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ApiRoutes } from '@keepwatch/shared';
+import type { ActionRoutes, ApiRoutes } from '@keepwatch/shared';
 import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { serveStatic } from 'hono/bun';
@@ -28,6 +28,7 @@ import {
 import { handleAgentReport } from './collectors/agent';
 import { appInput, appPatch } from './config';
 import { handleMcpHttp } from './mcp';
+import { scheduleInput } from './schedules';
 import type { Keepwatch } from './store/snapshot';
 
 const devOrigins = ['http://localhost:8763', 'http://127.0.0.1:8763', 'http://[::1]:8763'];
@@ -140,7 +141,10 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     if (watch.config.mode !== 'live' || !settings.enabled) return c.json(notFound, 404);
     return handleAgentReport(c.req.raw, { inbox: watch.agentInbox, tokensFile: settings.tokens_file, now: now() });
   });
-  api.use('/api/*', cors({ origin: devOrigins, credentials: true, allowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS'] }));
+  api.use(
+    '/api/*',
+    cors({ origin: devOrigins, credentials: true, allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'] }),
+  );
   api.use('/api/*', async (c, next) => {
     const source = requestOrigin(c.req.raw, bindHost, c.env?.clientIp ?? '', configured);
     if (!source) return c.json({ error: 'Request origin is not allowed' }, 403);
@@ -249,7 +253,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   const noOwner = (c: Context) => c.json({ error: 'Set an owner password before using actions' }, 403);
   api.get('/api/actions', (c) => {
     try {
-      return c.json(watch.actions.view());
+      return c.json({ ...watch.actions.view(), schedules: watch.schedules.list() });
     } catch (error) {
       return actionError(c, error);
     }
@@ -298,6 +302,45 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     } catch (error) {
       return actionError(c, error);
     }
+  });
+  api.get('/api/schedules', (c) => c.json(watch.schedules.list()));
+  api.post('/api/schedules', async (c) => {
+    if (ownerless) return noOwner(c);
+    const body = scheduleInput.safeParse(await json(c.req.raw));
+    if (!body.success) return c.json(invalid, 400);
+    const { hostId, ...params } = body.data;
+    try {
+      return c.json(await watch.actions.plan({ runbookId: 'power-schedule', hostId, params }, 'owner'));
+    } catch (error) {
+      return actionError(c, error);
+    }
+  });
+  api.patch('/api/schedules/:id', async (c) => {
+    if (ownerless) return noOwner(c);
+    const body = z.object({ active: z.boolean() }).safeParse(await json(c.req.raw));
+    if (!body.success) return c.json(invalid, 400);
+    try {
+      const schedule = watch.schedules.setActive(c.req.param('id'), body.data.active);
+      watch.changed('actions');
+      return c.json(schedule);
+    } catch (error) {
+      return actionError(c, error);
+    }
+  });
+  api.delete('/api/schedules/:id', (c) => {
+    if (ownerless) return noOwner(c);
+    try {
+      watch.schedules.remove(c.req.param('id'));
+      watch.changed('actions');
+      return c.json({ ok: true } satisfies ActionRoutes['DELETE /api/schedules/:id']);
+    } catch (error) {
+      return actionError(c, error);
+    }
+  });
+  api.get('/api/notify', (c) => c.json(watch.notifier.view()));
+  api.post('/api/notify/test', async (c) => {
+    if (ownerless) return c.json({ error: 'Set an owner password before sending tests' }, 403);
+    return c.json(await watch.notifier.test());
   });
   api.get('/api/assistant', (c) => c.json(watch.assistant()));
   api.patch('/api/assistant/tools/:name', async (c) => {

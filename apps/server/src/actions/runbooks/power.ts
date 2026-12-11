@@ -6,7 +6,7 @@
  * (wrong power state, name clash) are plan blockers; malformed params throw ActionError 400.
  */
 import type { HostDetail, Runbook, RunbookId } from '@keepwatch/shared';
-import { daysLabel, describeSchedule, type PowerSchedules, parseDays, scheduleInput, WEEKDAYS } from '../../schedules';
+import { describeSchedule, type PowerSchedules, parseDays, scheduleInput, WEEKDAYS } from '../../schedules';
 import { snapshotName } from '../proxmox-writer';
 import {
   type ActionContext,
@@ -333,13 +333,9 @@ export function powerScheduleRunbook(schedules: PowerSchedules): RunbookImpl {
         {
           key: 'days',
           label: 'Days',
-          kind: 'select',
+          kind: 'days',
           required: true,
           default: WEEKDAYS.join(','),
-          options: [WEEKDAYS, WEEKDAYS.slice(0, 5), WEEKDAYS.slice(5)].map((days) => ({
-            value: days.join(','),
-            label: daysLabel(days),
-          })),
         },
       ],
     }),

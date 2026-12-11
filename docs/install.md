@@ -72,7 +72,15 @@ systemctl --user restart keepwatch
 
 ## Docker
 
-The image is built from this repository. No image is published yet.
+Release builds publish the image at `ghcr.io/declan-watts/keepwatch` (`latest` and one tag per version). To build
+it yourself instead, use `docker compose build` or `docker build -t keepwatch .`.
+
+With no config the image runs the demo on loopback and keeps its data inside the container. On Linux, with host
+networking:
+
+```sh
+docker run --rm --network host ghcr.io/declan-watts/keepwatch:latest
+```
 
 `compose.yaml` runs the demo. Inside a container the server must bind every interface, and Keepwatch only does that
 with an owner password. So set the password before the first start:

@@ -7,6 +7,7 @@ import { Hoot } from '../Hoot';
 import { Icon } from '../Icon';
 import { ApprovalStrip } from './Approvals';
 import { RunbookSheet, type SheetTarget } from './RunbookSheet';
+import { ScheduleList } from './ScheduleList';
 
 function RunbookTile({ runbook, run, onOpen }: { runbook: Runbook; run?: ActionRun; onOpen: () => void }) {
   const off = Boolean(runbook.unavailable);
@@ -223,6 +224,7 @@ export function ActionsBoard({ view, hostId }: { view: ActionsView; hostId?: str
         )}
       </div>
       <section className="col side">
+        <ScheduleList schedules={view.schedules} hostId={hostId} />
         <h3 className="sec">
           <Icon name="clock" size={15} />
           History

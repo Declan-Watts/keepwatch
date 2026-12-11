@@ -28,6 +28,7 @@ Value types used below:
 | `server.host` | IP or host name | `127.0.0.1` | Address to bind. Anything other than loopback needs `auth.password_hash_file`. |
 | `server.port` | 1–65535 | `8762` | Port for the API, web UI and HTTP MCP. |
 | `server.data_dir` | path | `./data` | SQLite databases and history. Demo mode uses `<data_dir>/demo`. |
+| `server.public_url` | url | none | Where you open Keepwatch. Notification links point here. |
 
 ## `auth`
 

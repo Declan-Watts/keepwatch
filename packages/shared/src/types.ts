@@ -338,4 +338,37 @@ export interface ApiRoutes {
     mode: 'live' | 'demo' /** Demo scenario, in demo mode. */;
     set?: 'typical' | 'incident';
   };
+  'GET /api/notify': NotifyView;
+  /** Owner only. Sends a test to every channel now. */
+  'POST /api/notify/test': NotifyResult;
+}
+
+/* ----------------------------------------------------------- notifications */
+
+export type NotifyChannelKind = 'ntfy' | 'discord' | 'webhook';
+
+export interface NotifyChannelResult {
+  kind: NotifyChannelKind;
+  host?: string;
+  ok: boolean;
+  /** Short code ("HTTP 403", "Timed out"), never a URL or secret. */
+  error?: string;
+}
+
+export interface NotifyResult {
+  at: string;
+  test: boolean;
+  ok: boolean;
+  channels: NotifyChannelResult[];
+}
+
+export interface NotifyView {
+  enabled: boolean;
+  minSeverity: Severity;
+  approvals: boolean;
+  resolved: boolean;
+  quietHours?: string;
+  /** Kind and host only, never a topic, path or secret. */
+  channels: { kind: NotifyChannelKind; host?: string }[];
+  last?: NotifyResult;
 }

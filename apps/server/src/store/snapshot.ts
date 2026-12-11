@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { DemoSet } from '@keepwatch/fixtures';
-import { agents as demoAgents } from '@keepwatch/fixtures/actions';
+import { agents as demoAgents, demoSchedules } from '@keepwatch/fixtures/actions';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
   ActionPlan,
@@ -25,6 +25,7 @@ import type {
 import { ActionEngine } from '../actions/engine';
 import { runbooks } from '../actions/runbooks';
 import { cloudRunbooks, formatBytes } from '../actions/runbooks/cloud';
+import { powerScheduleRunbook } from '../actions/runbooks/power';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
 import { Assistant } from '../assistant';
 import { CloudBackup } from '../cloud';
@@ -44,10 +45,12 @@ import { synologyCollector } from '../collectors/synology';
 import type { Collection, Collector } from '../collectors/types';
 import type { AppInput, AppPatch, Config } from '../config';
 import { buildNetworkView } from '../network';
+import { createNotifier, type Notifier } from '../notify';
 import { linearDrift, ruleFindings } from '../rules';
 import { type DriftTrend, driftFindings, drifts, scheduleSeconds } from '../rules-drift';
 import { nasFindings } from '../rules-nas';
 import { networkFindings } from '../rules-network';
+import { PowerSchedules, parseDays } from '../schedules';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
 import { mergeLiveHosts, uniqueHost } from './live-hosts';
@@ -143,6 +146,10 @@ export class Keepwatch {
   readonly actions: ActionEngine;
   readonly assistantStore: Assistant;
   readonly cloud: CloudBackup;
+  readonly schedules: PowerSchedules;
+  readonly notifier: Notifier;
+  /** Only the server process notifies: the stdio MCP process must not send a second copy. */
+  private readonly notifies: boolean;
   /** Latest keepwatch-agent report per host, filled by `POST /api/agent/report`. */
   readonly agentInbox: AgentInbox;
 
@@ -162,6 +169,11 @@ export class Keepwatch {
       memory: option.memory,
       timezone: config.lab.timezone,
     });
+    this.schedules = new PowerSchedules({
+      dataDir,
+      memory: config.mode === 'demo' || option.memory,
+      timezone: config.lab.timezone,
+    });
     this.actions = new ActionEngine(
       config,
       {
@@ -178,14 +190,32 @@ export class Keepwatch {
         },
         audit: (line) => this.logStore.add([line]),
         demoCloud: (plan, startedAt, finishedAt) => this.finishDemoCloud(plan, startedAt, finishedAt),
+        demoSchedule: (plan) => {
+          const { off, on, days } = plan.params;
+          this.schedules.create({ hostId: plan.hostId, off: String(off), on: String(on), days: parseDays(days) });
+          return `${off} off · ${on} on`;
+        },
       },
       {
         passive: option.actionsPassive,
-        runbooks: [...runbooks, ...cloudRunbooks(this.cloud)],
-        preApproved: (plan) => this.cloud.preApproved(plan),
+        runbooks: [...runbooks, ...cloudRunbooks(this.cloud), powerScheduleRunbook(this.schedules)],
+        preApproved: (plan) => this.cloud.preApproved(plan) || this.schedules.preApproved(plan),
       },
     );
-    if (config.mode === 'live' && !option.actionsPassive) this.cloud.start(this.actions);
+    if (config.mode === 'live' && !option.actionsPassive) {
+      this.cloud.start(this.actions);
+      this.schedules.start(this.actions);
+    }
+    if (config.mode === 'demo') this.schedules.seed(demoSchedules(this.set));
+    this.notifies = !option.actionsPassive;
+    this.notifier = createNotifier(config.notify, {
+      dataDir,
+      memory: option.memory,
+      timezone: config.lab.timezone,
+      publicUrl: config.server.public_url,
+      demo: config.mode === 'demo',
+      log: (line) => console.warn(line),
+    });
     this.assistantStore = new Assistant(config, { dataDir, memory: option.memory });
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
@@ -257,6 +287,8 @@ export class Keepwatch {
     // Running actions finish their undo (and log it) before the stores close.
     await this.actions.close();
     this.cloud.close();
+    this.schedules.close();
+    this.notifier.close();
     this.listeners.clear();
     this.history.close();
     this.logStore.close();
@@ -368,6 +400,7 @@ export class Keepwatch {
     if (this.config.mode !== 'demo') return false;
     this.set = set;
     this.demoCloud = { on: new Map(), jobs: [] };
+    this.schedules.seed(demoSchedules(set));
     this.publish(new Date());
     return true;
   }
@@ -504,6 +537,7 @@ export class Keepwatch {
       return JSON.stringify(before[area]) !== JSON.stringify(after[area]);
     });
     this.snapshot = after;
+    if (this.notifies) void this.notifier.onSnapshot(after.findings, this.actions.approvals()).catch(() => undefined);
     if (changed.length) this.emit({ type: 'snapshot', at: now.toISOString(), changed });
   }
 

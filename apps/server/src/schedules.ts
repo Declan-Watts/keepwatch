@@ -11,7 +11,7 @@ import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ActionPlan, ActionRun } from '@keepwatch/shared';
+import type { ActionPlan, ActionRun, PowerSchedule, ScheduleRun, Weekday } from '@keepwatch/shared';
 import { z } from 'zod';
 import type { ActionEngine } from './actions/engine';
 import { NOT_RUNNING, NOT_STOPPED } from './actions/runbooks/power';
@@ -20,39 +20,10 @@ import { calendarDay } from './time';
 
 /* ------------------------------------------------------------------------------------------------- types */
 
-export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
-export type Weekday = (typeof WEEKDAYS)[number];
+export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const satisfies readonly Weekday[];
 /** `off` stops the guest, `on` starts it. */
-export type PowerAction = 'off' | 'on';
-
-/** Proposed for packages/shared (lead wiring). */
-export interface ScheduleRun {
-  action: PowerAction;
-  /** The slot it was for (ISO). */
-  slot: string;
-  at: string;
-  status: 'running' | 'done' | 'skipped' | 'failed';
-  /** ≤ 6 words ("Already off", "Shutdown failed"). */
-  note?: string;
-  runId?: string;
-}
-
-/** Proposed for packages/shared (lead wiring): `ActionsView.schedules?: PowerSchedule[]`. */
-export interface PowerSchedule {
-  id: string;
-  hostId: string;
-  /** Lab time "HH:MM". */
-  off: string;
-  on: string;
-  days: Weekday[];
-  /** False while paused. */
-  active: boolean;
-  createdAt: string;
-  /** Next stop and start (ISO), only while active. */
-  nextOff?: string;
-  nextOn?: string;
-  lastRun?: ScheduleRun;
-}
+export type PowerAction = ScheduleRun['action'];
+export type { PowerSchedule, ScheduleRun, Weekday };
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM');
 

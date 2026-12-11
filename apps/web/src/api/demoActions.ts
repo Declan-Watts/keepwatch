@@ -120,13 +120,13 @@ export function planDemoAction(
   if (input.runbookId === 'cloud-backup') {
     plan = { ...demoCloudPlan(set, input.hostId, input.params), id, expiresAt };
   } else {
-    const base = fixtures.plan(input.runbookId, input.hostId, set);
+    const base = fixtures.plan(input.runbookId, input.hostId, set, input.params);
     const cmds = DEMO_COMMANDS[input.runbookId] ?? [];
     plan = {
       ...base,
       id,
-      params: input.params,
-      steps: base.steps.map((step, i) => ({ ...step, command: cmds[i] })),
+      params: input.runbookId === 'power-schedule' ? base.params : input.params,
+      steps: base.steps.map((step, i) => ({ ...step, command: cmds[i] ?? step.command })),
       expiresAt,
     };
   }

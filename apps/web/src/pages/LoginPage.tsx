@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
-import { ApiError, apiClient } from '../api/client';
+import { ApiError, apiClient, basePath, isLoginPath } from '../api/client';
 import { Hoot } from '../components/Hoot';
 
 export function LoginSurface({ children }: { children: ReactNode }) {
@@ -13,8 +13,8 @@ export function LoginSurface({ children }: { children: ReactNode }) {
 function returnUrl() {
   const next = new URLSearchParams(window.location.search).get('next');
   const url = next?.startsWith('/') ? URL.parse(next, window.location.origin) : null;
-  if (url && url.origin === window.location.origin && !/^\/login\/?$/i.test(url.pathname)) return url.href;
-  return '/';
+  if (url && url.origin === window.location.origin && !isLoginPath(url.pathname)) return url.href;
+  return basePath;
 }
 
 export function LoginPage() {

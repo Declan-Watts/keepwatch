@@ -9,6 +9,7 @@ import type {
   AgentsView,
   Approval,
   AssistantView,
+  PowerSchedule,
   Runbook,
   RunbookId,
   SecretMeta,
@@ -78,7 +79,7 @@ export function actions(set: DemoSet = 'typical'): ActionsView {
               : id === 'start-guest'
                 ? ['media']
                 : id === 'power-schedule'
-                  ? ['games']
+                  ? ['media', 'devbox', 'home']
                   : ['edge', 'media', 'devbox', 'home', 'games'],
         params:
           id === 'grow-disk'
@@ -90,7 +91,13 @@ export function actions(set: DemoSet = 'typical'): ActionsView {
                     { key: 'hosts', label: 'Hosts', kind: 'hosts', required: true },
                     { key: 'command', label: 'Command', kind: 'text', required: true },
                   ]
-                : [],
+                : id === 'power-schedule'
+                  ? [
+                      { key: 'off', label: 'Off at', kind: 'time', required: true, default: '23:30' },
+                      { key: 'on', label: 'On at', kind: 'time', required: true, default: '07:00' },
+                      { key: 'days', label: 'Days', kind: 'days', required: true, default: WEEKDAYS.join(',') },
+                    ]
+                  : [],
         snapshot: r.steps.some((s) => /snapshot/i.test(s)),
       };
     });
@@ -120,6 +127,71 @@ export function actions(set: DemoSet = 'typical'): ActionsView {
     pending: L.pending.map((p) => ({ hostId: p.host, label: p.change, key: 'config' })),
     runs,
     enabled: true,
+    schedules: demoSchedules(set),
+  };
+}
+
+/* ---------------------------------------------------------------------------------------- power schedules */
+
+const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+
+/** The demo lab's power schedules: games sleeps on weeknights (its last stop failed in the incident set). */
+export function demoSchedules(set: DemoSet = 'typical'): PowerSchedule[] {
+  const games: PowerSchedule = {
+    id: 'sched-games',
+    hostId: 'games',
+    off: '23:30',
+    on: '07:00',
+    days: ['mon', 'tue', 'wed', 'thu', 'fri'],
+    active: true,
+    createdAt: '2026-12-01T09:00:00+13:00',
+    nextOff: at('23:30'),
+    nextOn: '2026-12-11T07:00:00+13:00',
+    lastRun: { action: 'on', slot: at('07:00'), at: at('07:00'), status: 'done' },
+  };
+  const failed = '2026-12-09T23:30:00+13:00';
+  return set === 'incident'
+    ? [{ ...games, lastRun: { action: 'off', slot: failed, at: failed, status: 'failed', note: 'Shutdown failed' } }]
+    : [games];
+}
+
+/** "Every day", "Mon–Fri" or "Mon, Wed" for the demo plan preview. */
+function daysText(raw: ActionPlan['params'][string] | undefined): { days: string[]; label: string } {
+  const picked = new Set((Array.isArray(raw) ? raw : String(raw ?? '').split(',')).map((d) => d.trim()));
+  const days = WEEKDAYS.filter((d) => picked.has(d));
+  const title = (d: string) => d.charAt(0).toUpperCase() + d.slice(1);
+  const index = days.map((d) => WEEKDAYS.indexOf(d));
+  const run = days.length > 1 && index.every((n, i) => i === 0 || n === (index[i - 1] ?? 0) + 1);
+  const label =
+    days.length === 7
+      ? 'Every day'
+      : run
+        ? `${title(days[0] ?? '')}–${title(days.at(-1) ?? '')}`
+        : days.map(title).join(', ');
+  return { days, label };
+}
+
+/** The demo `power-schedule` plan: one step that saves the schedule (nothing real runs). */
+function powerSchedulePlan(hostId: string, params: ActionPlan['params']): ActionPlan {
+  const off = String(params.off ?? '23:30');
+  const on = String(params.on ?? '07:00');
+  const { days, label } = daysText(params.days ?? WEEKDAYS.join(','));
+  return {
+    id: `plan-power-schedule-${hostId}`,
+    runbookId: 'power-schedule',
+    hostId,
+    params: { off, on, days },
+    steps: [
+      {
+        label: 'Save power schedule',
+        where: 'keepwatch',
+        command: `Stop ${hostId} at ${off}, start at ${on}, ${label}`,
+      },
+    ],
+    risk: 'downtime',
+    estimate: 1,
+    snapshot: false,
+    expiresAt: '2026-12-10T22:10:00+13:00',
   };
 }
 
@@ -233,7 +305,7 @@ function demoCommand(label: string, vmid: number, kind: string): string | undefi
   return commands[label];
 }
 
-/** A demo plan for any runbook (free-space and cloud-backup carry a dry run; only cloud-backup reads params). */
+/** A demo plan for any runbook (free-space and cloud-backup carry a dry run; cloud-backup and power-schedule read params). */
 export function plan(
   runbookId: RunbookId,
   hostId: string,
@@ -241,6 +313,7 @@ export function plan(
   params: ActionPlan['params'] = {},
 ): ActionPlan {
   if (runbookId === 'cloud-backup') return cloudPlan(hostId, set, params);
+  if (runbookId === 'power-schedule') return powerSchedulePlan(hostId, params);
   const L = demoLab[set];
   const raw = L.runbooks.find((r) => IDS[r.id] === runbookId);
   const dry = (raw as { dry?: { what: string; n: number; gb: number }[] } | undefined)?.dry;

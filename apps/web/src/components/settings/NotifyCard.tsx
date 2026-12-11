@@ -1,36 +1,12 @@
-import type { Severity } from '@keepwatch/shared';
+import type { NotifyChannelKind, NotifyResult, NotifyView } from '@keepwatch/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchJson, isBrowserDemo, withFallback } from '../../api/client';
 import { formatTimeAgo } from '../../lib/format';
 import { Icon } from '../Icon';
 import { StatusIcon } from '../Ring';
 
-// Mirrors NotifyView / NotifyResult in apps/server/src/notify; the lead moves them to @keepwatch/shared.
-type ChannelKind = 'ntfy' | 'discord' | 'webhook';
-interface ChannelResult {
-  kind: ChannelKind;
-  host?: string;
-  ok: boolean;
-  error?: string;
-}
-interface NotifyResult {
-  at: string;
-  test: boolean;
-  ok: boolean;
-  channels: ChannelResult[];
-}
-interface NotifyView {
-  enabled: boolean;
-  minSeverity: Severity;
-  approvals: boolean;
-  resolved: boolean;
-  quietHours?: string;
-  channels: { kind: ChannelKind; host?: string }[];
-  last?: NotifyResult;
-}
-
 const KEY = ['notify'] as const;
-const LABEL: Record<ChannelKind, string> = { ntfy: 'ntfy', discord: 'Discord', webhook: 'Webhook' };
+const LABEL: Record<NotifyChannelKind, string> = { ntfy: 'ntfy', discord: 'Discord', webhook: 'Webhook' };
 const demoView: NotifyView = {
   enabled: true,
   minSeverity: 'warn',

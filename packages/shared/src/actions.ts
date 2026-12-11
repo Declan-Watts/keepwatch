@@ -26,7 +26,7 @@ export interface RunbookParam {
   key: string;
   /** 1–3 words. */
   label: string;
-  kind: 'number' | 'size' | 'select' | 'hosts' | 'container' | 'text' | 'time';
+  kind: 'number' | 'size' | 'select' | 'hosts' | 'container' | 'text' | 'time' | 'days';
   required?: boolean;
   default?: string | number;
   options?: { value: string; label: string }[];
@@ -116,6 +116,39 @@ export interface ActionsView {
   runs: ActionRun[];
   /** Whether this Keepwatch is allowed to change anything at all (config `actions.enabled`). */
   enabled: boolean;
+  /** Power schedules (owner-approved stop/start times). */
+  schedules?: PowerSchedule[];
+}
+
+/* ------------------------------------------------------- power schedules */
+
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export interface ScheduleRun {
+  action: 'off' | 'on';
+  /** The slot it was for (ISO). */
+  slot: string;
+  at: string;
+  status: 'running' | 'done' | 'skipped' | 'failed';
+  /** ≤ 6 words ("Already off", "Missed: …"). */
+  note?: string;
+  runId?: string;
+}
+
+/** Stop a guest at `off` and start it at `on` (lab time "HH:MM") on `days`. */
+export interface PowerSchedule {
+  id: string;
+  hostId: string;
+  off: string;
+  on: string;
+  days: Weekday[];
+  /** False while paused. */
+  active: boolean;
+  createdAt: string;
+  /** Next stop and start (ISO), only while active. */
+  nextOff?: string;
+  nextOn?: string;
+  lastRun?: ScheduleRun;
 }
 
 /* ----------------------------------------------------------- approvals */
@@ -244,4 +277,10 @@ export interface ActionRoutes {
   /** Body: { enabled }. */
   'PATCH /api/assistant/tools/:name': McpTool;
   'GET /api/agents': AgentsView;
+  'GET /api/schedules': PowerSchedule[];
+  /** Body: { hostId, off, on, days }. Plans `power-schedule` (changes nothing); approve with POST /api/actions/run. */
+  'POST /api/schedules': ActionPlan;
+  /** Body: { active }. Pause/resume: the owner's click, no approval. */
+  'PATCH /api/schedules/:id': PowerSchedule;
+  'DELETE /api/schedules/:id': { ok: true };
 }

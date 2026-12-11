@@ -87,12 +87,18 @@ export class ApiError extends Error {
   }
 }
 
+/** The login page under the app's base path (`/login`, or `/keepwatch/login` on a sub-path install). */
+// `|| '/'`: tests run outside Vite, where BASE_URL is unset.
+export const basePath: string = import.meta.env.BASE_URL || '/';
+export const loginPath = `${basePath}login`;
+export const isLoginPath = (pathname: string) => pathname.replace(/\/+$/, '').toLowerCase() === loginPath.toLowerCase();
+
 export function redirectToLogin(remember = true) {
-  if (redirecting || /^\/login\/?$/i.test(window.location.pathname)) return;
+  if (redirecting || isLoginPath(window.location.pathname)) return;
   redirecting = true;
   const { pathname, search, hash } = window.location;
   const next = remember ? `?next=${encodeURIComponent(pathname + search + hash)}` : '';
-  window.location.replace(`/login${next}`);
+  window.location.replace(`${loginPath}${next}`);
 }
 
 function errorText(body: unknown): string | undefined {

@@ -62,6 +62,8 @@ export interface EngineDeps {
   audit?(line: LogLine): void;
   /** Demo: a simulated `cloud-backup` run finished `done`. Flips the demo switch; returns the run's result line. */
   demoCloud?(plan: ActionPlan, startedAt: string, finishedAt: string): string | undefined;
+  /** Demo: a simulated `power-schedule` run finished `done`. Saves the schedule; returns the run's result line. */
+  demoSchedule?(plan: ActionPlan): string | undefined;
 }
 
 /** Test seams. Live defaults come from config (Proxmox writer + guest agent); demo never uses them. */
@@ -79,7 +81,7 @@ export interface EngineOptions {
    * doesn't recover (mark the server's runs interrupted), sweep, run, decide, roll back or cancel.
    */
   passive?: boolean;
-  /** Schedule requests the owner approved in advance (cloud backup: switching an item on). Default: none. */
+  /** Schedule requests the owner approved in advance (cloud backup, power schedules). Default: none. */
   preApproved?: (plan: ActionPlan) => boolean;
 }
 
@@ -280,6 +282,7 @@ export class ActionEngine {
     // Only a finished (done) run asks for its result: that is when a demo cloud sync flips the switch.
     const result = async () =>
       (plan.runbookId === 'cloud-backup' && this.deps.demoCloud?.(plan, startedAt ?? this.iso(), this.iso())) ||
+      (plan.runbookId === 'power-schedule' && this.deps.demoSchedule?.(plan)) ||
       'Simulated · nothing changed';
     return { plan, steps, result, hosts: [] };
   }
