@@ -218,7 +218,7 @@ export function simulateRun(run: ActionRun, plan: ActionPlan, startedMs: number,
     status: finished ? 'done' : 'running',
     progress: finished ? 1 : Math.min(0.99, elapsed / (n * DEMO_STEP_MS) || 0),
     finishedAt: finished ? iso(startedMs + n * DEMO_STEP_MS) : undefined,
-    result: finished ? 'Done' : undefined,
+    result: finished ? 'Simulated · nothing changed' : undefined,
     rollback: plan.snapshot
       ? { available: finished, until: iso(startedMs + 3 * 86_400_000), snapshot: 'kw-demo' }
       : undefined,

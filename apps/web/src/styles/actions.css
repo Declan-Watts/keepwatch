@@ -1456,3 +1456,29 @@ button.hrow2:disabled {
   cursor: default;
   background: none;
 }
+
+/* layout fixes from the screenshot pass */
+.pvm .hg {
+  grid-row: auto;
+}
+.apstrip .hn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+@media (max-width: 639px) {
+  .apstrip .hn small {
+    flex-wrap: wrap;
+  }
+  .find {
+    padding: 14px;
+    column-gap: 12px;
+  }
+  .find b {
+    font-size: 15px;
+  }
+  .find .fg {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+  }
+}

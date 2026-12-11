@@ -445,7 +445,7 @@ function PlanStage({
         <Icon name="clock" size={13} />
         {left > 0 ? `Plan valid ${formatCountdown(left)}` : 'Plan expired'}
       </span>
-      {(blocked || error) && (
+      {(error || (blocked && left > 0)) && (
         <span className="why-off">
           <Icon name="lock" size={13} />
           {error ?? blocked}
@@ -553,7 +553,7 @@ function RunStage({ run, onClose }: { run: ActionRun | undefined; onClose: () =>
         </span>
         <span className="rrt">
           <b>{run.result ?? status.label}</b>
-          <small>{status.label}</small>
+          {run.result && <small>{status.label}</small>}
         </span>
       </div>
       {(run.rollback?.snapshot || run.status === 'rolled-back') && (
