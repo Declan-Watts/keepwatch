@@ -1502,10 +1502,6 @@ button.trayhead:hover {
 }
 
 /* ---------- Apps Launcher ---------- */
-.apage {
-  max-width: 1180px;
-}
-
 .asearch-wrap {
   margin-bottom: 22px;
 }
@@ -1711,8 +1707,8 @@ button.trayhead:hover {
   z-index: 0;
 }
 
-.apin > :not(.abody):not(.upop),
-.atile > :not(.abody):not(.upop) {
+.apin > :not(.abody),
+.atile > :not(.abody) {
   position: relative;
   z-index: 1;
   pointer-events: none;
@@ -1726,7 +1722,7 @@ button.trayhead:hover {
 
 .apins {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   gap: 14px;
   margin-bottom: 18px;
 }
@@ -1775,7 +1771,7 @@ button.trayhead:hover {
 }
 
 .agrid.c5 {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 }
 .agrid.c2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1871,52 +1867,19 @@ button.trayhead:hover {
     0 10px 24px -14px var(--amber);
 }
 
+/* App URLs: fixed to the viewport above every tray (placed by UrlPopover). */
 .upop {
-  position: absolute;
-  left: 0;
-  top: calc(100% + 6px);
-  z-index: 15;
+  position: fixed;
+  z-index: 40;
   display: grid;
   gap: 4px;
   padding: 8px;
   border-radius: 18px;
   background: #fff;
-  width: max(100%, 310px);
   box-shadow:
     0 22px 50px -18px rgba(35, 38, 49, 0.4),
     0 0 0 1px rgba(35, 38, 49, 0.05);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(-4px);
-  transition:
-    opacity 0.18s,
-    transform 0.18s var(--ease),
-    visibility 0.18s;
-}
-
-.apin:nth-child(6n) .upop,
-.apin:nth-child(6n - 1) .upop,
-.agrid.c5 > .atile:nth-child(5n) .upop,
-.agrid.c5 > .atile:nth-child(5n - 1) .upop,
-.agrid.c2 > .atile:nth-child(2n) .upop {
-  left: auto;
-  right: 0;
-}
-
-.apin:hover,
-.atile:hover,
-.apin:focus-within,
-.atile:focus-within {
-  z-index: 8;
-}
-
-.apin:hover .upop,
-.atile:hover .upop,
-.apin:focus-within .upop,
-.atile:focus-within .upop {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
+  animation: fade 0.18s ease both;
 }
 
 .urow {
@@ -1996,11 +1959,11 @@ button.trayhead:hover {
   border-radius: 11px;
 }
 
-.asugg {
+.anew {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 12px 14px 12px 16px;
+  gap: 14px;
+  padding: 10px 12px 10px 14px;
   margin-bottom: 18px;
   background: linear-gradient(120deg, #eef2fd, #fff 55%);
   box-shadow:
@@ -2008,93 +1971,228 @@ button.trayhead:hover {
     var(--sh);
 }
 
-.sgh {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.anew-hoot {
   flex: none;
 }
 
-.sgh b {
+.anew-n {
+  flex: none;
   font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.anew-chips {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-height: 30px;
+  overflow: hidden;
+}
+
+.anchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  max-width: 220px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px var(--line);
+  white-space: nowrap;
+}
+
+.anchip b {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.anchip small {
+  font-size: 12px;
+  color: var(--mute);
+}
+
+.anchip.more {
+  flex: none;
+  color: var(--ink2);
+  font-size: 13px;
   font-weight: 600;
 }
 
-.sgi {
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  background: linear-gradient(150deg, #b7c8fa, #6c8ee6);
-  box-shadow: 0 6px 14px -6px #6c8ee6;
+.anew-acts {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
 }
 
-.sgl {
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  min-width: 0;
+.anew-acts .btn.primary {
+  flex: none;
 }
 
-.sgx {
+.anew-dismiss.confirm {
+  background: var(--brick-l);
+  color: var(--brick);
+}
+
+/* Review sheet for new apps */
+.sgsearch {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  padding: 4px 5px 4px 10px;
+  gap: 8px;
+  height: 44px;
+  padding: 0 14px;
   border-radius: 14px;
-  background: #fff;
-  box-shadow: inset 0 0 0 1px var(--line);
-  min-width: 0;
+  border: 1px solid var(--line);
+  background: #f8f7fa;
+  color: var(--mute);
+  flex: none;
 }
 
-.sgx b {
-  font-size: 13.5px;
+.sgsearch:focus-within {
+  background: #fff;
+  border-color: var(--sky);
+  box-shadow: 0 0 0 3px var(--sky-l);
+}
+
+.sgsearch input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.suggsheet input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--ink);
+}
+
+.sgall {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  flex: none;
+}
+
+.sgall small {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+
+.sglist {
+  display: grid;
+  gap: 14px;
+}
+
+.sggroup {
+  display: grid;
+  gap: 4px;
+}
+
+.sggroup .sl {
+  padding: 0 4px 2px;
+}
+
+.sggroup .sl small {
+  color: var(--faint);
+}
+
+.sgrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: #f7f6fa;
+  cursor: pointer;
+}
+
+.sgrow.on {
+  background: var(--sky-l);
+}
+
+.sgrow b {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.sgx small {
-  font-size: 12px;
+.sgrow code {
+  font-size: 12.5px;
   color: var(--mute);
+}
+
+.sgfoot {
+  position: sticky;
+  bottom: -22px;
+  margin: auto -24px -22px;
+  padding: 12px 24px 22px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85), #fff 30%);
+}
+
+.sgfoot .btn {
+  flex: 1;
   white-space: nowrap;
-  margin-right: auto;
 }
 
-.sgsrc {
-  color: var(--mute);
-  flex: none;
+.sgfoot .btn:disabled {
+  opacity: 0.45;
 }
 
-.sgb {
-  min-height: 34px;
-  border-radius: 10px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  flex: none;
-}
+@media (max-width: 639px) {
+  .anew {
+    gap: 10px;
+    padding: 8px 8px 8px 10px;
+  }
 
-.sgb.no {
-  color: var(--mute);
-  padding: 0 8px;
-}
-.sgb.no:hover {
-  background: #f2f1f5;
-  color: var(--ink);
-}
-.sgb.yes {
-  background: var(--ink);
-  color: #fff;
+  .anew-chips,
+  .anchip.more,
+  .anew-dismiss {
+    display: none;
+  }
+
+  .anew-n {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sgfoot .btn {
+    padding: 0 12px;
+  }
+
+  .sgfoot .btn .ic {
+    display: none;
+  }
+
+  .sgfoot {
+    bottom: calc(-22px - env(safe-area-inset-bottom, 0px));
+    margin: auto -18px calc(-22px - env(safe-area-inset-bottom, 0px));
+    padding: 12px 18px calc(22px + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .ahits {
@@ -3832,10 +3930,6 @@ button.af:hover {
     grid-template-columns: 1fr 1fr;
   }
 
-  .sgl {
-    grid-template-columns: 1fr;
-  }
-
   .aresults {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -4032,7 +4126,6 @@ button.af:hover {
   .agrid.c2,
   .arow,
   .aresults,
-  .sgl,
   .hstrip,
   .sgrid.c4,
   .sgrid.c2,
@@ -4052,16 +4145,6 @@ button.af:hover {
   .stgrid,
   .colls {
     grid-template-columns: 1fr;
-  }
-
-  .asugg {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .sgx {
-    flex-wrap: wrap;
-    padding: 8px 10px;
   }
 
   /* Sticky search bar on Apps */
@@ -4173,8 +4256,7 @@ button.af:hover {
   .aopen,
   .backb,
   .xbtn,
-  .aclear,
-  .sgb {
+  .aclear {
     min-width: 44px;
     min-height: 44px;
   }

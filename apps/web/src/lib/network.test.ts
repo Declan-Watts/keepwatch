@@ -16,6 +16,8 @@ import {
   mapWorldSize,
   minLevelParam,
   type NodeBox,
+  nasCardHeight,
+  placeEdgeLabels,
   routerDoorSlot,
   shortSiteName,
   tracePath,
@@ -215,6 +217,81 @@ describe('compact NAS', () => {
     const nodes = [{ id: 'nas:box', label: 'box', kind: 'nas' as const, status: 'ok' as const, lane: 4, row: 1 }];
     expect(layoutTopology(nodes, [], { compactNas: true })['nas:box']?.h).toBe(96);
     expect(layoutTopology(nodes, [])['nas:box']?.h).toBe(326);
+  });
+});
+
+describe('NAS card sized to its content', () => {
+  const nas = { id: 'nas:box', label: 'box', kind: 'nas' as const, status: 'ok' as const, lane: 4, row: 1 };
+
+  it('is short for 2 disks and 1 volume, taller with more shares, never below the compact card', () => {
+    const small = nasCardHeight({ bays: true, bar: true, raid: true, shares: 1 });
+    const full = nasCardHeight({ bays: true, bar: true, raid: true, shares: 4 });
+    expect(small).toBeLessThan(200);
+    expect(full).toBeGreaterThan(small);
+    expect(full).toBeLessThan(326);
+    expect(nasCardHeight({ bays: false, bar: false, raid: false, shares: 0 })).toBe(96);
+    expect(nasCardHeight({ bays: true, bar: true, raid: true, shares: 9 })).toBe(full);
+    expect(layoutTopology([nas], [], { compactNas: true, nasHeight: small })['nas:box']?.h).toBe(small);
+  });
+
+  it('keeps every NAS edge anchor on the card', () => {
+    const net = demoNetwork('typical');
+    const h = nasCardHeight({ bays: true, bar: true, raid: true, shares: 1 });
+    const boxes = layoutTopology(net.nodes, net.forwards, { hasHypervisorPool: true, nasHeight: h });
+    const box = boxes.nas;
+    if (!box) throw new Error('no nas box');
+    const touching = buildMapEdges(net, boxes).filter((e) => e.ends.includes('nas') && e.kind !== 'blk');
+    expect(touching.length).toBeGreaterThan(2);
+    for (const e of touching) {
+      const end = e.to === 'nas' ? e.pts?.[3] : e.pts?.[0];
+      if (!end) throw new Error(`edge ${e.id} missing geometry`);
+      expect(end[1]).toBeGreaterThanOrEqual(box.y);
+      expect(end[1]).toBeLessThanOrEqual(box.y + box.h);
+    }
+  });
+});
+
+describe('edge port labels', () => {
+  it('places one pill per chosen edge and skips ones that would overlap', () => {
+    const net = demoNetwork('typical');
+    const boxes = layoutTopology(net.nodes, net.forwards, { hasHypervisorPool: true });
+    const edges = buildMapEdges(net, boxes);
+    const labelled = edges.filter((e) => e.label);
+    expect(placeEdgeLabels(edges, new Set()).size).toBe(0);
+    const first = labelled[0];
+    if (!first) throw new Error('no labelled edge');
+    expect([...placeEdgeLabels(edges, new Set([first.id])).keys()]).toEqual([first.id]);
+    const all = placeEdgeLabels(edges, new Set(labelled.map((e) => e.id)));
+    const spots = [...all.values()];
+    for (const [i, a] of spots.entries()) {
+      for (const b of spots.slice(i + 1)) {
+        const overlap = Math.abs(a.x - b.x) * 2 < a.w + b.w && Math.abs(a.y - b.y) < 21;
+        expect(overlap).toBe(false);
+      }
+    }
+  });
+
+  it('drops a pill that lands on another', () => {
+    const pts: [[number, number], [number, number], [number, number], [number, number]] = [
+      [0, 0],
+      [10, 0],
+      [90, 0],
+      [100, 0],
+    ];
+    const edge = (id: string, label: string) => ({
+      id,
+      from: 'a',
+      to: 'b',
+      ends: ['a', 'b'],
+      d: '',
+      pts,
+      width: 2,
+      kind: 'lan' as const,
+      label,
+      ports: label,
+    });
+    const placed = placeEdgeLabels([edge('x', '80'), edge('y', '32400')], new Set(['x', 'y']));
+    expect([...placed.keys()]).toEqual(['x']);
   });
 });
 

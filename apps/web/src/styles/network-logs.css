@@ -19,7 +19,8 @@
   position: relative;
   padding: 0;
   overflow: hidden;
-  height: 668px;
+  /* Fills the page under the header; Fit fits the map to this box. */
+  height: max(540px, calc(100dvh - 112px));
   background: linear-gradient(160deg, #eef2fc 0%, #f8f7fb 55%, #f2f5f2 100%);
   box-shadow:
     var(--sh),
@@ -68,6 +69,8 @@
 
 .me .mh {
   stroke: transparent;
+  /* Hovering an edge shows its port pill. */
+  pointer-events: stroke;
 }
 
 .me .ml {
@@ -255,6 +258,12 @@ button.mn:hover {
     inset 0 0 0 1px rgba(255, 255, 255, 0.95),
     0 14px 36px -26px rgba(35, 38, 49, 0.3);
   transition: opacity 0.3s;
+  /* Edges under the group stay hoverable; its header and pool keep their clicks. */
+  pointer-events: none;
+}
+
+.mgrp > * {
+  pointer-events: auto;
 }
 
 .mgh {
@@ -2184,10 +2193,6 @@ button.mn:hover {
 
   .conn {
     grid-template-columns: 1fr;
-  }
-
-  .maptile {
-    height: 540px;
   }
 }
 

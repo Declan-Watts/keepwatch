@@ -1,15 +1,9 @@
-import type { App, AppSuggestion, AppUrlKind } from '@keepwatch/shared';
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import type { App, AppUrlKind } from '@keepwatch/shared';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  useAcceptSuggestion,
-  useApps,
-  useCreateApp,
-  useHosts,
-  useIgnoreSuggestion,
-  usePatchApp,
-  useServices,
-} from '../api/queries';
+import { useApps, useCreateApp, useHosts, usePatchApp, useServices } from '../api/queries';
+import { AppSuggestions } from '../components/apps/AppSuggestions';
+import { type Anchor, UrlPopover } from '../components/apps/UrlPopover';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { MiniRing } from '../components/Ring';
@@ -100,8 +94,6 @@ export function AppsPage() {
   const { data: services = [] } = useServices();
   const patchApp = usePatchApp();
   const createApp = useCreateApp();
-  const acceptSuggestion = useAcceptSuggestion();
-  const ignoreSuggestion = useIgnoreSuggestion();
 
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -183,16 +175,33 @@ export function AppsPage() {
     );
   };
 
-  const handleAcceptSuggestion = (sugg: AppSuggestion) => {
-    acceptSuggestion.mutate(sugg.id, {
-      onSuccess: () => showToast('plus', 'Added', sugg.name),
-    });
-  };
+  // URL popover: one at a time, opened by hovering or focusing a tile, floating above every tray.
+  const [pop, setPop] = useState<{ appId: string; anchor: Anchor } | null>(null);
+  const popTimer = useRef<number | undefined>(undefined);
+  const closePop = useCallback(() => {
+    window.clearTimeout(popTimer.current);
+    setPop(null);
+  }, []);
+  const holdPop = useCallback(() => window.clearTimeout(popTimer.current), []);
+  const leavePop = useCallback(() => {
+    window.clearTimeout(popTimer.current);
+    popTimer.current = window.setTimeout(() => setPop(null), 160);
+  }, []);
+  const popApp = pop ? apps.find((a) => a.id === pop.appId) : undefined;
 
-  const handleIgnoreSuggestion = (sugg: AppSuggestion) => {
-    ignoreSuggestion.mutate(sugg.id, {
-      onSuccess: () => showToast('x', 'Ignored', sugg.name),
-    });
+  useEffect(() => {
+    if (selectedId || addOpen) closePop();
+  }, [selectedId, addOpen, closePop]);
+  useEffect(() => () => window.clearTimeout(popTimer.current), []);
+
+  const popTriggers = (app: App) => {
+    if (app.urls.length === 0) return {};
+    const open = (e: React.MouseEvent<HTMLElement> | React.FocusEvent<HTMLElement>) => {
+      holdPop();
+      const r = e.currentTarget.getBoundingClientRect();
+      setPop({ appId: app.id, anchor: { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width } });
+    };
+    return { onMouseEnter: open, onMouseLeave: leavePop, onFocus: open, onBlur: leavePop };
   };
 
   const handleCreateSubmit = (e: FormEvent) => {
@@ -311,7 +320,7 @@ export function AppsPage() {
         </div>
         <div className={`agrid c${cols}`}>
           {groupApps.map((app) => (
-            <div key={app.id} className={`atile hover${appStateClass(app)}`}>
+            <div key={app.id} className={`atile hover${appStateClass(app)}`} {...popTriggers(app)}>
               <button
                 type="button"
                 className="abody"
@@ -326,9 +335,6 @@ export function AppsPage() {
                 </span>
                 {renderChips(app)}
               </span>
-              {app.urls.length > 0 && (
-                <span className="upop">{app.urls.map((u) => renderUrlRow(app, u.kind, u.url))}</span>
-              )}
             </div>
           ))}
         </div>
@@ -465,6 +471,8 @@ export function AppsPage() {
           </>
         ) : (
           <>
+            <AppSuggestions suggestions={suggestions} hostNames={hostNames} />
+
             {/* Pinned tiles */}
             {pinnedApps.length > 0 && (
               <>
@@ -476,7 +484,7 @@ export function AppsPage() {
                   {pinnedApps.map((app) => {
                     const href = primaryAppUrl(app);
                     return (
-                      <div key={app.id} className={`apin hover${appStateClass(app)}`}>
+                      <div key={app.id} className={`apin hover${appStateClass(app)}`} {...popTriggers(app)}>
                         <button
                           type="button"
                           className="abody"
@@ -504,60 +512,11 @@ export function AppsPage() {
                           <i className={`adot ${app.status === 'down' || app.status === 'crit' ? 'dn' : 'up'}`} />
                         </span>
                         {renderChips(app)}
-                        {app.urls.length > 0 && (
-                          <span className="upop">{app.urls.map((u) => renderUrlRow(app, u.kind, u.url))}</span>
-                        )}
                       </div>
                     );
                   })}
                 </div>
               </>
-            )}
-
-            {/* Suggestions bar */}
-            {suggestions.length > 0 && (
-              <div className="tile asugg">
-                <span className="sgh">
-                  <span className="sgi">
-                    <Icon name="radar" size={18} />
-                  </span>
-                  <b>{suggestions.length} new found</b>
-                </span>
-                <span className="sgl">
-                  {suggestions.map((sugg) => {
-                    const src = SOURCE_META[sugg.source] ?? SOURCE_META.config;
-                    return (
-                      <span key={sugg.id} className="sgx" title={sugg.why}>
-                        <span className="sgsrc">
-                          <Icon name={src?.icon ?? 'plug'} size={13} />
-                        </span>
-                        <b>{sugg.name}</b>
-                        <small>
-                          {sugg.hostId ? (hostNames[sugg.hostId] ?? sugg.hostId) : sugg.source}
-                          {sugg.port ? `:${sugg.port}` : ''}
-                        </small>
-                        <button
-                          type="button"
-                          className="sgb no"
-                          onClick={() => handleIgnoreSuggestion(sugg)}
-                          aria-label={`Ignore ${sugg.name}`}
-                        >
-                          <Icon name="x" size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="sgb yes"
-                          onClick={() => handleAcceptSuggestion(sugg)}
-                          aria-label={`Add ${sugg.name}`}
-                        >
-                          <Icon name="plus" size={14} />
-                          Add
-                        </button>
-                      </span>
-                    );
-                  })}
-                </span>
-              </div>
             )}
 
             {/* Grouped trays */}
@@ -591,6 +550,12 @@ export function AppsPage() {
           </>
         )}
       </div>
+
+      {pop && popApp && (
+        <UrlPopover anchor={pop.anchor} onClose={closePop} onEnter={holdPop} onLeave={leavePop}>
+          {popApp.urls.map((u) => renderUrlRow(popApp, u.kind, u.url))}
+        </UrlPopover>
+      )}
 
       {/* App detail sheet */}
       <Sheet

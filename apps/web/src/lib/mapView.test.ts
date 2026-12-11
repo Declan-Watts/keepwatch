@@ -13,6 +13,13 @@ describe('map view', () => {
     expect(v.x).toBeGreaterThanOrEqual(0);
   });
 
+  it('grows the map to fill a big screen, up to a readable cap', () => {
+    const wide = fitView({ w: 1850, h: 890 }, world);
+    expect(wide.s).toBeCloseTo((890 - 24) / 744);
+    expect(wide.y).toBeCloseTo((890 - 744 * wide.s) / 2);
+    expect(fitView({ w: 4000, h: 3000 }, world).s).toBe(1.25);
+  });
+
   it('keeps a readable scale on phone and starts at the internet side', () => {
     const fit = fitView(phone, world);
     expect(fit.s).toBeLessThan(0.3);

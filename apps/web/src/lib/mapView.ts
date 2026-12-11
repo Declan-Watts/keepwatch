@@ -15,9 +15,12 @@ export interface Size {
 export const PHONE_MIN_SCALE = 0.7;
 const MAX_SCALE = 2.4;
 
+/** Largest fitted scale: a big screen fills with the map without cartoon-sized labels. */
+const MAX_FIT_SCALE = 1.25;
+
 /** Scale that fits the whole world in the box (with a little padding). */
 export function fitScale(box: Size, world: Size, pad = 24): number {
-  return Math.max(0.1, Math.min(1.05, (box.w - pad) / world.w, (box.h - pad) / world.h));
+  return Math.max(0.1, Math.min(MAX_FIT_SCALE, (box.w - pad) / world.w, (box.h - pad) / world.h));
 }
 
 /** The whole map, centred. */
