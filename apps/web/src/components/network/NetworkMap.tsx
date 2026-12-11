@@ -2,11 +2,12 @@ import type { HostDetail, HostSummary, NetworkView, PortForward, TopologyNode, V
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatBytes, statusToTone } from '../../lib/format';
-import { clampView, defaultView, fitView, type MapView, PHONE_MIN_SCALE, zoomAt } from '../../lib/mapView';
+import { clampView, defaultView, fitView, fitWidthView, type MapView, zoomAt } from '../../lib/mapView';
 import {
   buildMapEdges,
   findDefaultTraceTarget,
   layoutTopology,
+  layoutTopologyVertical,
   mapDoors,
   mapWorldSize,
   type NodeBox,
@@ -14,6 +15,7 @@ import {
   nodeGlyph,
   pointOnBezier,
   type RenderedEdge,
+  routerDoorSlot,
   routerDoorY,
   shortSiteName,
   type TracedPath,
@@ -71,7 +73,8 @@ export function NetworkMap({
   const { doors, hidden: hiddenDoors } = useMemo(() => mapDoors(fullNetwork.forwards), [fullNetwork.forwards]);
   const network = useMemo(() => ({ ...fullNetwork, forwards: doors }), [fullNetwork, doors]);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const isPhone = useMediaQuery(PHONE_QUERY);
+  /** Phones get the same map flowing top to bottom in one column. */
+  const vertical = useMediaQuery(PHONE_QUERY);
   const [boxSize, setBoxSize] = useState({ w: compact ? 760 : 1140, h: compact ? 460 : 668 });
   /** null = the default view for the current size (fit on desktop, readable on phone). */
   const [userView, setUserView] = useState<MapView | null>(null);
@@ -101,15 +104,15 @@ export function NetworkMap({
 
   const boxes = useMemo(
     () =>
-      layoutTopology(network.nodes, network.forwards, {
+      (vertical ? layoutTopologyVertical : layoutTopology)(network.nodes, network.forwards, {
         hasHypervisorPool: hasPool,
         extraDoors: hiddenDoors ? 1 : 0,
         compactNas:
           !network.nodes.some((n) => n.id === 'nas') && !nasDetail?.disks?.length && !nasDetail?.volumes?.length,
       }),
-    [network.nodes, network.forwards, hasPool, nasDetail, hiddenDoors],
+    [network.nodes, network.forwards, hasPool, nasDetail, hiddenDoors, vertical],
   );
-  const world = useMemo(() => mapWorldSize(boxes), [boxes]);
+  const world = useMemo(() => mapWorldSize(boxes, vertical), [boxes, vertical]);
 
   const traceTargetPort = useMemo(() => {
     if (!tracedPath?.vhost) return undefined;
@@ -117,14 +120,25 @@ export function NetworkMap({
     return parts[1];
   }, [tracedPath]);
 
-  const edges = useMemo(() => buildMapEdges(network, boxes, traceTargetPort), [network, boxes, traceTargetPort]);
-
-  const view = useMemo(
-    () => userView ?? defaultView(boxSize, world, isPhone ? PHONE_MIN_SCALE : undefined),
-    [userView, boxSize, world, isPhone],
+  const edges = useMemo(
+    () => buildMapEdges(network, boxes, traceTargetPort, vertical),
+    [network, boxes, traceTargetPort, vertical],
   );
 
-  const resetView = useCallback(() => setUserView(fitView(boxSize, world)), [boxSize, world]);
+  const view = useMemo(
+    () => userView ?? (vertical ? fitWidthView(boxSize, world) : defaultView(boxSize, world)),
+    [userView, boxSize, world, vertical],
+  );
+
+  // Phone: a new trace starts at the top of the column, where its path begins.
+  useEffect(() => {
+    if (vertical && tracedPath) setUserView(null);
+  }, [vertical, tracedPath]);
+
+  const resetView = useCallback(
+    () => setUserView(vertical ? fitWidthView(boxSize, world) : fitView(boxSize, world)),
+    [boxSize, world, vertical],
+  );
 
   const zoomBy = useCallback(
     (factor: number) => setUserView(zoomAt(view, view.s * factor, boxSize.w / 2, boxSize.h / 2, boxSize, world)),
@@ -359,6 +373,13 @@ export function NetworkMap({
     );
   };
 
+  /** Desktop: a door per row down the router. Phone: wrapping chips, 3 per row. */
+  const doorStyle = (box: NodeBox, idx: number): React.CSSProperties => {
+    if (!vertical) return { top: routerDoorY(box, idx) - box.y - 15 };
+    const slot = routerDoorSlot(box, idx, true);
+    return { left: slot.x - box.x, top: slot.y - box.y, width: slot.w, height: slot.h, right: 'auto' };
+  };
+
   const renderNode = (node: TopologyNode) => {
     const box: NodeBox | undefined = boxes[node.id];
     if (!box) return null;
@@ -406,6 +427,19 @@ export function NetworkMap({
       );
     }
 
+    if (box.shape === 'pill') {
+      return (
+        <div
+          key={node.id}
+          className={`mn netpill${dim}`}
+          style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+        >
+          <Icon name={glyph} size={20} />
+          <span className="netpill-label">{label}</span>
+        </div>
+      );
+    }
+
     if (box.shape === 'circle') {
       const cls = node.kind === 'internet' ? 'net' : 'drive';
       return (
@@ -442,13 +476,12 @@ export function NetworkMap({
                   ? 'crit'
                   : 'warn';
             const doorIcon = f.risk === 'ok' ? 'lock' : f.risk === 'crit' ? 'x' : 'unlock';
-            const top = routerDoorY(box, idx) - box.y - 15;
             return (
               <button
                 key={f.id}
                 type="button"
                 className={`mdoor t-${ft}`}
-                style={{ top }}
+                style={doorStyle(box, idx)}
                 onClick={(ev) => {
                   ev.stopPropagation();
                   onSelectForward?.(f);
@@ -466,7 +499,7 @@ export function NetworkMap({
             <button
               type="button"
               className="mdoor more"
-              style={{ top: routerDoorY(box, network.forwards.length) - box.y - 15 }}
+              style={doorStyle(box, network.forwards.length)}
               onClick={(ev) => {
                 ev.stopPropagation();
                 navigate('/network?tab=exposure');
@@ -558,6 +591,7 @@ export function NetworkMap({
 
     // Standard VM / LXC card
     const ports = node.ports ?? [];
+    const shown = vertical ? 1 : 2;
     return (
       <button
         key={node.id}
@@ -574,10 +608,10 @@ export function NetworkMap({
           <StatusIcon tone={st === 'down' ? 'crit' : st} size={10} />
         </span>
         <span className="mports">
-          {ports.slice(0, 2).map((p) => (
+          {ports.slice(0, shown).map((p) => (
             <code key={p}>{p}</code>
           ))}
-          {ports.length > 2 && <code className="more">+{ports.length - 2}</code>}
+          {ports.length > shown && <code className="more">+{ports.length - shown}</code>}
           {ports.length === 0 && <code className="more">out only</code>}
         </span>
       </button>
@@ -609,7 +643,7 @@ export function NetworkMap({
       onWheel={onWheel}
     >
       <div
-        className={`mapc${tracedPath ? ' tracing' : ''}${focusedSets ? ' focused' : ''}${scanning ? ' scanning' : ''}`}
+        className={`mapc${vertical ? ' vert' : ''}${tracedPath ? ' tracing' : ''}${focusedSets ? ' focused' : ''}${scanning ? ' scanning' : ''}`}
         style={{
           width: '100%',
           height: '100%',

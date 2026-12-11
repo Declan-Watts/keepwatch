@@ -21,7 +21,7 @@ export interface NodeBox {
   y: number;
   w: number;
   h: number;
-  shape: 'circle' | 'router' | 'group' | 'nas' | 'cams' | 'pool' | 'card';
+  shape: 'circle' | 'pill' | 'router' | 'group' | 'nas' | 'cams' | 'pool' | 'card';
 }
 
 export interface RenderedEdge {
@@ -279,13 +279,139 @@ function separateColumns(boxes: Record<string, NodeBox>, onlyMove?: Set<string>)
   }
 }
 
-/** Map world size: the fixed Glance canvas, grown when a live lab needs more room. */
-export function mapWorldSize(boxes: Record<string, NodeBox>): { w: number; h: number } {
-  let w = MAP_WIDTH;
-  let h = MAP_HEIGHT;
+/** Phone map: one column read top to bottom. */
+export const VMAP_WIDTH = 360;
+const V_PAD = 12;
+const V_INNER = VMAP_WIDTH - V_PAD * 2;
+const V_GAP = 36;
+const V_COL_GAP = 10;
+const V_ROW_GAP = 24;
+const V_CARD_H = 88;
+const V_CLOUD = 96;
+const V_DOOR_COLS = 3;
+const V_DOOR_H = 48;
+const V_DOOR_GAP = 8;
+const V_ROUTER_HEAD = 62;
+
+const GUEST_KINDS = new Set<NodeKind>(['hypervisor', 'vm', 'lxc']);
+const STORE_KINDS = new Set<NodeKind>(['nas', 'storage', 'device']);
+
+/** Rows first, then lanes: the demo's hand-placed hints read left to right, top to bottom in the 2-column grid. */
+const byHints = (a: TopologyNode, b: TopologyNode) => (a.row ?? 99) - (b.row ?? 99) || (a.lane ?? 0) - (b.lane ?? 0);
+
+/**
+ * Phone layout in a {@link VMAP_WIDTH}-wide column: internet pill → router with a wrapping grid of door chips →
+ * hypervisor groups with their guests in 2 columns → NAS / devices → cloud nodes. Same options as `layoutTopology`.
+ */
+export function layoutTopologyVertical(
+  nodes: TopologyNode[],
+  forwards: PortForward[],
+  options: Parameters<typeof layoutTopology>[2] = {},
+): Record<string, NodeBox> {
+  const boxes: Record<string, NodeBox> = {};
+  const ids = new Set(nodes.map((n) => n.id));
+  const kids = new Map<string, TopologyNode[]>();
+  for (const n of nodes) {
+    if (n.parentId && ids.has(n.parentId)) kids.set(n.parentId, [...(kids.get(n.parentId) ?? []), n]);
+  }
+  const free = (n: TopologyNode) => !boxes[n.id] && !kids.has(n.id) && !(n.parentId && ids.has(n.parentId));
+  const place = (n: TopologyNode, x: number, y: number, w: number, h: number, shape: NodeBox['shape']) => {
+    boxes[n.id] = { id: n.id, x, y, w, h, shape };
+  };
+  /** 2-column card grid starting at `top`; returns its bottom. */
+  const grid = (items: TopologyNode[], x: number, top: number, width: number): number => {
+    const cw = (width - V_COL_GAP) / 2;
+    items.forEach((n, i) => {
+      const row = Math.floor(i / 2);
+      place(n, x + (i % 2) * (cw + V_COL_GAP), top + row * (V_CARD_H + V_ROW_GAP), cw, V_CARD_H, 'card');
+    });
+    const rows = Math.ceil(items.length / 2);
+    return top + rows * V_CARD_H + Math.max(0, rows - 1) * V_ROW_GAP;
+  };
+
+  let y = 16;
+  for (const n of nodes.filter((n) => n.kind === 'internet' && free(n))) {
+    place(n, V_PAD, y, 156, 48, 'pill');
+    y += 48 + V_GAP;
+  }
+
+  const doorCount = Math.max(forwards.length + (options.extraDoors ?? 0), 1);
+  const doorRows = Math.ceil(doorCount / V_DOOR_COLS);
+  const routerH = V_ROUTER_HEAD + doorRows * V_DOOR_H + (doorRows - 1) * V_DOOR_GAP + 14;
+  for (const n of nodes.filter((n) => n.kind === 'router' && free(n))) {
+    place(n, V_PAD, y, V_INNER, routerH, 'router');
+    y += routerH + V_GAP;
+  }
+
+  for (const n of nodes.filter((n) => kids.has(n.id))) {
+    const top = y;
+    const bottom = grid([...(kids.get(n.id) ?? [])].sort(byHints), V_PAD + 12, top + 56, V_INNER - 24);
+    const h = bottom - top + (options.hasHypervisorPool ? 110 : 16);
+    place(n, V_PAD, top, V_INNER, h, 'group');
+    y = top + h + V_GAP;
+  }
+
+  const loose = nodes.filter((n) => GUEST_KINDS.has(n.kind) && free(n)).sort(byHints);
+  if (loose.length > 0) y = grid(loose, V_PAD, y, V_INNER) + V_GAP;
+
+  // NAS / storage / devices: two columns, each next item into the shorter one.
+  const store = nodes.filter((n) => STORE_KINDS.has(n.kind) && free(n)).sort(byHints);
+  if (store.length > 0) {
+    const cw = (V_INNER - V_COL_GAP) / 2;
+    const colY = [y, y];
+    for (const n of store) {
+      const col = (colY[0] ?? y) <= (colY[1] ?? y) ? 0 : 1;
+      const top = colY[col] ?? y;
+      const [h, shape]: [number, NodeBox['shape']] =
+        n.kind === 'nas'
+          ? [options.compactNas ? 96 : 290, 'nas']
+          : n.kind === 'device'
+            ? [72, 'cams']
+            : [V_CARD_H, 'card'];
+      place(n, V_PAD + col * (cw + V_COL_GAP), top, cw, h, shape);
+      colY[col] = top + h + V_ROW_GAP;
+    }
+    y = Math.max(...colY) - V_ROW_GAP + V_GAP;
+  }
+
+  // Cloud nodes (and anything unexpected) at the bottom, two per row; a lone one sits in the middle.
+  const rest = nodes.filter(free);
+  const cw = (V_INNER - V_COL_GAP) / 2;
+  rest.forEach((n, i) => {
+    const alone = i % 2 === 0 && i === rest.length - 1;
+    const cx = alone ? VMAP_WIDTH / 2 : V_PAD + (i % 2) * (cw + V_COL_GAP) + cw / 2;
+    const top = y + Math.floor(i / 2) * (V_CLOUD + 28 + V_ROW_GAP);
+    if (n.kind === 'cloud' || n.kind === 'internet') place(n, cx - V_CLOUD / 2, top, V_CLOUD, V_CLOUD, 'circle');
+    else place(n, cx - cw / 2, top, cw, V_CARD_H, 'card');
+  });
+
+  return boxes;
+}
+
+/** A router door's rectangle in world space: a full-width row on desktop, a wrapping 3-column chip on phone. */
+export function routerDoorSlot(
+  router: NodeBox,
+  index: number,
+  vertical = false,
+): { x: number; y: number; w: number; h: number } {
+  if (!vertical) return { x: router.x - 6, y: routerDoorY(router, index) - 15, w: router.w - 4, h: 30 };
+  const w = (router.w - 24 - V_DOOR_GAP * (V_DOOR_COLS - 1)) / V_DOOR_COLS;
+  return {
+    x: router.x + 12 + (index % V_DOOR_COLS) * (w + V_DOOR_GAP),
+    y: router.y + V_ROUTER_HEAD + Math.floor(index / V_DOOR_COLS) * (V_DOOR_H + V_DOOR_GAP),
+    w,
+    h: V_DOOR_H,
+  };
+}
+
+/** Map world size: the fixed Glance canvas (or the phone column), grown when a live lab needs more room. */
+export function mapWorldSize(boxes: Record<string, NodeBox>, vertical = false): { w: number; h: number } {
+  let w = vertical ? VMAP_WIDTH : MAP_WIDTH;
+  let h = vertical ? 0 : MAP_HEIGHT;
   for (const b of Object.values(boxes)) {
-    w = Math.max(w, b.x + b.w + 40);
-    h = Math.max(h, b.y + b.h + 40);
+    w = Math.max(w, b.x + b.w + (vertical ? V_PAD : 40));
+    // Phone: room under the last row for circle captions and the floating Legend / Trace buttons.
+    h = Math.max(h, b.y + b.h + (vertical ? 96 : 40));
   }
   return { w, h };
 }
@@ -377,13 +503,24 @@ function shortPortLabel(ports: string): string {
   return first.replace(/\s+(NFS|SMB)$/i, '');
 }
 
+/** Top/bottom anchors when one box sits above the other, side anchors when they share a row (phone layout). */
+function verticalCurve(a: NodeBox, b: NodeBox): ReturnType<typeof makeCurve> {
+  if (b.y >= a.y + a.h - 4) return makeCurve(anchor(a, 'b'), 'b', anchor(b, 't'), 't');
+  if (a.y >= b.y + b.h - 4) return makeCurve(anchor(a, 't'), 't', anchor(b, 'b'), 'b');
+  return a.x < b.x
+    ? makeCurve(anchor(a, 'r'), 'r', anchor(b, 'l'), 'l')
+    : makeCurve(anchor(a, 'l'), 'l', anchor(b, 'r'), 'r');
+}
+
 /**
- * Builds the SVG edge geometry for the Map canvas from a `NetworkView`.
+ * Builds the SVG edge geometry for the Map canvas from a `NetworkView`. `vertical` routes edges for the phone layout
+ * (`layoutTopologyVertical`): top/bottom anchors, forwards from each door chip down to its target.
  */
 export function buildMapEdges(
   network: NetworkView,
   boxes: Record<string, NodeBox>,
   traceTargetPort?: string,
+  vertical = false,
 ): RenderedEdge[] {
   const out: RenderedEdge[] = [];
   const internetBox = boxes.internet;
@@ -422,9 +559,26 @@ export function buildMapEdges(
       const targetNode = nodeMap.get(targetId);
       const isCut = Boolean(matchingEdge?.down || targetNode?.status === 'down');
       const tone = f.risk === 'ok' ? 'ok' : f.risk === 'crit' || f.risk === 'down' ? 'crit' : 'warn';
+      const totalForTarget = targetForwardCounts.get(targetId) ?? 1;
+      const seenIdx = targetForwardSeen.get(targetId) ?? 0;
+      targetForwardSeen.set(targetId, seenIdx + 1);
 
-      const s = circleEdgePoint(internetBox, [routerBox.x - 6, y]);
-      const segA = makeCurve(s.p, s.n, [routerBox.x - 6, y], 'l', 20);
+      let segA: ReturnType<typeof makeCurve>;
+      let segB: ReturnType<typeof makeCurve>;
+      if (vertical) {
+        // Internet pill → top of the router above the door's column; door chip → down to the target's top.
+        const slot = routerDoorSlot(routerBox, idx, true);
+        const doorX = slot.x + slot.w / 2;
+        segA = makeCurve(anchor(internetBox, 'b'), 'b', anchor(routerBox, 't', doorX), 't', 18);
+        const spread = Math.min(18, (targetBox.w - 40) / Math.max(1, totalForTarget - 1));
+        const tx = targetBox.x + targetBox.w / 2 + (seenIdx - (totalForTarget - 1) / 2) * spread;
+        segB = makeCurve([doorX, slot.y + slot.h], 'b', anchor(targetBox, 't', tx), 't');
+      } else {
+        const s = circleEdgePoint(internetBox, [routerBox.x - 6, y]);
+        segA = makeCurve(s.p, s.n, [routerBox.x - 6, y], 'l', 20);
+        const targetY = totalForTarget > 1 ? targetBox.y + 32 + seenIdx * 22 : targetBox.y + targetBox.h / 2;
+        segB = makeCurve(anchor(routerBox, 'r', y), 'r', anchor(targetBox, 'l', targetY), 'l', 34);
+      }
       out.push({
         id: `in-${f.id}-a`,
         from: 'internet',
@@ -440,11 +594,6 @@ export function buildMapEdges(
         forwardId: f.id,
       });
 
-      const totalForTarget = targetForwardCounts.get(targetId) ?? 1;
-      const seenIdx = targetForwardSeen.get(targetId) ?? 0;
-      targetForwardSeen.set(targetId, seenIdx + 1);
-      const targetY = totalForTarget > 1 ? targetBox.y + 32 + seenIdx * 22 : targetBox.y + targetBox.h / 2;
-      const segB = makeCurve(anchor(routerBox, 'r', y), 'r', anchor(targetBox, 'l', targetY), 'l', 34);
       out.push({
         id: `in-${f.id}-b`,
         from: routerNode.id,
@@ -473,8 +622,9 @@ export function buildMapEdges(
 
     // Special case: outbound rclone → internet visually renders as nas → drive cloud sync arc (matching Glance mock)
     if (e.from === 'rclone' && e.to === 'internet' && nasBox && driveBox) {
-      const targetPt = circleEdgePoint(driveBox, [nasBox.x + nasBox.w, nasBox.y + 148]);
-      const c = makeCurve(anchor(nasBox, 'r', nasBox.y + 148), 'r', targetPt.p, 'l');
+      const from = vertical ? anchor(nasBox, 'b') : anchor(nasBox, 'r', nasBox.y + 148);
+      const targetPt = circleEdgePoint(driveBox, vertical ? from : [nasBox.x + nasBox.w, nasBox.y + 148]);
+      const c = vertical ? makeCurve(from, 'b', targetPt.p, targetPt.n) : makeCurve(from, 'r', targetPt.p, 'l');
       out.push({
         id: 'out-nas-drive',
         from: 'nas',
@@ -502,6 +652,41 @@ export function buildMapEdges(
 
     // Blocked edges
     if (!e.allowed) {
+      if (vertical && e.to === 'internet') {
+        // Blocked on the way out: a short stub above the card instead of a line across the whole column.
+        const x = fromBox.x + fromBox.w / 2;
+        out.push({
+          id: `blk-${e.id}`,
+          from: e.from,
+          to: e.to,
+          ends: [e.from, 'internet', routerNode?.id ?? 'router'],
+          d: `M${x} ${fromBox.y} L${x} ${fromBox.y - 14}`,
+          width: 2,
+          kind: 'blk',
+          mark: [x, fromBox.y - 14],
+          ports: e.ports,
+          attempts24h: e.attempts24h,
+          blockedBy: e.blockedBy,
+        });
+        continue;
+      }
+      if (vertical) {
+        const c = verticalCurve(fromBox, toBox);
+        out.push({
+          id: `blk-${e.id}`,
+          from: e.from,
+          to: e.to,
+          ends: [e.from, e.to],
+          ...c,
+          width: 2,
+          kind: 'blk',
+          mark: pointOnBezier(c.pts, 0.5),
+          ports: e.ports,
+          attempts24h: e.attempts24h,
+          blockedBy: e.blockedBy,
+        });
+        continue;
+      }
       if (e.from === 'cams' && e.to === 'internet' && routerBox) {
         // Bottom perimeter blocked bus from cameras back toward gateway wall
         const rx = routerBox.x + routerBox.w / 2;
@@ -564,7 +749,12 @@ export function buildMapEdges(
     let label: string | undefined = shortPortLabel(e.ports);
     let labelT = 0.5;
 
-    if (e.from === 'edge' && e.to === 'devbox') {
+    if (vertical) {
+      c = verticalCurve(fromBox, toBox);
+      // Short hops between neighbours have no room for a port pill.
+      if (Math.hypot(c.pts[3][0] - c.pts[0][0], c.pts[3][1] - c.pts[0][1]) < 60) label = undefined;
+      else if (e.from === 'edge' && e.to === 'devbox') label = traceTargetPort ?? label;
+    } else if (e.from === 'edge' && e.to === 'devbox') {
       c = makeCurve(anchor(fromBox, 'r'), 'r', anchor(toBox, 'l'), 'l');
       label = traceTargetPort ?? shortPortLabel(e.ports);
     } else if (sameColumn && toBox.y > fromBox.y && toBox.y - (fromBox.y + fromBox.h) <= 40) {

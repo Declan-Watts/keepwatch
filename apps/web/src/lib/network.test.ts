@@ -11,11 +11,15 @@ import {
   formatCompactCount,
   formatLogTimeShort,
   layoutTopology,
+  layoutTopologyVertical,
   mapDoors,
   mapWorldSize,
   minLevelParam,
+  type NodeBox,
+  routerDoorSlot,
   shortSiteName,
   tracePath,
+  VMAP_WIDTH,
 } from './network';
 
 const GB = 1024 ** 3;
@@ -238,5 +242,130 @@ describe('map doors', () => {
     expect(doors.slice(0, 2).map((d) => d.id)).toEqual(['site', 'risky']);
     expect(doors).toHaveLength(8);
     expect(hidden).toBe(6);
+  });
+});
+
+describe('phone layout (vertical)', () => {
+  const overlaps = (a: NodeBox, b: NodeBox) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const inside = (a: NodeBox, p: NodeBox) => a.x > p.x && a.y > p.y && a.x + a.w < p.x + p.w && a.y + a.h < p.y + p.h;
+  const fwd = (i: number, targetHostId: string): PortForward => ({
+    id: `f${i}`,
+    externalPort: 40000 + i,
+    protocol: 'tcp',
+    targetHostId,
+    targetPort: 8000 + i,
+    source: 'router',
+    risk: i % 4 ? 'warn' : 'ok',
+  });
+  /** Synthetic busy lab: 30 doors, a hypervisor with 6 guests, a NAS, a device and 2 cloud nodes. */
+  const busy = () => {
+    const guests = Array.from({ length: 6 }, (_, i) => ({
+      id: `g${i}`,
+      label: `guest-${i}`,
+      kind: (i % 2 ? 'lxc' : 'vm') as 'lxc' | 'vm',
+      status: 'ok' as const,
+      parentId: 'hv',
+      ports: [8000 + i, 9000 + i, 9100 + i],
+    }));
+    const nodes = [
+      { id: 'internet', label: 'Internet', kind: 'internet' as const, status: 'ok' as const },
+      { id: 'gw', label: 'gateway', kind: 'router' as const, status: 'ok' as const },
+      { id: 'hv', label: 'hv', kind: 'hypervisor' as const, status: 'ok' as const },
+      ...guests,
+      { id: 'store', label: 'store', kind: 'nas' as const, status: 'ok' as const },
+      { id: 'cam', label: 'cam', kind: 'device' as const, status: 'ok' as const },
+      { id: 'c1', label: 'bucket', kind: 'cloud' as const, status: 'ok' as const },
+      { id: 'c2', label: 'drive', kind: 'cloud' as const, status: 'ok' as const },
+    ];
+    const forwards = Array.from({ length: 30 }, (_, i) => fwd(i, `g${i % 6}`));
+    return { nodes, forwards };
+  };
+
+  it('stacks a busy lab top to bottom in one ~360 px column without overlaps', () => {
+    const { nodes, forwards } = busy();
+    const { doors, hidden } = mapDoors(forwards);
+    const boxes = layoutTopologyVertical(nodes, doors, { extraDoors: hidden ? 1 : 0 });
+    expect(Object.keys(boxes).sort()).toEqual(nodes.map((n) => n.id).sort());
+    for (const b of Object.values(boxes)) {
+      expect(b.x).toBeGreaterThanOrEqual(0);
+      expect(b.x + b.w).toBeLessThanOrEqual(VMAP_WIDTH);
+    }
+    const flat = Object.values(boxes).filter((b) => b.shape !== 'group');
+    for (const [i, a] of flat.entries()) for (const b of flat.slice(i + 1)) expect(overlaps(a, b)).toBe(false);
+
+    const top = (id: string) => boxes[id]?.y ?? Number.NaN;
+    expect(top('internet')).toBeLessThan(top('gw'));
+    expect(top('gw')).toBeLessThan(top('hv'));
+    expect(top('hv')).toBeLessThan(top('store'));
+    expect(top('store')).toBeLessThan(top('c1'));
+    expect(boxes.internet?.shape).toBe('pill');
+
+    const world = mapWorldSize(boxes, true);
+    expect(world.w).toBe(VMAP_WIDTH);
+    for (const b of Object.values(boxes)) expect(b.y + b.h).toBeLessThanOrEqual(world.h);
+  });
+
+  it('groups guests under their hypervisor in a 2-column grid', () => {
+    const { nodes, forwards } = busy();
+    const boxes = layoutTopologyVertical(nodes, forwards.slice(0, 8));
+    const hv = boxes.hv;
+    expect(hv?.shape).toBe('group');
+    if (!hv) return;
+    const guests = Array.from({ length: 6 }, (_, i) => boxes[`g${i}`]).filter((b): b is NodeBox => Boolean(b));
+    expect(guests).toHaveLength(6);
+    for (const g of guests) expect(inside(g, hv)).toBe(true);
+    expect(new Set(guests.map((g) => g.x)).size).toBe(2);
+    expect(new Set(guests.map((g) => g.y)).size).toBe(3);
+  });
+
+  it('wraps door chips inside the router, 3 per row', () => {
+    const { nodes, forwards } = busy();
+    const { doors, hidden } = mapDoors(forwards);
+    expect(doors).toHaveLength(8);
+    const boxes = layoutTopologyVertical(nodes, doors, { extraDoors: hidden ? 1 : 0 });
+    const router = boxes.gw;
+    expect(router).toBeDefined();
+    if (!router) return;
+    const slots = Array.from({ length: 9 }, (_, i) => routerDoorSlot(router, i, true));
+    const rows = new Set(slots.map((s) => s.y));
+    expect(rows.size).toBe(3);
+    for (const [i, a] of slots.entries()) {
+      expect(a.h).toBeGreaterThanOrEqual(44);
+      expect(inside({ id: 'door', shape: 'card', ...a }, router)).toBe(true);
+      for (const b of slots.slice(i + 1))
+        expect(overlaps({ id: 'a', shape: 'card', ...a }, { id: 'b', shape: 'card', ...b })).toBe(false);
+    }
+  });
+
+  it('routes the demo lab vertically: forwards leave door chips downward, every edge has geometry', () => {
+    const net = demoNetwork('typical');
+    const boxes = layoutTopologyVertical(net.nodes, net.forwards, { hasHypervisorPool: true });
+    for (const b of Object.values(boxes)) expect(b.x + b.w).toBeLessThanOrEqual(VMAP_WIDTH);
+    const pve = boxes.pve;
+    if (!pve) throw new Error('pve missing');
+    for (const n of net.nodes.filter((n) => n.parentId === 'pve')) {
+      const b = boxes[n.id];
+      expect(b && inside(b, pve)).toBe(true);
+    }
+    const edges = buildMapEdges(net, boxes, undefined, true);
+    expect(edges.length).toBeGreaterThan(0);
+    for (const e of edges) expect(e.d.startsWith('M')).toBe(true);
+    for (const e of edges.filter((e) => e.id.endsWith('-b') && e.kind === 'in')) {
+      const pts = e.pts;
+      const target = boxes[e.to];
+      if (!pts || !target) throw new Error(`edge ${e.id} missing geometry`);
+      // Starts at a door chip inside the router, ends on the target's top edge.
+      expect(pts[3][1]).toBe(target.y);
+      expect(pts[0][1]).toBeLessThan(pts[3][1]);
+    }
+    expect(edges.some((e) => e.kind === 'blk')).toBe(true);
+  });
+
+  it('leaves the desktop layout alone', () => {
+    const net = demoNetwork('typical');
+    const desktop = layoutTopology(net.nodes, net.forwards, { hasHypervisorPool: true });
+    expect(desktop.internet).toEqual({ id: 'internet', x: 40, y: 352, w: 112, h: 112, shape: 'circle' });
+    expect(mapWorldSize(desktop)).toEqual({ w: 1302, h: 744 });
+    expect(buildMapEdges(net, desktop)).toEqual(buildMapEdges(net, desktop, undefined, false));
   });
 });
