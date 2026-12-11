@@ -1,0 +1,180 @@
+import type { KeepwatchEvent } from '@keepwatch/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { apiClient, type RuntimeMode } from './client';
+import type { CreateAppInput, PatchAppInput } from './demoStore';
+
+export const queryKeys = {
+  overview: ['overview'] as const,
+  hosts: ['hosts'] as const,
+  host: (id: string) => ['hosts', id] as const,
+  services: ['services'] as const,
+  apps: ['apps'] as const,
+  monitors: ['monitors'] as const,
+  backups: ['backups'] as const,
+  findings: ['findings'] as const,
+  collectors: ['collectors'] as const,
+};
+
+export function useOverview() {
+  return useQuery({
+    queryKey: queryKeys.overview,
+    queryFn: () => apiClient.getOverview(),
+    staleTime: 15_000,
+  });
+}
+
+export function useHosts() {
+  return useQuery({
+    queryKey: queryKeys.hosts,
+    queryFn: () => apiClient.getHosts(),
+    staleTime: 15_000,
+  });
+}
+
+export function useHostDetail(id: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.host(id ?? ''),
+    queryFn: () => apiClient.getHostDetail(id ?? ''),
+    enabled: Boolean(id),
+    staleTime: 15_000,
+  });
+}
+
+export function useServices() {
+  return useQuery({
+    queryKey: queryKeys.services,
+    queryFn: () => apiClient.getServices(),
+    staleTime: 15_000,
+  });
+}
+
+export function useApps() {
+  return useQuery({
+    queryKey: queryKeys.apps,
+    queryFn: () => apiClient.getApps(),
+    staleTime: 15_000,
+  });
+}
+
+export function useMonitors() {
+  return useQuery({
+    queryKey: queryKeys.monitors,
+    queryFn: () => apiClient.getMonitors(),
+    staleTime: 15_000,
+  });
+}
+
+export function useBackups() {
+  return useQuery({
+    queryKey: queryKeys.backups,
+    queryFn: () => apiClient.getBackups(),
+    staleTime: 15_000,
+  });
+}
+
+export function useFindings() {
+  return useQuery({
+    queryKey: queryKeys.findings,
+    queryFn: () => apiClient.getFindings(),
+    staleTime: 15_000,
+  });
+}
+
+export function useCollectors() {
+  return useQuery({
+    queryKey: queryKeys.collectors,
+    queryFn: () => apiClient.getCollectors(),
+    staleTime: 15_000,
+  });
+}
+
+export function usePatchApp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: PatchAppInput }) => apiClient.patchApp(id, patch),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.apps });
+    },
+  });
+}
+
+export function useCreateApp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateAppInput) => apiClient.createApp(input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.apps });
+    },
+  });
+}
+
+export function useAcceptSuggestion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.acceptSuggestion(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.apps });
+    },
+  });
+}
+
+export function useIgnoreSuggestion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.ignoreSuggestion(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.apps });
+    },
+  });
+}
+
+/** Subscribes to /api/events SSE in live mode and invalidates affected queries. */
+export function useKeepwatchEvents(mode: RuntimeMode): void {
+  const qc = useQueryClient();
+
+  useEffect(() => {
+    if (mode !== 'live' || typeof EventSource === 'undefined') return;
+
+    const es = new EventSource('/api/events');
+    const handleMessage = (ev: MessageEvent<string>) => {
+      try {
+        const parsed = JSON.parse(ev.data) as KeepwatchEvent;
+        if (parsed.type === 'collector') {
+          void qc.invalidateQueries({ queryKey: queryKeys.collectors });
+          return;
+        }
+        if (parsed.type === 'snapshot') {
+          void qc.invalidateQueries({ queryKey: queryKeys.overview });
+          for (const key of parsed.changed) {
+            if (key === 'hosts') {
+              void qc.invalidateQueries({ queryKey: queryKeys.hosts });
+            } else if (key === 'services') {
+              void qc.invalidateQueries({ queryKey: queryKeys.services });
+            } else if (key === 'apps') {
+              void qc.invalidateQueries({ queryKey: queryKeys.apps });
+            } else if (key === 'monitors') {
+              void qc.invalidateQueries({ queryKey: queryKeys.monitors });
+            } else if (key === 'backups') {
+              void qc.invalidateQueries({ queryKey: queryKeys.backups });
+            } else if (key === 'findings') {
+              void qc.invalidateQueries({ queryKey: queryKeys.findings });
+            } else if (key === 'collectors') {
+              void qc.invalidateQueries({ queryKey: queryKeys.collectors });
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed SSE payloads
+      }
+    };
+
+    es.addEventListener('message', handleMessage);
+    es.addEventListener('snapshot', handleMessage);
+    es.addEventListener('collector', handleMessage);
+
+    return () => {
+      es.close();
+    };
+  }, [mode, qc]);
+}

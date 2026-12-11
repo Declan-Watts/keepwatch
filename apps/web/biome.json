@@ -1,0 +1,22 @@
+{
+  "extends": "//",
+  "files": {
+    "includes": ["**", "!node_modules", "!dist", "!**/*.md", "!src/companion/kit.js", "!src/companion/kit.css"]
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/styles/glance.css"],
+      "linter": {
+        "rules": {
+          "style": { "noDescendingSpecificity": "off" },
+          "complexity": { "noImportantStyles": "off" }
+        }
+      }
+    }
+  ]
+}
