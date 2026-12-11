@@ -1,27 +1,22 @@
 import type { NetworkView, PortForward, Status, TopologyNode, VirtualHost } from '@keepwatch/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { HOUSE_W, houseLayout, houseShellPath } from '../../lib/exposure';
 import { statusToTone } from '../../lib/format';
 import { nodeDisplayName, nodeGlyph, shortSiteName } from '../../lib/network';
+import { PHONE_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { Hoot } from '../Hoot';
 import { Icon } from '../Icon';
 import { Sheet } from '../Sheet';
 
-const HOUSE_W = 836;
-const HOUSE_H = 696;
 const GLOBE = { x: 80, y: 340 };
 const ROUTER = { x: 196, y: 340 };
-
-const HOUSE_HOSTS: Record<string, { x: number; y: number; w: number; ports: string[] }> = {
-  edge: { x: 480, y: 214, w: 150, ports: ['443', '80'] },
-  media: { x: 480, y: 294, w: 150, ports: ['32400', '+6'] },
-  games: { x: 480, y: 414, w: 150, ports: ['25565', '8080'] },
-  devbox: { x: 656, y: 214, w: 140, ports: ['8475', '5183'] },
-  home: { x: 656, y: 294, w: 140, ports: ['8123'] },
-  nas: { x: 656, y: 374, w: 140, ports: ['445', '2049'] },
-  rclone: { x: 656, y: 454, w: 140, ports: ['out'] },
-  cams: { x: 480, y: 590, w: 150, ports: [] },
-};
+/** Demo-only LAN links drawn inside the house (live labs show their links on the Map). */
+const DEMO_LAN_LINKS: [string, string][] = [
+  ['edge', 'devbox'],
+  ['edge', 'home'],
+  ['media', 'nas'],
+];
 
 const VERDICT_META: Record<Status, { icon: 'lock' | 'unlock' | 'x'; label: string }> = {
   ok: { icon: 'lock', label: 'Guarded' },
@@ -52,6 +47,34 @@ interface ExposureTabProps {
   onRunProbe: () => void;
 }
 
+interface ProbePillProps {
+  scanning: boolean;
+  probeDone: boolean;
+  probedAt: string;
+  onRunProbe: () => void;
+}
+
+function ProbePill({ scanning, probeDone, probedAt, onRunProbe }: ProbePillProps) {
+  return (
+    <div className={`probe${scanning ? ' on' : ''}${probeDone ? ' done' : ''}`}>
+      <span className="pg kwp">
+        <Hoot mood={scanning ? 'scanning' : 'idle'} size={24} tone="light" />
+      </span>
+      <b>{scanning ? 'Probing…' : `Probed ${probedAt}`}</b>
+      <button
+        type="button"
+        className="pbtn"
+        onClick={onRunProbe}
+        disabled={scanning}
+        aria-label="Run outside probe"
+        title="Run outside probe"
+      >
+        <Icon name="refresh" size={14} />
+      </button>
+    </div>
+  );
+}
+
 export function ExposureTab({
   network,
   selectedForwardId,
@@ -61,6 +84,7 @@ export function ExposureTab({
   onRunProbe,
 }: ExposureTabProps) {
   const navigate = useNavigate();
+  const isPhone = useMediaQuery(PHONE_QUERY);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageWidth, setStageWidth] = useState(HOUSE_W);
 
@@ -77,76 +101,149 @@ export function ExposureTab({
 
   const scale = Math.min(1, stageWidth / HOUSE_W);
   const nodeMap = useMemo(() => new Map(network.nodes.map((n) => [n.id, n])), [network.nodes]);
-  const blockedCams = network.edges.find((e) => !e.allowed && (e.from === 'cams' || (e.attempts24h ?? 0) > 0));
-
-  const doorY = (idx: number, total: number) => {
-    if (total <= 4) return 214 + idx * 80;
-    const span = 240;
-    return 214 + Math.round((idx * span) / Math.max(total - 1, 1));
-  };
-
-  // Position nodes inside the house (using known layout or auto-grid for unknown live nodes)
-  const houseHosts = useMemo(() => {
-    const list: { node: TopologyNode; x: number; y: number; w: number; ports: string[] }[] = [];
-    let extraIdx = 0;
-    for (const n of network.nodes) {
-      if (n.kind === 'internet' || n.kind === 'router' || n.kind === 'hypervisor' || n.kind === 'cloud') continue;
-      const preset = HOUSE_HOSTS[n.id];
-      if (preset) {
-        list.push({ node: n, ...preset });
-      } else {
-        const col = extraIdx % 2;
-        const row = Math.floor(extraIdx / 2);
-        extraIdx += 1;
-        list.push({
-          node: n,
-          x: col === 0 ? 480 : 656,
-          y: 214 + row * 80,
-          w: 144,
-          ports: (n.ports ?? []).slice(0, 2).map(String),
-        });
-      }
-    }
-    return list;
-  }, [network.nodes]);
-
-  const hostPosById = useMemo(() => new Map(houseHosts.map((h) => [h.node.id, h])), [houseHosts]);
-
+  const layout = useMemo(() => houseLayout(network), [network]);
+  const hostPosById = useMemo(() => new Map(layout.hosts.map((h) => [h.node.id, h])), [layout]);
+  const blockedEdge = network.edges.find((e) => !e.allowed && e.from === layout.blockedId);
+  const blockedPos = layout.blockedId ? hostPosById.get(layout.blockedId) : undefined;
+  const routerNode = network.nodes.find((n) => n.kind === 'router');
   const legendRisks = useMemo(() => [...new Set(network.forwards.map((f) => f.risk))], [network.forwards]);
-  const lanLinks: [string, string][] = [
-    ['edge', 'devbox'],
-    ['edge', 'home'],
-    ['media', 'nas'],
-  ];
-  const camsPos = hostPosById.get('cams');
   const probedAt = network.probe?.lastRunAt ?? '—';
+  const houseH = layout.height;
+  const openHost = (node: TopologyNode) => node.hostId && navigate(`/hosts/${node.hostId}`);
+
+  const probePill = <ProbePill scanning={scanning} probeDone={probeDone} probedAt={probedAt} onRunProbe={onRunProbe} />;
+
+  const blockedTile = blockedEdge && (
+    <button type="button" className="tile blocked hover" onClick={() => navigate(`/hosts/${blockedEdge.from}`)}>
+      <span className="bg">
+        <Icon name={nodeGlyph(nodeMap.get(blockedEdge.from) ?? { id: blockedEdge.from, kind: 'device' })} size={20} />
+      </span>
+      <div>
+        <b>{nodeDisplayName(nodeMap.get(blockedEdge.from) ?? { id: blockedEdge.from, label: blockedEdge.from })}</b>
+        <small>
+          <Icon name="shield" size={12} />
+          walled off
+        </small>
+      </div>
+      <span className="bn">
+        <Icon name="ban" size={18} />
+        <b>{blockedEdge.attempts24h ?? 0}</b>
+      </span>
+    </button>
+  );
+
+  if (network.forwards.length === 0) {
+    return (
+      <div className="nw-grid">
+        <div className="tile expo-empty">
+          {probePill}
+          <Hoot mood="all-clear" size={72} tone="light" />
+          <b>No open doors</b>
+          <small>Nothing from the internet reaches inside.</small>
+        </div>
+        {blockedTile && <section className="col side">{blockedTile}</section>}
+      </div>
+    );
+  }
+
+  if (isPhone) {
+    // Phone: the same story as the house, as a readable vertical list (doors → where they lead).
+    const targeted = new Set(network.forwards.map((f) => f.targetHostId).filter(Boolean));
+    const others = layout.hosts.filter((h) => !targeted.has(h.node.id) && h.node.id !== layout.blockedId);
+    return (
+      <div className={`tile expo-phone${scanning ? ' scanning' : ''}`}>
+        {probePill}
+        <div className="xp-gate">
+          <span className="xp-globe">
+            <Icon name="globe" size={22} />
+          </span>
+          <i className="xp-wire" />
+          <button
+            type="button"
+            className="xp-router hover"
+            onClick={() => routerNode && openHost(routerNode)}
+            disabled={!routerNode?.hostId}
+          >
+            <Icon name="router" size={20} />
+            <span>{routerNode ? nodeDisplayName(routerNode) : 'gateway'}</span>
+          </button>
+        </div>
+        <div className="xp-house">
+          <span className="xp-roof" aria-hidden="true">
+            <Icon name="home" size={18} />
+          </span>
+          {network.forwards.map((f) => {
+            const tone = statusToTone(f.risk);
+            const target = f.targetHostId ? nodeMap.get(f.targetHostId) : undefined;
+            const isSel = selectedForwardId === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                className={`xp-door t-${tone} hover${isSel ? ' sel' : ''}`}
+                onClick={() => onSelectForward(f)}
+              >
+                <span className="dg">
+                  <Icon name={doorGlyph(f)} size={16} />
+                </span>
+                <b>{f.externalPort}</b>
+                {f.source === 'upnp' && <em>UPnP</em>}
+                <Icon name="arrRight" size={14} />
+                <span className="xp-to">
+                  <Icon name={target ? nodeGlyph(target) : 'server'} size={15} />
+                  <span>{target ? nodeDisplayName(target) : (f.targetHostId ?? f.targetIp ?? 'host')}</span>
+                </span>
+              </button>
+            );
+          })}
+          {others.length > 0 && (
+            <div className="xp-inside">
+              {others.map(({ node }) => {
+                const down = node.status === 'down';
+                const tone = down ? 'down' : statusToTone(node.status);
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    className={`xp-host t-${tone} hover`}
+                    onClick={() => openHost(node)}
+                  >
+                    <Icon name={nodeGlyph(node)} size={15} />
+                    <span>{nodeDisplayName(node)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        {blockedTile}
+      </div>
+    );
+  }
 
   return (
     <div className="nw-grid">
       <div
         ref={stageRef}
         className={`tile canvas${scanning ? ' scanning' : ''}`}
-        style={{ height: Math.round(HOUSE_H * scale) }}
+        style={{ height: Math.round(houseH * scale) }}
       >
         <div
           className="house-stage"
           style={{
             width: HOUSE_W,
-            height: HOUSE_H,
+            height: houseH,
             transform: `scale(${scale})`,
           }}
         >
           <svg
             className="house"
             width={HOUSE_W}
-            height={HOUSE_H}
-            viewBox={`0 0 ${HOUSE_W} ${HOUSE_H}`}
+            height={houseH}
+            viewBox={`0 0 ${HOUSE_W} ${houseH}`}
             aria-hidden="true"
           >
-            <path
-              className="shell"
-              d="M196 664 V196 Q196 183 208 177 L494 68 Q506 63 518 68 L804 177 Q816 183 816 196 V664 Q816 676 804 676 H208 Q196 676 196 664 Z"
-            />
+            <path className="shell" d={houseShellPath(houseH)} />
             {[-18, 0, 18].map((d) => (
               <path
                 key={d}
@@ -155,7 +252,7 @@ export function ExposureTab({
               />
             ))}
             {network.forwards.map((f, idx) => {
-              const y = doorY(idx, network.forwards.length);
+              const y = layout.doorYs[idx] ?? 0;
               const to = f.targetHostId ? hostPosById.get(f.targetHostId) : undefined;
               const tone = statusToTone(f.risk);
               const sel = selectedForwardId === f.id ? ' sel' : '';
@@ -166,16 +263,16 @@ export function ExposureTab({
                 </g>
               );
             })}
-            {lanLinks.map(([a, b]) => {
+            {DEMO_LAN_LINKS.map(([a, b]) => {
               const pa = hostPosById.get(a);
               const pb = hostPosById.get(b);
               if (!pa || !pb) return null;
               return <path key={`${a}-${b}`} className="ln lan" d={houseCurve(pa.x + pa.w, pa.y, pb.x, pb.y)} />;
             })}
-            {camsPos && (
+            {blockedPos && (
               <path
                 className="ln blk"
-                d={`M${camsPos.x} ${camsPos.y} C 380 ${camsPos.y} 260 ${camsPos.y} 150 ${camsPos.y}`}
+                d={`M${blockedPos.x} ${blockedPos.y} C 380 ${blockedPos.y} 260 ${blockedPos.y} 150 ${blockedPos.y}`}
               />
             )}
           </svg>
@@ -184,23 +281,7 @@ export function ExposureTab({
             <Icon name="home" size={20} />
           </span>
 
-          {/* Outside Probe Pill */}
-          <div className={`probe${scanning ? ' on' : ''}${probeDone ? ' done' : ''}`}>
-            <span className="pg kwp">
-              <Hoot mood={scanning ? 'scanning' : 'idle'} size={24} tone="light" />
-            </span>
-            <b>{scanning ? 'Probing…' : `Probed ${probedAt}`}</b>
-            <button
-              type="button"
-              className="pbtn"
-              onClick={onRunProbe}
-              disabled={scanning}
-              aria-label="Run outside probe"
-              title="Run outside probe"
-            >
-              <Icon name="refresh" size={14} />
-            </button>
-          </div>
+          {probePill}
 
           <div className="globe" style={{ left: GLOBE.x - 46, top: GLOBE.y - 46 }}>
             <Icon name="globe" size={34} />
@@ -211,15 +292,15 @@ export function ExposureTab({
             type="button"
             className="router hover"
             style={{ left: ROUTER.x - 50, top: ROUTER.y - 50 }}
-            onClick={() => navigate('/hosts/router')}
+            onClick={() => routerNode && openHost(routerNode)}
           >
             <Icon name="router" size={30} />
-            <small>gateway</small>
+            <small>{routerNode ? nodeDisplayName(routerNode) : 'gateway'}</small>
           </button>
 
           {/* Port forward doors */}
           {network.forwards.map((f, idx) => {
-            const y = doorY(idx, network.forwards.length);
+            const y = layout.doorYs[idx] ?? 0;
             const tone = statusToTone(f.risk);
             const isSel = selectedForwardId === f.id;
             return (
@@ -242,7 +323,7 @@ export function ExposureTab({
           })}
 
           {/* Host tiles inside the house */}
-          {houseHosts.map(({ node, x, y, w, ports }) => {
+          {layout.hosts.map(({ node, x, y, w, ports }) => {
             const down = node.status === 'down';
             const tone = down ? 'down' : statusToTone(node.status);
             return (
@@ -251,7 +332,7 @@ export function ExposureTab({
                 type="button"
                 className={`nhost t-${tone} hover`}
                 style={{ left: x, top: y - 32, width: w }}
-                onClick={() => node.hostId && navigate(`/hosts/${node.hostId}`)}
+                onClick={() => openHost(node)}
               >
                 <span className="hg">
                   <Icon name={nodeGlyph(node)} size={17} />
@@ -273,8 +354,8 @@ export function ExposureTab({
             );
           })}
 
-          {camsPos && (
-            <span className="blkx" style={{ left: 196 - 13, top: camsPos.y - 13 }} aria-hidden="true">
+          {blockedPos && (
+            <span className="blkx" style={{ left: 196 - 13, top: blockedPos.y - 13 }} aria-hidden="true">
               <Icon name="x" size={12} />
             </span>
           )}
@@ -293,7 +374,7 @@ export function ExposureTab({
         </div>
       </div>
 
-      {/* Right sidebar: Doors list + Walled-off cameras */}
+      {/* Right sidebar: Doors list + walled-off device */}
       <section className="col side">
         <h3 className="sec">
           <Icon name="door" size={15} />
@@ -322,26 +403,7 @@ export function ExposureTab({
           );
         })}
 
-        {blockedCams && (
-          <button type="button" className="tile blocked hover" onClick={() => navigate(`/hosts/${blockedCams.from}`)}>
-            <span className="bg">
-              <Icon name="camera" size={20} />
-            </span>
-            <div>
-              <b>
-                {nodeDisplayName(nodeMap.get(blockedCams.from) ?? { id: blockedCams.from, label: blockedCams.from })}
-              </b>
-              <small>
-                <Icon name="shield" size={12} />
-                walled off
-              </small>
-            </div>
-            <span className="bn">
-              <Icon name="ban" size={18} />
-              <b>{blockedCams.attempts24h ?? 0}</b>
-            </span>
-          </button>
-        )}
+        {blockedTile}
       </section>
     </div>
   );

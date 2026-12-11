@@ -2,6 +2,7 @@ import type { FirewallRule, NetworkView } from '@keepwatch/shared';
 import { useMemo } from 'react';
 import type { IconName } from '../../lib/format';
 import { formatCompactCount, nodeDisplayName, nodeGlyph } from '../../lib/network';
+import { Hoot } from '../Hoot';
 import { Icon } from '../Icon';
 
 interface FirewallTabProps {
@@ -48,8 +49,9 @@ export function FirewallTab({ network }: FirewallTabProps) {
   if (rules.length === 0) {
     return (
       <div className="tile empty">
-        <Icon name="shield" size={30} />
-        <b>No firewall rules collected</b>
+        <Hoot mood="sleepy" size={56} tone="light" />
+        <b>No firewall rules yet</b>
+        <small>Rules show up once the router or hypervisor reports them.</small>
       </div>
     );
   }

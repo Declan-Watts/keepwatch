@@ -168,14 +168,14 @@ export function HostDetailPage() {
 
   const { data: host, isLoading, isError } = useHostDetail(id);
   const { data: allHosts = [] } = useHosts();
-  const { data: pveDetail } = useHostDetail('pve');
-  const { data: nasDetail } = useHostDetail('nas');
   const { data: allFindings = [] } = useFindings();
   const { data: monitorsData } = useMonitors();
   const { data: networkRes } = useNetwork();
   const { data: logsRes } = useLogs({ host: id, limit: 200 }, { enabled: Boolean(id) });
 
   const networkData = networkRes?.status === 'ready' ? networkRes.data : null;
+  const { data: pveDetail } = useHostDetail(networkData?.nodes.find((n) => n.kind === 'hypervisor')?.hostId);
+  const { data: nasDetail } = useHostDetail(networkData?.nodes.find((n) => n.kind === 'nas')?.hostId);
   const hostLogs = logsRes?.status === 'ready' ? logsRes.data : null;
 
   const setTab = (next: HostTab) => {
