@@ -6,6 +6,7 @@ import type {
   HostDetail,
   LogLine,
   Monitor,
+  NetworkView,
   PortForward,
   SecurityEvent,
   ServiceSummary,
@@ -58,6 +59,8 @@ export interface CollectorContext {
   signal: AbortSignal;
   hosts(): HostDetail[];
   apps(): App[];
+  /** The network as currently known (forwards, vhosts…), e.g. for the outside probe. */
+  network?(): NetworkView;
 }
 
 export interface Collector {

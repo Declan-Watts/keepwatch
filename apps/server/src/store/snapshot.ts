@@ -168,7 +168,11 @@ export class Keepwatch {
     this.snapshot = this.build(new Date());
     this.scheduler = new Scheduler(
       enabled,
-      { hosts: () => this.collection.get('proxmox')?.hosts ?? [], apps: () => this.snapshot.apps.apps },
+      {
+        hosts: () => this.collection.get('proxmox')?.hosts ?? [],
+        apps: () => this.snapshot.apps.apps,
+        network: () => this.network(),
+      },
       (status, part) => this.record(status, part),
     );
   }
