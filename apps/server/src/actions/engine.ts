@@ -65,7 +65,8 @@ export class ActionEngine {
     throw new ActionError('Actions are not built yet', 501);
   }
 
-  async run(_planId: string, _requestedBy: ActionRun['requestedBy'] = 'owner'): Promise<ActionRun> {
+  /** Owner runs start at once; assistant/schedule runs wait as an Approval (status awaiting-approval). */
+  async run(_planId: string, _requestedBy: ActionRun['requestedBy'] = 'owner', _client?: string): Promise<ActionRun> {
     this.live();
     throw new ActionError('Running actions is not built yet', 501);
   }
