@@ -1,0 +1,89 @@
+# Notifications
+
+Keepwatch can tell you when something needs you, so you don't have to keep the page open. It sends to
+[ntfy](https://ntfy.sh), a Discord channel or any webhook. Notifications are off by default.
+
+## What gets sent
+
+- **A new finding** at or above `min_severity`. Each finding is sent once. It is sent again only if its severity
+  rises (for example from `warn` to `crit`).
+- **An approval waiting**, when the assistant or a schedule asks to run something. Turn off with `approvals: false`.
+- **A resolved finding**, when one has been gone for 15 minutes. Off unless `resolved: true`.
+
+Each message has a short title, one to three evidence lines, and a link to the page when `server.public_url` is
+set. Sent ids are kept in `<data_dir>/notify.db`, so a restart does not send them again.
+
+Keepwatch never sends a message in demo mode. "Send test" there is simulated.
+
+## Quiet hours
+
+`quiet_hours: "22:00-07:00"` uses the lab timezone and may wrap midnight. During quiet hours only `crit` messages go
+out. Everything else is held and sent as one digest ("3 alerts during quiet hours") once quiet hours end.
+
+## Rate limit
+
+At most 10 messages go out in any 10 minutes. When more are waiting, the last free slot carries one summary
+("6 more alerts") instead. Messages that arrive while the window is full wait for room.
+
+## Setup
+
+```yaml
+notify:
+  enabled: true
+  min_severity: warn
+  quiet_hours: "22:00-07:00"
+  channels:
+    - { kind: ntfy, url: https://ntfy.example.test, topic: lab-alerts, token_file: ~/.config/keepwatch/ntfy-token }
+    - { kind: discord, webhook_file: ~/.config/keepwatch/discord-webhook }
+    - { kind: webhook, url: https://hooks.example.test/keepwatch, secret_file: ~/.config/keepwatch/webhook-key }
+```
+
+Secrets only come from files (mode 0600 is a good idea), never from the YAML or `env:`. Keepwatch reads them when it
+sends. The Settings page shows each channel's kind and host only, never a topic, token, path or webhook URL. Send
+errors are reduced to a short code (`HTTP 403`, `Timed out`, `Network error`) before they reach logs or the API.
+
+Restart Keepwatch after you edit the file, then use **Send test** on the Settings page.
+
+### ntfy
+
+Keepwatch publishes JSON to the server URL with the topic, title and evidence lines.
+
+| Severity | Priority | Tag |
+| --- | --- | --- |
+| `crit` | 5 (urgent) | `rotating_light` |
+| `warn` | 4 (high) | `warning` |
+| `info` | 3 (default) | `information_source` |
+
+Resolved messages use priority 3 and `white_check_mark`. Every message also has the `keepwatch` tag. With a link,
+tapping the notification opens the page. `token_file` is sent as `Authorization: Bearer <token>`.
+
+### Discord
+
+Create a webhook on the channel (Channel settings, Integrations, Webhooks) and put its full URL in `webhook_file`.
+Each message is one embed coloured by severity. Mentions are disabled.
+
+### Webhook
+
+Keepwatch POSTs JSON:
+
+```json
+{
+  "type": "finding",
+  "severity": "crit",
+  "title": "Disk 2 wearing out",
+  "basedOn": ["12 bad sectors"],
+  "link": "https://keepwatch.example.test/hosts/nas",
+  "at": "2026-12-11T12:00:00.000Z"
+}
+```
+
+`type` is `finding`, `resolved`, `approval`, `digest`, `summary` or `test`. `link` is `null` without
+`server.public_url`. With `secret_file`, the request has an `X-Keepwatch-Signature: sha256=<hex>` header: the
+HMAC-SHA256 of the raw body with the file's contents as the key. Check it before you trust the body.
+
+```ts
+const expected = `sha256=${createHmac('sha256', key).update(rawBody).digest('hex')}`;
+const ok = header.length === expected.length && timingSafeEqual(Buffer.from(header), Buffer.from(expected));
+```
+
+Each send times out after 10 seconds. Redirects are not followed.

@@ -151,6 +151,27 @@ Uptime checks. Every app URL is checked without extra config.
 | `actions.enabled` | bool | `false` | Allow Keepwatch to change the lab. Every run still needs your approval. |
 | `actions.plan_ttl` | duration | `30m` | How long a plan stays valid for approval. |
 
+## `notify`
+
+Off by default. See [notifications.md](notifications.md) for what gets sent and how each channel looks.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `notify.enabled` | bool | `false` | Send notifications. |
+| `notify.min_severity` | `info`, `warn` or `crit` | `warn` | Lowest finding severity that is sent. |
+| `notify.approvals` | bool | `true` | Tell you when an approval waits (assistant or schedule request). |
+| `notify.resolved` | bool | `false` | Also tell you when a finding clears. |
+| `notify.quiet_hours` | `HH:MM-HH:MM` | none | Lab time. Holds everything except `crit` and sends one digest afterwards. |
+| `notify.channels` | list | `[]` | Up to 10 channels, below. Secrets come from files only, never `env:`. |
+
+Channels:
+
+| `kind` | Keys | What |
+| --- | --- | --- |
+| `ntfy` | `url`, `topic`, `token_file`? | ntfy server URL and topic. Optional access token file. |
+| `discord` | `webhook_file` | File holding the full Discord webhook URL (it contains the token). |
+| `webhook` | `url`, `secret_file`? | Any HTTP or HTTPS endpoint. With a secret, each body is signed with HMAC-SHA256. |
+
 ## `apps`
 
 Apps for the launcher that discovery can't find. A list of:
