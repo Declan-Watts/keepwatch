@@ -154,7 +154,14 @@ export async function readRun(kind: LogKind, file: Found, now: Date): Promise<Ag
   };
 }
 
-async function runs(sources: { kind: LogKind; path: string }[], now: Date): Promise<AgentRun[]> {
+/** Finished sessions by path + mtime, so each log is read once rather than every interval. */
+type RunCache = Map<string, { mtime: number; run: AgentRun | null }>;
+
+async function runs(
+  sources: { kind: LogKind; path: string }[],
+  now: Date,
+  cache: RunCache = new Map(),
+): Promise<AgentRun[]> {
   const files = (
     await Promise.all(
       sources.map(async (source) =>
@@ -166,7 +173,17 @@ async function runs(sources: { kind: LogKind; path: string }[], now: Date): Prom
     .filter(({ file }) => now.getTime() - file.mtime <= MAX_AGE)
     .sort((a, b) => b.file.mtime - a.file.mtime)
     .slice(0, MAX_FILES);
-  const found = await Promise.all(files.map(({ kind, file }) => readRun(kind, file, now)));
+  const found = await Promise.all(
+    files.map(async ({ kind, file }) => {
+      const hit = cache.get(file.path);
+      if (hit?.mtime === file.mtime) return hit.run;
+      const run = await readRun(kind, file, now);
+      if (run?.status !== 'running') cache.set(file.path, { mtime: file.mtime, run });
+      return run;
+    }),
+  );
+  const seen = new Set(files.map(({ file }) => file.path));
+  for (const path of cache.keys()) if (!seen.has(path)) cache.delete(path);
   return found
     .filter((run): run is AgentRun => run !== null)
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
@@ -401,6 +418,7 @@ async function spawnText(argv: string[], signal: AbortSignal): Promise<string | 
 export function agentsCollector(config: AgentsConfig, deps: AgentsDeps = {}): Collector {
   const exec = deps.exec ?? spawnText;
   const unitDirs = deps.unitDirs ?? [join(homedir(), '.config/systemd/user')];
+  const cache: RunCache = new Map();
   return {
     id: 'agents',
     name: 'Agents',
@@ -423,7 +441,7 @@ export function agentsCollector(config: AgentsConfig, deps: AgentsDeps = {}): Co
         else if (source.kind === 'crontab') bots.push(...parseCrontab((await exec(['crontab', '-l'], signal)) ?? ''));
         else problems.push(`unknown source "${source.kind}"`);
       }
-      const list = await runs(logs, now);
+      const list = await runs(logs, now, cache);
       const found = await secrets(config.secret_dirs, unitDirs, now);
       return {
         agents: { runs: list, activity: activity(list, now), bots, secrets: found },

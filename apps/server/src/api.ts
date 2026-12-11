@@ -14,6 +14,7 @@ import { z } from 'zod';
 import metadata from '../package.json';
 import { ActionError } from './actions/engine';
 import {
+  bearerName,
   credentialHash,
   isCredential,
   isLoopback,
@@ -23,7 +24,6 @@ import {
   readPasswordHash,
   sessionCookie,
   sessionSeconds,
-  validBearer,
 } from './auth';
 import { appInput, appPatch } from './config';
 import { handleMcpHttp } from './mcp';
@@ -67,7 +67,7 @@ const wrongPassword = { error: 'Incorrect password' };
 
 type RequestEnv = {
   Bindings: { clientIp?: string };
-  Variables: { secure: boolean; clientIp: string; sessionHash?: string };
+  Variables: { secure: boolean; clientIp: string; sessionHash?: string; mcpClient?: string };
 };
 
 function hostname(url: URL) {
@@ -275,7 +275,14 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   });
   api.post('/api/backups/:id/cloud', (c) => c.json({ error: 'Cloud backup arrives once its backend is chosen' }, 501));
   api.get('/api/assistant', (c) => c.json(watch.assistant()));
-  api.patch('/api/assistant/tools/:name', (c) => c.json({ error: 'Tool switches are not built yet' }, 501));
+  api.patch('/api/assistant/tools/:name', async (c) => {
+    const body = z.object({ enabled: z.boolean() }).safeParse(await json(c.req.raw));
+    if (!body.success) return c.json(invalid, 400);
+    const tool = watch.assistantStore.setTool(c.req.param('name'), body.data.enabled, watch.demoSet());
+    if (!tool) return c.json(notFound, 404);
+    watch.changed('assistant');
+    return c.json(tool);
+  });
   api.get('/api/agents', (c) => c.json(watch.agents()));
   api.get('/api/logs', (c) => {
     const query = logsQuery.safeParse(c.req.query());
@@ -313,13 +320,21 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     if (!watch.config.mcp.enabled) return c.json(notFound, 404);
     if (!requestOrigin(c.req.raw, bindHost, c.env?.clientIp ?? '', configured))
       return c.json({ error: 'Request origin is not allowed' }, 403);
-    if (configured && !validBearer(watch.config.mcp.tokens_file, c.req.header('authorization'))) {
+    const client = configured ? bearerName(watch.config.mcp.tokens_file, c.req.header('authorization')) : undefined;
+    if (configured && !client) {
       c.header('WWW-Authenticate', 'Bearer');
       return c.json(unauthorized, 401);
     }
+    c.set('mcpClient', client);
     await next();
   });
-  api.all(watch.config.mcp.http_path, bodyLimit({ maxSize: 256 * 1024 }), (c) => handleMcpHttp(watch, c.req.raw));
+  api.all(watch.config.mcp.http_path, bodyLimit({ maxSize: 256 * 1024 }), (c) =>
+    handleMcpHttp(watch, c.req.raw, {
+      assistant: watch.assistantStore,
+      client: c.get('mcpClient') ?? 'http',
+      onCall: () => watch.changed('assistant'),
+    }),
+  );
   if (existsSync(join(dist, 'index.html'))) {
     api.get('*', serveStatic({ root: dist }));
     api.get('*', async (c) => {

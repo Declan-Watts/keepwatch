@@ -21,7 +21,7 @@ import type {
 } from '@keepwatch/shared';
 import { ActionEngine } from '../actions/engine';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
-import { assistantView } from '../assistant';
+import { Assistant } from '../assistant';
 import { agentsCollector } from '../collectors/agents';
 import { asusCollector } from '../collectors/asus';
 import { beszelCollector } from '../collectors/beszel';
@@ -131,6 +131,7 @@ export class Keepwatch {
   private lastMaintenance = -Infinity;
   private readonly logStore: LogStore;
   readonly actions: ActionEngine;
+  readonly assistantStore: Assistant;
 
   constructor(
     readonly config: Config,
@@ -145,8 +146,9 @@ export class Keepwatch {
       demoSet: () => this.set,
       details: () => this.snapshot.details,
       services: () => this.snapshot.services,
-      changed: () => this.emit({ type: 'snapshot', at: new Date().toISOString(), changed: ['actions'] }),
+      changed: () => this.changed('actions'),
     });
+    this.assistantStore = new Assistant(config, { dataDir, memory: option.memory });
     this.logStore = new LogStore(dataDir, option.memory);
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
@@ -209,6 +211,7 @@ export class Keepwatch {
     this.history.close();
     this.logStore.close();
     this.actions.close();
+    this.assistantStore.close();
   }
 
   read() {
@@ -250,7 +253,12 @@ export class Keepwatch {
   }
 
   assistant(): AssistantView {
-    return assistantView(this.config, this.set, this.actions.approvals());
+    return this.assistantStore.view(this.set, this.actions.approvals());
+  }
+
+  /** Tell SSE listeners an area changed outside the collector cycle (actions, assistant). */
+  changed(area: Extract<KeepwatchEvent, { type: 'snapshot' }>['changed'][number]) {
+    this.emit({ type: 'snapshot', at: new Date().toISOString(), changed: [area] });
   }
 
   /** Start an outside probe now. Demo mode reports success without doing anything. */

@@ -128,19 +128,24 @@ export function updateTokens(file: string, update: (tokens: Tokens) => Tokens) {
   }
 }
 
-export function validBearer(file: string | undefined, authorization: string | undefined) {
+/** The matching MCP token's name, or undefined. Compares against every token in constant time. */
+export function bearerName(file: string | undefined, authorization: string | undefined): string | undefined {
   const credential = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(authorization ?? '')?.[1];
-  if (!file || !credential) return false;
+  if (!file || !credential) return;
   try {
     const digest = Buffer.from(credentialHash(credential), 'hex');
-    let valid = false;
-    for (const { hash } of readTokens(file)) {
-      valid = timingSafeEqual(Buffer.from(hash, 'hex'), digest) || valid;
+    let match: string | undefined;
+    for (const { hash, name } of readTokens(file)) {
+      if (timingSafeEqual(Buffer.from(hash, 'hex'), digest)) match = name;
     }
-    return valid;
+    return match;
   } catch {
-    return false;
+    return;
   }
+}
+
+export function validBearer(file: string | undefined, authorization: string | undefined) {
+  return bearerName(file, authorization) !== undefined;
 }
 
 export function loginLimiter() {

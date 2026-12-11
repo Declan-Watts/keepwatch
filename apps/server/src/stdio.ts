@@ -1,8 +1,7 @@
-import { join } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { Assistant } from './assistant';
+import { ActionError } from './actions/engine';
 import { loadConfig } from './config';
-import { createMcp } from './mcp';
+import { createMcp, type McpLab } from './mcp';
 import { Keepwatch } from './store/snapshot';
 
 async function main() {
@@ -12,15 +11,27 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  // The store opens the same assistant.db as the web server (WAL), so switches and the call log are shared.
   const watch = new Keepwatch(config);
-  // Same assistant.db as the web server (WAL), so the owner's switches and the call log are shared.
-  const dataDir = config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir;
-  const assistant = new Assistant(config, { dataDir });
-  const server = createMcp(watch, { assistant, client: 'stdio' });
+  const assistant = watch.assistantStore;
+  // A run requested here would wait in this process, where the owner can't approve it: writes go over HTTP.
+  const lab: McpLab = {
+    read: watch.read.bind(watch),
+    host: watch.host.bind(watch),
+    metrics: watch.metrics.bind(watch),
+    actions: {
+      view: watch.actions.view.bind(watch.actions),
+      plan: watch.actions.plan.bind(watch.actions),
+      run: async () => {
+        throw new ActionError('Actions need the Keepwatch server: use its HTTP MCP endpoint', 409);
+      },
+    },
+  };
+  const server = createMcp(lab, { assistant, client: 'stdio' });
   const transport = new StdioServerTransport();
   let closing: Promise<void> | undefined;
   const close = () => {
-    closing ??= watch.close().finally(() => assistant.close());
+    closing ??= watch.close();
     return closing;
   };
   // Stdio uses stdout for MCP messages. Diagnostics always go to stderr.

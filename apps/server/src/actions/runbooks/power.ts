@@ -62,7 +62,7 @@ function planned(
   params: Params,
   meta: Pick<Runbook, 'risk' | 'snapshot'>,
   steps: ExecStep[],
-  extra: { estimate?: number; blockers?: string[]; result?: PlannedRunbook['result'] } = {},
+  extra: { estimate?: number; blockers?: string[]; result?: PlannedRunbook['result']; snapshot?: string } = {},
 ): PlannedRunbook {
   const blockers = extra.blockers?.length ? extra.blockers : undefined;
   return {
@@ -78,6 +78,7 @@ function planned(
     },
     steps: blockers ? [] : steps,
     result: extra.result,
+    snapshot: extra.snapshot,
   };
 }
 
@@ -295,7 +296,12 @@ const applyPending: RunbookImpl = {
       },
     ];
     const result = async () => `Applied ${changes} change${changes === 1 ? '' : 's'}`;
-    return planned('apply-pending', hostId, params, applyPendingMeta, steps, { estimate: 180, blockers, result });
+    return planned('apply-pending', hostId, params, applyPendingMeta, steps, {
+      estimate: 180,
+      blockers,
+      result,
+      snapshot: name,
+    });
   },
 };
 

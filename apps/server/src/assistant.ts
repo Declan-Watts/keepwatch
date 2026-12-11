@@ -232,9 +232,3 @@ export class Assistant {
     };
   }
 }
-
-/** Phase-3 bridge for the store until it holds an `Assistant` (see the PR's "Lead wiring"). */
-export function assistantView(config: Config, set: DemoSet, approvals: Approval[]): AssistantView {
-  if (config.mode === 'demo') return demoAssistant(set);
-  return { notes: [], clients: [], tools: [], calls: [], approvals };
-}

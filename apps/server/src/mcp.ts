@@ -17,6 +17,8 @@ export interface McpOptions {
   assistant?: Assistant;
   /** Bearer token label for HTTP, "stdio" for stdio. */
   client?: string;
+  /** Called after each logged call (the web refreshes its call log). */
+  onCall?: () => void;
 }
 
 const id = z.string().min(1).max(200);
@@ -84,6 +86,7 @@ export function createMcp(watch: McpLab, options: McpOptions = {}) {
         durationMs: performance.now() - started,
         result: !enabled ? 'denied' : outcome.isError ? 'error' : mcpTools[name] === 'write' ? 'waiting' : 'ok',
       });
+      if (assistant) options.onCall?.();
       return outcome;
     };
 

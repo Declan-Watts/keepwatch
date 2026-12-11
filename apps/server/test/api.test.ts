@@ -173,6 +173,16 @@ test('serves the phase 3–4 routes from fixtures in demo mode and refuses unbui
     );
     expect((await api.request('/api/actions/run', payload('POST', { planId: 'plan-x' }))).status).toBe(501);
     expect((await api.request('/api/actions/runs/missing')).status).toBe(404);
+
+    const [tool] = (await get(api, 'GET /api/assistant')).tools;
+    const patch = (name: string, data: unknown) =>
+      api.request(`/api/assistant/tools/${encodeURIComponent(name)}`, payload('PATCH', data));
+    const flipped = await patch(tool?.name ?? '', { enabled: !tool?.enabled });
+    expect(flipped.status).toBe(200);
+    expect(await flipped.json()).toMatchObject({ name: tool?.name, enabled: !tool?.enabled });
+    expect((await get(api, 'GET /api/assistant')).tools[0]?.enabled).toBe(!tool?.enabled);
+    expect((await patch('no.such.tool', { enabled: true })).status).toBe(404);
+    expect((await patch(tool?.name ?? '', { enabled: 'yes' })).status).toBe(400);
   } finally {
     await watch.close();
   }
