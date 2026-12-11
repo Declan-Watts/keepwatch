@@ -13,6 +13,7 @@ import type {
   RunbookId,
   SecretMeta,
 } from '@keepwatch/shared';
+import { backups } from './api';
 import { type DemoSet, demoLab } from './index';
 
 const DEMO_NOW = '2026-12-10T21:40:00+13:00';
@@ -93,6 +94,7 @@ export function actions(set: DemoSet = 'typical'): ActionsView {
         snapshot: r.steps.some((s) => /snapshot/i.test(s)),
       };
     });
+  runbooks.push(cloudRunbook(set));
   const runs: ActionRun[] = L.actionHistory.map((h, i) => {
     const id =
       Object.entries(IDS).find(([, v]) => L.runbooks.find((r) => r.name === h.name && IDS[r.id] === v))?.[1] ??
@@ -121,6 +123,91 @@ export function actions(set: DemoSet = 'typical'): ActionsView {
   };
 }
 
+/* ------------------------------------------------------------------------------------------- cloud backup */
+
+/** Demo cloud backup runner and remote (invented): rclone runs in a guest called `rclone`. */
+const CLOUD_RUNNER = 'rclone';
+const CLOUD_REMOTE = 'gdrive:keepwatch';
+const CLOUD_MODES = ['enable', 'disable', 'run-now'] as const;
+
+function cloudRunbook(set: DemoSet): Runbook {
+  return {
+    id: 'cloud-backup',
+    name: 'Cloud backup',
+    icon: ICONS['cloud-backup'],
+    why: 'Off-site copy via rclone',
+    risk: 'low',
+    targets: [CLOUD_RUNNER],
+    params: [
+      {
+        key: 'item',
+        label: 'Item',
+        kind: 'select',
+        required: true,
+        options: backups(set)
+          .items.filter((b) => b.cloudReady)
+          .map((b) => ({ value: b.id, label: b.name })),
+      },
+      {
+        key: 'mode',
+        label: 'Mode',
+        kind: 'select',
+        required: true,
+        default: 'run-now',
+        options: [
+          { value: 'enable', label: 'Turn on' },
+          { value: 'disable', label: 'Turn off' },
+          { value: 'run-now', label: 'Sync now' },
+        ],
+      },
+    ],
+    snapshot: false,
+  };
+}
+
+const cloudSync = (item: string) =>
+  `rclone sync /srv/backups/${item} ${CLOUD_REMOTE}/${item} --backup-dir ${CLOUD_REMOTE}/_removed/${item} --fast-list --transfers 4 --bwlimit 20M`;
+
+/** The demo `cloud-backup` plan: the real runbook's steps, an invented rclone command and dry run per mode. */
+function cloudPlan(hostId: string, set: DemoSet, params: ActionPlan['params']): ActionPlan {
+  const item = backups(set).items.find((b) => b.id === params.item);
+  const mode = CLOUD_MODES.find((m) => m === params.mode);
+  const base = {
+    id: `plan-cloud-backup-${hostId}`,
+    runbookId: 'cloud-backup' as const,
+    hostId,
+    params: { item: String(params.item ?? ''), mode: mode ?? '' },
+    risk: 'low' as const,
+    snapshot: false,
+    expiresAt: '2026-12-10T22:10:00+13:00',
+  };
+  const blocker =
+    hostId !== CLOUD_RUNNER
+      ? 'Not the cloud backup runner'
+      : !item?.cloudReady
+        ? 'Not a cloud backup item'
+        : !mode
+          ? 'Mode must be enable, disable or run-now'
+          : undefined;
+  if (blocker || !item || !mode) return { ...base, steps: [], blockers: [blocker ?? 'Not a cloud backup item'] };
+  if (mode === 'disable') return { ...base, steps: [{ label: 'Stop future syncs', where: 'keepwatch' }], estimate: 1 };
+  // First sync copies the whole item; later syncs a small delta.
+  const bytes = Math.round(mode === 'enable' ? (item.sizeBytes ?? 0) : (item.sizeBytes ?? 0) * 0.02);
+  const files = Math.max(1, Math.round(bytes / (mode === 'enable' ? 6e6 : 3e6)));
+  return {
+    ...base,
+    steps: [
+      ...(mode === 'enable' ? [{ label: 'Turn on daily sync', where: 'keepwatch' as const }] : []),
+      { label: 'Sync to cloud', where: 'guest', command: cloudSync(item.id) },
+    ],
+    dryRun: [
+      { label: 'To upload', count: files, bytes },
+      ...(mode === 'run-now' ? [{ label: 'Moved to _removed', count: 3 }] : []),
+    ],
+    estimate: Math.min(1800, 30 + Math.round(bytes / 5e6)),
+  };
+}
+
 /** What each demo step would run, shown in the plan preview (invented, never executed). */
 function demoCommand(label: string, vmid: number, kind: string): string | undefined {
   const pve = kind === 'lxc' ? 'pct' : 'qm';
@@ -145,8 +232,14 @@ function demoCommand(label: string, vmid: number, kind: string): string | undefi
   return commands[label];
 }
 
-/** A demo plan for any runbook (the free-space one carries the dry-run list). */
-export function plan(runbookId: RunbookId, hostId: string, set: DemoSet = 'typical'): ActionPlan {
+/** A demo plan for any runbook (free-space and cloud-backup carry a dry run; only cloud-backup reads params). */
+export function plan(
+  runbookId: RunbookId,
+  hostId: string,
+  set: DemoSet = 'typical',
+  params: ActionPlan['params'] = {},
+): ActionPlan {
+  if (runbookId === 'cloud-backup') return cloudPlan(hostId, set, params);
   const L = demoLab[set];
   const raw = L.runbooks.find((r) => IDS[r.id] === runbookId);
   const dry = (raw as { dry?: { what: string; n: number; gb: number }[] } | undefined)?.dry;
