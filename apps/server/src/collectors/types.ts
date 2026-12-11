@@ -1,4 +1,17 @@
-import type { App, AppSuggestion, BackupsView, HostDetail, Monitor, ServiceSummary } from '@keepwatch/shared';
+import type {
+  App,
+  AppSuggestion,
+  BackupsView,
+  FirewallRule,
+  HostDetail,
+  LogLine,
+  Monitor,
+  PortForward,
+  SecurityEvent,
+  ServiceSummary,
+  TopologyEdge,
+  TrafficView,
+} from '@keepwatch/shared';
 import type { CheckSample, MetricSample } from '../store/db';
 
 export interface Discovery extends AppSuggestion {
@@ -10,12 +23,29 @@ export interface CheckResult extends Monitor {
   certDays?: number;
 }
 
+/** Network facts a collector found. The network model (src/network.ts) merges every collector's part into NetworkView. */
+export interface NetworkPart {
+  forwards?: PortForward[];
+  firewall?: FirewallRule[];
+  /** Edges the collector can vouch for (e.g. reverse-proxy upstreams, NFS mounts). */
+  edges?: TopologyEdge[];
+  wan?: TrafficView['wan'];
+  talkers?: TrafficView['talkers'];
+  blocked?: TrafficView['blocked'];
+  events?: SecurityEvent[];
+  /** Outside probe results keyed by external port. */
+  probes?: Record<number, NonNullable<PortForward['probe']>>;
+}
+
 export interface Collection {
   hosts?: HostDetail[];
   services?: ServiceSummary[];
   suggestions?: Discovery[];
   checks?: CheckResult[];
   backups?: BackupsView;
+  network?: NetworkPart;
+  /** New log lines since the last run (the log store keeps history). */
+  logs?: LogLine[];
   metrics?: MetricSample[];
   hourly?: MetricSample[];
   checkSamples?: CheckSample[];

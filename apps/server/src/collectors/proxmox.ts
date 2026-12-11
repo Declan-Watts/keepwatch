@@ -12,7 +12,7 @@ import type { PveNode } from './proxmox-backups';
 import { type BackupLog, collectBackups } from './proxmox-backups';
 import { type Collector, CollectorError } from './types';
 
-type ProxmoxConfig = Extract<Config['collectors']['proxmox'], { enabled: true }>;
+export type ProxmoxConfig = Extract<Config['collectors']['proxmox'], { enabled: true }>;
 type GuestKind = 'qemu' | 'lxc';
 export type PveGet = <T>(path: string, schema: z.ZodType<T>) => Promise<T>;
 

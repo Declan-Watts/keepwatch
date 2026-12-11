@@ -30,6 +30,13 @@ import type { Keepwatch } from './store/snapshot';
 
 const devOrigins = ['http://localhost:8763', 'http://127.0.0.1:8763', 'http://[::1]:8763'];
 const demoInput = z.object({ set: z.enum(['typical', 'incident']) });
+const logsQuery = z.object({
+  q: z.string().max(200).optional(),
+  host: z.string().max(200).optional(),
+  level: z.enum(['info', 'warn', 'error']).optional(),
+  before: z.iso.datetime().optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+});
 const loginInput = z.object({ password: z.string().min(1).max(maxPasswordLength) });
 const webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url));
 const authority = /^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::\d+)?$/i;
@@ -191,6 +198,13 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   api.get('/api/backups', (c) => c.json(watch.read().backups));
   api.get('/api/findings', (c) => c.json(watch.read().findings));
   api.get('/api/collectors', (c) => c.json(watch.read().collectors));
+  api.get('/api/network', (c) => c.json(watch.network()));
+  api.post('/api/network/probe', (c) => c.json({ started: watch.probeNow() }));
+  api.get('/api/logs', (c) => {
+    const query = logsQuery.safeParse(c.req.query());
+    if (!query.success) return c.json(invalid, 400);
+    return c.json(watch.logs(query.data));
+  });
   api.get('/api/events', (c) => {
     c.header('X-Accel-Buffering', 'no');
     const hash = c.get('sessionHash');

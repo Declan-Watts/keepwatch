@@ -69,9 +69,19 @@ const ssh = z.object({
   paths: z.array(z.string().regex(/^\/[^\0\r\n]*$/)).min(1),
 });
 
-const proxmoxSettings = { interval: duration.prefault('30s'), insecure_tls: z.boolean().default(false) };
+const proxmoxSettings = {
+  interval: duration.prefault('30s'),
+  insecure_tls: z.boolean().default(false),
+  /** Phase 2: read firewall rules (Builder C flips the default to true when built). */
+  firewall: z.boolean().default(false),
+  /** Phase 2: read node syslog + task log into Logs (Builder D flips the default to true when built). */
+  logs: z.boolean().default(false),
+};
 const beszelSettings = { interval: duration.prefault('60s') };
 const nginxSettings = { interval: duration.prefault('10m') };
+const synologySettings = { interval: duration.prefault('5m'), insecure_tls: z.boolean().default(false) };
+const asusSettings = { interval: duration.prefault('10m'), insecure_tls: z.boolean().default(false) };
+const probeSettings = { interval: duration.prefault('1h') };
 const bindHost = z.string().refine((value) => isIP(value) !== 0 || /^[a-z0-9][a-z0-9.-]*$/i.test(value));
 const configSchema = z.object({
   mode: z.enum(['demo', 'live']).default('demo'),
@@ -129,6 +139,47 @@ const configSchema = z.object({
             .object({ ...nginxSettings, enabled: z.literal(true), conf_dir: path.optional(), ssh: ssh.optional() })
             .refine(({ conf_dir, ssh }) => Boolean(conf_dir) !== Boolean(ssh)),
           z.object({ ...nginxSettings, enabled: z.literal(false), conf_dir: path.optional(), ssh: ssh.optional() }),
+        ])
+        .prefault({ enabled: false }),
+      synology: z
+        .discriminatedUnion('enabled', [
+          z.object({ ...synologySettings, enabled: z.literal(true), url: sourceUrl, credentials_file: secretRef }),
+          z.object({
+            ...synologySettings,
+            enabled: z.literal(false),
+            url: sourceUrl.optional(),
+            credentials_file: secretRef.optional(),
+          }),
+        ])
+        .prefault({ enabled: false }),
+      asus: z
+        .discriminatedUnion('enabled', [
+          z.object({
+            ...asusSettings,
+            enabled: z.literal(true),
+            url: sourceUrl,
+            credentials_file: secretRef,
+            /** Read UPnP mappings over the LAN (UPnP IGD, no login) as a fallback. */
+            upnp: z.boolean().default(true),
+          }),
+          z.object({
+            ...asusSettings,
+            enabled: z.literal(false),
+            url: sourceUrl.optional(),
+            credentials_file: secretRef.optional(),
+            upnp: z.boolean().default(true),
+          }),
+        ])
+        .prefault({ enabled: false }),
+      probe: z
+        .discriminatedUnion('enabled', [
+          z.object({ ...probeSettings, enabled: z.literal(true), url: sourceUrl, secret_file: secretRef }),
+          z.object({
+            ...probeSettings,
+            enabled: z.literal(false),
+            url: sourceUrl.optional(),
+            secret_file: secretRef.optional(),
+          }),
         ])
         .prefault({ enabled: false }),
       checks: z

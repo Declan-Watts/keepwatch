@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { DemoSet } from '@keepwatch/fixtures';
+import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
   ApiRoutes,
   App,
@@ -9,22 +10,32 @@ import type {
   HostDetail,
   HostSummary,
   KeepwatchEvent,
+  LogsQuery,
+  LogsView,
   Monitor,
+  NetworkView,
   Series,
 } from '@keepwatch/shared';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
+import { asusCollector } from '../collectors/asus';
 import { beszelCollector } from '../collectors/beszel';
 import { checksCollector } from '../collectors/checks';
 import { demoSnapshot } from '../collectors/demo';
 import { nginxCollector } from '../collectors/nginx';
+import { probeCollector } from '../collectors/probe';
 import { proxmoxCollector } from '../collectors/proxmox';
+import { proxmoxFirewallCollector } from '../collectors/proxmox-firewall';
+import { proxmoxLogsCollector } from '../collectors/proxmox-logs';
 import { Scheduler } from '../collectors/scheduler';
+import { synologyCollector } from '../collectors/synology';
 import type { Collection, Collector } from '../collectors/types';
 import type { AppInput, AppPatch, Config } from '../config';
+import { buildNetworkView } from '../network';
 import { linearDrift, ruleFindings } from '../rules';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
 import { mergeLiveHosts, uniqueHost } from './live-hosts';
+import { LogStore } from './logs';
 
 type EventAreas = Extract<KeepwatchEvent, { type: 'snapshot' }>['changed'];
 const eventAreas: EventAreas = ['hosts', 'services', 'apps', 'monitors', 'backups', 'findings', 'collectors'];
@@ -102,6 +113,7 @@ export class Keepwatch {
   private snapshot: Snapshot;
   private set: DemoSet = 'typical';
   private lastMaintenance = -Infinity;
+  private readonly logStore: LogStore;
 
   constructor(
     readonly config: Config,
@@ -112,19 +124,35 @@ export class Keepwatch {
       option.memory,
     );
     this.sessions = this.history;
+    this.logStore = new LogStore(
+      config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir,
+      option.memory,
+    );
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
     if (config.mode === 'live') {
-      const { proxmox, beszel, nginx, checks } = config.collectors;
-      if (proxmox.enabled) enabled.push(proxmoxCollector(proxmox, config.lab.timezone));
+      const { proxmox, beszel, nginx, checks, synology, asus, probe } = config.collectors;
+      if (proxmox.enabled) {
+        enabled.push(proxmoxCollector(proxmox, config.lab.timezone));
+        if (proxmox.firewall) enabled.push(proxmoxFirewallCollector(proxmox));
+        if (proxmox.logs) enabled.push(proxmoxLogsCollector(proxmox));
+      }
       if (beszel.enabled) enabled.push(beszelCollector(beszel));
       if (nginx.enabled) enabled.push(nginxCollector(nginx));
       if (checks.enabled) enabled.push(checksCollector(checks, config.lab.timezone));
+      if (synology.enabled) enabled.push(synologyCollector(synology));
+      if (asus.enabled) enabled.push(asusCollector(asus));
+      if (probe.enabled) enabled.push(probeCollector(probe));
       for (const [id, name, source] of [
         ['proxmox', 'Proxmox', proxmox],
+        ['proxmox-firewall', 'Proxmox firewall', { ...proxmox, enabled: proxmox.enabled && proxmox.firewall }],
+        ['proxmox-logs', 'Proxmox logs', { ...proxmox, enabled: proxmox.enabled && proxmox.logs }],
         ['beszel', 'Beszel', beszel],
         ['nginx', 'nginx', nginx],
         ['checks', 'Uptime checks', checks],
+        ['synology', 'Synology DSM', synology],
+        ['asus', 'ASUS router', asus],
+        ['probe', 'Outside probe', probe],
       ] as const) {
         this.statuses.set(id, {
           id,
@@ -153,6 +181,7 @@ export class Keepwatch {
     await this.scheduler.stop();
     this.listeners.clear();
     this.history.close();
+    this.logStore.close();
   }
 
   read() {
@@ -161,6 +190,29 @@ export class Keepwatch {
 
   host(id: string) {
     return this.snapshot.details.find((host) => host.id === id);
+  }
+
+  network(): NetworkView {
+    if (this.config.mode === 'demo') return demoNetwork(this.set);
+    const parts = [...this.collection.values()].flatMap((part) => (part.network ? [part.network] : []));
+    const probeStatus = this.statuses.get('probe');
+    return buildNetworkView({
+      hosts: this.snapshot.details,
+      services: this.snapshot.services,
+      parts,
+      probe: { lastRunAt: probeStatus?.lastRunAt, running: this.scheduler.isRunning('probe') },
+    });
+  }
+
+  logs(query: LogsQuery): LogsView {
+    if (this.config.mode === 'demo') return demoLogs(this.set, query);
+    return this.logStore.query(query);
+  }
+
+  /** Start an outside probe now. Demo mode reports success without doing anything. */
+  probeNow() {
+    if (this.config.mode === 'demo') return true;
+    return this.scheduler.runNow('probe');
   }
 
   subscribe(listener: (event: KeepwatchEvent) => void) {
@@ -255,7 +307,8 @@ export class Keepwatch {
     const now = new Date();
     this.history.recordRun(status, epoch(now));
     if (part) {
-      const { metrics, hourly, checkSamples, ...current } = part;
+      const { metrics, hourly, checkSamples, logs, ...current } = part;
+      if (logs?.length) this.logStore.add(logs, now.getTime());
       const previous = this.collection.get(status.id);
       const merged = { ...previous, ...current };
       const allMetrics = [...(metrics ?? [])];
@@ -325,11 +378,14 @@ export class Keepwatch {
 
     const at = epoch(now);
     const parts = [...this.collection.values()];
-    const {
-      hosts: sources,
-      guestIds,
-      metricIds,
-    } = mergeLiveHosts(this.collection.get('proxmox')?.hosts ?? [], this.collection.get('beszel')?.hosts ?? []);
+    const merged = mergeLiveHosts(
+      this.collection.get('proxmox')?.hosts ?? [],
+      this.collection.get('beszel')?.hosts ?? [],
+    );
+    const { guestIds, metricIds } = merged;
+    // NAS and router hosts come from their own collectors; Proxmox/Beszel hosts win on id clashes.
+    const extraHosts = ['synology', 'asus'].flatMap((id) => this.collection.get(id)?.hosts ?? []);
+    const sources = [...merged.hosts, ...extraHosts.filter((h) => !merged.hosts.some((m) => m.id === h.id))];
     const canonicalHost = (hostId: string | undefined) => (hostId ? (guestIds.get(hostId) ?? hostId) : undefined);
     const services = parts
       .flatMap((part) => part.services ?? [])
@@ -337,7 +393,17 @@ export class Keepwatch {
         ...service,
         hostId: guestIds.get(service.hostId) ?? service.hostId,
       }));
-    const backups = this.collection.get('proxmox')?.backups ?? emptyBackup;
+    const backupParts = ['proxmox', 'synology'].flatMap((id) => {
+      const part = this.collection.get(id)?.backups;
+      return part ? [part] : [];
+    });
+    const backups: BackupsView = backupParts.length
+      ? {
+          items: backupParts.flatMap((b) => b.items),
+          jobs: backupParts.flatMap((b) => b.jobs),
+          destinations: backupParts.flatMap((b) => b.destinations),
+        }
+      : emptyBackup;
     const checks = this.collection.get('checks')?.checks ?? [];
     const apps = mergeApps(this.configured, [], this.history, checks).map((app) => ({
       ...app,

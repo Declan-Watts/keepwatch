@@ -28,10 +28,29 @@ export class Scheduler {
     await Promise.allSettled(this.running.values());
   }
 
+  /** Run a collector now (e.g. "Run probe"). Returns false when it isn't registered or the scheduler is stopped. */
+  runNow(id: string) {
+    const collector = this.collectors.find((c) => c.id === id);
+    if (!collector || !this.started || this.controller.signal.aborted) return false;
+    if (this.running.has(id)) return true;
+    const run = this.run(collector);
+    this.running.set(id, run);
+    void run.finally(() => this.running.delete(id));
+    return true;
+  }
+
+  isRunning(id: string) {
+    return this.running.has(id);
+  }
+
   private schedule(collector: Collector, delay: number) {
     if (this.controller.signal.aborted) return;
     const timer = setTimeout(async () => {
       this.timers.delete(timer);
+      if (this.running.has(collector.id)) {
+        this.schedule(collector, collector.intervalSeconds * 1000);
+        return;
+      }
       const run = this.run(collector);
       this.running.set(collector.id, run);
       try {
