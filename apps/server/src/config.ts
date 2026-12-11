@@ -78,7 +78,11 @@ const proxmoxSettings = {
   logs: z.boolean().default(false),
 };
 const beszelSettings = { interval: duration.prefault('60s') };
-const nginxSettings = { interval: duration.prefault('10m') };
+const nginxSettings = {
+  interval: duration.prefault('10m'),
+  /** Host id, name or IP of the machine running nginx, for the network map (defaults to ssh.host). */
+  host: z.string().min(1).optional(),
+};
 const synologySettings = { interval: duration.prefault('5m'), insecure_tls: z.boolean().default(false) };
 const asusSettings = { interval: duration.prefault('10m'), insecure_tls: z.boolean().default(false) };
 const probeSettings = { interval: duration.prefault('1h') };
