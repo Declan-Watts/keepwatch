@@ -1,0 +1,200 @@
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
+import { parse } from 'yaml';
+import { z } from 'zod';
+
+const units: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
+const duration = z.string().transform((value, ctx) => {
+  const match = /^(\d+(?:\.\d+)?)\s*([smhd])$/.exec(value);
+  const seconds = match ? Number(match[1]) * (units[match[2] ?? ''] ?? 0) : 0;
+  if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 86400) {
+    ctx.addIssue({ code: 'custom', message: 'Expected a duration between 1s and 1d' });
+    return z.NEVER;
+  }
+  return seconds;
+});
+
+export function expandHome(path: string) {
+  return path === '~' || path.startsWith('~/') ? resolve(homedir(), path.slice(2)) : path;
+}
+
+const path = z.string().min(1).transform(expandHome);
+const secretRef = z
+  .string()
+  .min(1)
+  .refine((value) => !value.startsWith('env:') || /^env:[A-Za-z_][A-Za-z0-9_]*$/.test(value));
+export const httpUrl = z.url({ protocol: /^https?$/ }).refine((value) => {
+  const url = URL.parse(value);
+  return Boolean(url && !url.username && !url.password);
+});
+const sourceUrl = httpUrl.refine((value) => {
+  const url = URL.parse(value);
+  return Boolean(url && !url.search && !url.hash);
+});
+const auth = z.enum(['login', 'public', 'none', 'whitelist', 'unknown']);
+const appFields = z.object({
+  name: z.string().trim().min(1).max(120),
+  group: z.string().trim().min(1).max(120),
+  icon: z.string().min(1).max(120).optional(),
+  tint: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .optional(),
+  urls: z.array(z.object({ kind: z.enum(['lan', 'tailnet', 'public']), url: httpUrl })).max(30),
+  hostId: z.string().min(1).optional(),
+  port: z.number().int().min(1).max(65535).optional(),
+  auth: auth.default('unknown'),
+  pinned: z.boolean().default(false),
+  note: z.string().max(2000).optional(),
+});
+
+export const appInput = appFields.extend({
+  group: appFields.shape.group.default('Ungrouped'),
+  urls: appFields.shape.urls.default([]),
+});
+export const appPatch = appFields
+  .pick({ name: true, group: true, urls: true })
+  .extend({ pinned: z.boolean() })
+  .partial();
+
+const ssh = z.object({
+  host: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.:-]*$/),
+  user: z
+    .string()
+    .regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)
+    .optional(),
+  // Remote globbing is limited to directory entries; literal paths are shell-quoted.
+  paths: z.array(z.string().regex(/^\/[^\0\r\n]*$/)).min(1),
+});
+
+const proxmoxSettings = { interval: duration.prefault('30s'), insecure_tls: z.boolean().default(false) };
+const beszelSettings = { interval: duration.prefault('60s') };
+const nginxSettings = { interval: duration.prefault('10m') };
+const configSchema = z.object({
+  mode: z.enum(['demo', 'live']).default('demo'),
+  server: z
+    .object({
+      port: z.number().int().min(1).max(65535).default(8762),
+      data_dir: path.prefault('./data'),
+    })
+    .prefault({}),
+  lab: z
+    .object({
+      name: z.string().min(1).default('Home lab'),
+      timezone: z
+        .string()
+        .refine((value) => {
+          try {
+            new Intl.DateTimeFormat('en', { timeZone: value });
+            return true;
+          } catch {
+            return false;
+          }
+        })
+        .default('UTC'),
+    })
+    .prefault({}),
+  collectors: z
+    .object({
+      proxmox: z
+        .discriminatedUnion('enabled', [
+          z.object({ ...proxmoxSettings, enabled: z.literal(true), url: sourceUrl, token_file: secretRef }),
+          z.object({
+            ...proxmoxSettings,
+            enabled: z.literal(false),
+            url: sourceUrl.optional(),
+            token_file: secretRef.optional(),
+          }),
+        ])
+        .prefault({ enabled: false }),
+      beszel: z
+        .discriminatedUnion('enabled', [
+          z.object({ ...beszelSettings, enabled: z.literal(true), url: sourceUrl, credentials_file: secretRef }),
+          z.object({
+            ...beszelSettings,
+            enabled: z.literal(false),
+            url: sourceUrl.optional(),
+            credentials_file: secretRef.optional(),
+          }),
+        ])
+        .prefault({ enabled: false }),
+      nginx: z
+        .discriminatedUnion('enabled', [
+          z
+            .object({ ...nginxSettings, enabled: z.literal(true), conf_dir: path.optional(), ssh: ssh.optional() })
+            .refine(({ conf_dir, ssh }) => Boolean(conf_dir) !== Boolean(ssh)),
+          z.object({ ...nginxSettings, enabled: z.literal(false), conf_dir: path.optional(), ssh: ssh.optional() }),
+        ])
+        .prefault({ enabled: false }),
+      checks: z
+        .object({
+          enabled: z.boolean().default(true),
+          interval: duration.prefault('60s'),
+          extra: z
+            .array(
+              z.object({
+                name: z.string().min(1),
+                kind: z.enum(['http', 'tcp', 'ping']),
+                target: z.string().trim().min(1),
+                hostId: z.string().min(1).optional(),
+              }),
+            )
+            .default([]),
+        })
+        .prefault({}),
+    })
+    .prefault({}),
+  apps: z.array(appInput).default([]),
+  mcp: z
+    .object({
+      enabled: z.boolean().default(true),
+      http_path: z
+        .string()
+        .regex(/^\/(?:[\w-]+\/)*[\w-]+$/)
+        .refine((value) => value !== '/api' && !value.startsWith('/api/'))
+        .default('/mcp'),
+    })
+    .prefault({}),
+});
+
+export type Config = z.infer<typeof configSchema>;
+export type AppInput = z.infer<typeof appInput>;
+export type AppPatch = z.infer<typeof appPatch>;
+
+export function parseConfig(source: string): Config {
+  let value: unknown;
+  try {
+    value = parse(source);
+  } catch {
+    throw new Error('Invalid Keepwatch YAML');
+  }
+  const config = configSchema.safeParse(value ?? {});
+  if (!config.success) {
+    throw new Error(
+      `Invalid Keepwatch config at ${config.error.issues.map((issue) => issue.path.join('.') || 'root').join(', ')}`,
+    );
+  }
+  return config.data;
+}
+
+export async function loadConfig(file = process.env.KEEPWATCH_CONFIG ?? './keepwatch.yaml'): Promise<Config> {
+  let source: string;
+  try {
+    source = await readFile(expandHome(file), 'utf8');
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return parseConfig('');
+    throw new Error('Cannot read Keepwatch config');
+  }
+  return parseConfig(source);
+}
+
+export async function readSecret(ref: string): Promise<string> {
+  try {
+    const value = ref.startsWith('env:') ? process.env[ref.slice(4)] : await readFile(expandHome(ref), 'utf8');
+    if (value?.trim()) return value.trim();
+  } catch {
+    throw new Error('Cannot read collector secret');
+  }
+  throw new Error('Collector secret is empty or missing');
+}
