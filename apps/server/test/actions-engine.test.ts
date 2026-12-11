@@ -1,6 +1,11 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { HostDetail, LogLine, RunbookId } from '@keepwatch/shared';
 import { ActionEngine, ActionError, redact } from '../src/actions/engine';
+import { show } from '../src/actions/runbooks/disk';
+import { ActionStore } from '../src/actions/store';
 import {
   type ExecStep,
   type GuestExec,
@@ -16,12 +21,21 @@ const hosts: HostDetail[] = [
   { id: 'pve:lxc:702', name: 'beta', kind: 'lxc', status: 'ok', parentId: 'pve:node:orbit', vmid: 702 },
 ];
 
-function fakeProxmox(calls: string[], tasks: { ok: boolean }): ProxmoxWriter {
+interface Tasks {
+  ok: boolean;
+  /** What Proxmox reports as the guest's live power state. */
+  running: boolean;
+  /** Holds snapshot deletes until it resolves. */
+  hold?: Promise<void>;
+}
+
+function fakeProxmox(calls: string[], tasks: Tasks): ProxmoxWriter {
   const task = (what: string) => async () => {
     calls.push(what);
     return 'UPID:orbit:fake';
   };
   return {
+    isRunning: async () => tasks.running,
     start: task('start'),
     shutdown: task('shutdown'),
     stop: task('stop'),
@@ -34,6 +48,7 @@ function fakeProxmox(calls: string[], tasks: { ok: boolean }): ProxmoxWriter {
       return 'UPID:orbit:fake';
     },
     deleteSnapshot: async (_t, name) => {
+      await tasks.hold;
       calls.push(`delete ${name}`);
       return 'UPID:orbit:fake';
     },
@@ -49,7 +64,17 @@ function fakeProxmox(calls: string[], tasks: { ok: boolean }): ProxmoxWriter {
 
 const guest: GuestExec = { available: async () => false, run: () => Promise.reject(new Error('no exec')) };
 
-function setup(options: { enabled?: boolean; mode?: 'live' | 'demo'; id?: RunbookId; drainMs?: number } = {}) {
+function setup(
+  options: {
+    enabled?: boolean;
+    mode?: 'live' | 'demo';
+    id?: RunbookId;
+    drainMs?: number;
+    /** A real database file (shared between engines) instead of memory. */
+    dataDir?: string;
+    passive?: boolean;
+  } = {},
+) {
   const id = options.id ?? 'grow-disk';
   const config = parseConfig(`
     mode: ${options.mode ?? 'live'}
@@ -58,7 +83,7 @@ function setup(options: { enabled?: boolean; mode?: 'live' | 'demo'; id?: Runboo
       plan_ttl: 30m
   `);
   const calls: string[] = [];
-  const tasks = { ok: true };
+  const tasks: Tasks = { ok: true, running: true };
   const audited: LogLine[] = [];
   let changed = 0;
   const clock = { now: new Date('2026-12-11T09:00:00Z') };
@@ -87,8 +112,8 @@ function setup(options: { enabled?: boolean; mode?: 'live' | 'demo'; id?: Runboo
   const engine = new ActionEngine(
     config,
     {
-      dataDir: '/nonexistent',
-      memory: true,
+      dataDir: options.dataDir ?? '/nonexistent',
+      memory: !options.dataDir,
       demoSet: () => 'typical',
       details: () => hosts,
       services: () => [],
@@ -104,6 +129,7 @@ function setup(options: { enabled?: boolean; mode?: 'live' | 'demo'; id?: Runboo
       now: () => clock.now,
       demoStepMs: 5,
       drainMs: options.drainMs,
+      passive: options.passive,
     },
   );
   /** The owner's own plan, as `POST /api/actions/plan` makes it. */
@@ -529,5 +555,136 @@ test('plans keep the runbook’s cleaned params, not the raw input', async () =>
     'owner',
   );
   expect(planned.params).toEqual({ size: 1000 });
+  await engine.close();
+});
+
+test('redaction never hides what runs, and quoting never splits a secret out of view', () => {
+  // Values stop at shell operators, so the rest of the command stays visible.
+  expect(redact('TOKEN=fake;echo ok')).toBe('TOKEN=•••;echo ok');
+  expect(redact('TOKEN=fake&&rm -rf /tmp/x|tee y>z')).toBe('TOKEN=•••&&rm -rf /tmp/x|tee y>z');
+  expect(redact('TOKEN=fake`id` PASSWORD=x$(id)')).toBe('TOKEN=•••`id` PASSWORD=•••$(id)');
+  expect(redact('TOKEN="$(cat /etc/hostname)"')).toBe('TOKEN="$(cat /etc/hostname)"');
+  // JSON-style keys in output.
+  expect(redact('{"password": "x1", "token":"y2"}')).toBe('{"password": •••, "token":•••}');
+  // Each argv element is redacted before display quoting.
+  expect(show(['curl', '-u', 'password=a b'])).toBe("curl -u 'password=•••'");
+  expect(show(['env', "TOKEN='a b'", 'run'])).toBe("env 'TOKEN=•••' run");
+  expect(show(['sh', '-c', 'TOKEN=fake;echo ok'])).toBe("sh -c 'TOKEN=•••;echo ok'");
+});
+
+test('hosts are released when saving the run fails at start or at the end', async () => {
+  const { engine, calls, runbook, plan } = setup();
+  runbook.steps = () => [step('A', calls)];
+  const save = ActionStore.prototype.saveRun;
+  const spy = spyOn(ActionStore.prototype, 'saveRun');
+  try {
+    spy.mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    await expect(engine.run((await plan()).id)).rejects.toThrow('disk full');
+    spy.mockImplementation(function (this: ActionStore, run) {
+      if (run.status === 'done') throw new Error('disk full');
+      save.call(this, run);
+    });
+    expect((await engine.run((await plan()).id)).status).toBe('running');
+    await engine.idle();
+  } finally {
+    spy.mockRestore();
+  }
+  // Both failures released alpha: a new run starts.
+  expect((await engine.run((await plan()).id)).status).toBe('running');
+  await engine.idle();
+  await engine.close();
+});
+
+test('a passive engine (stdio) reads and plans but never recovers, sweeps or acts', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'kw-actions-'));
+  try {
+    const server = setup({ dataDir });
+    const slow = gate();
+    server.runbook.steps = () => [step('Slow', server.calls, { wait: slow.promise })];
+    const running = await server.engine.run((await server.plan()).id);
+    await server.engine.run((await server.plan('pve:lxc:702')).id, 'assistant', 'Desk client');
+
+    const stdio = setup({ dataDir, passive: true });
+    // Opening it didn't mark the server's run interrupted or expire its approval.
+    expect(stdio.engine.get(running.id)?.status).toBe('running');
+    const approval = stdio.engine.approvals().find((a) => a.status === 'pending');
+    expect(approval).toBeDefined();
+    expect(stdio.engine.view().runs.length).toBe(2);
+    const planned = await stdio.plan();
+    expect(await status(stdio.engine.run(planned.id))).toBe(409);
+    expect(await status(stdio.engine.decide(approval?.id ?? '', 'approve'))).toBe(409);
+    expect(await status(stdio.engine.cancel(running.id))).toBe(409);
+    expect(await status(stdio.engine.rollback(running.id))).toBe(409);
+    stdio.clock.now = new Date('2026-12-20T10:00:00Z');
+    expect(await stdio.engine.sweep()).toBe(0);
+    expect(stdio.calls).toEqual([]);
+    await stdio.engine.close();
+
+    slow.open();
+    await server.engine.idle();
+    await server.engine.close();
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('manual rollback restarts only if Proxmox says the guest is running right now', async () => {
+  const { engine, calls, runbook, plan, tasks } = setup();
+  runbook.steps = () => [snapshotStep()];
+  const run = await engine.run((await plan()).id);
+  await engine.idle();
+  // The collector still says alpha is "ok", but it was shut down since.
+  tasks.running = false;
+  await engine.rollback(run.id);
+  await engine.idle();
+  expect(engine.get(run.id)?.status).toBe('rolled-back');
+  expect(calls).toEqual(['snapshot kw-test', 'rollback kw-test']);
+  await engine.close();
+});
+
+test('shutdown waits for a sweep in flight before closing the database', async () => {
+  const { engine, runbook, plan, clock, tasks, audited } = setup();
+  runbook.steps = () => [snapshotStep()];
+  await engine.run((await plan()).id);
+  await engine.idle();
+  clock.now = new Date('2026-12-14T10:00:00Z');
+  const hold = gate();
+  tasks.hold = hold.promise;
+  const sweeping = engine.sweep();
+  const closing = engine.close();
+  // No new sweep once closing.
+  clock.now = new Date('2026-12-15T10:00:00Z');
+  expect(await engine.sweep()).toBe(0);
+  hold.open();
+  await closing;
+  expect(await sweeping).toBe(1);
+  // The delete was recorded before the store closed.
+  expect(audited.at(-1)?.message).toBe('Snapshot kw-test on alpha: deleted after 3 days');
+});
+
+test('the sweep never deletes a snapshot still offered for rollback', async () => {
+  const { engine, calls, runbook, plan, clock } = setup();
+  // The run takes its snapshot at 09:00 and finishes two hours later.
+  runbook.steps = () => [
+    snapshotStep(),
+    {
+      label: 'Slow step',
+      where: 'guest',
+      async run() {
+        clock.now = new Date('2026-12-11T11:00:00Z');
+      },
+    },
+  ];
+  const run = await engine.run((await plan()).id);
+  await engine.idle();
+  expect(engine.get(run.id)?.rollback?.until).toBe('2026-12-14T11:00:00.000Z');
+  // Three days after the snapshot, but still inside the rollback window.
+  clock.now = new Date('2026-12-14T10:00:00Z');
+  expect(await engine.sweep()).toBe(0);
+  expect(calls).not.toContain('delete kw-test');
+  expect((await engine.rollback(run.id)).status).toBe('running');
+  await engine.idle();
   await engine.close();
 });

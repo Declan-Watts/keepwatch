@@ -89,6 +89,34 @@ test('run is bounded: killed at the deadline it times out; still running after t
   expect(polls).toBeGreaterThanOrEqual(exitedAfter);
 });
 
+test('a lost exec reply is an unknown state; a 4xx means the command never started', async () => {
+  let stopped = false;
+  const reply = (post: () => Response) =>
+    fake((method, path) => {
+      if (method === 'POST') return post();
+      if (path.endsWith('/status/current')) return Response.json({ data: { status: stopped ? 'stopped' : 'running' } });
+      return Response.json({ data: { exited: 0 } });
+    });
+  const lost = reply(() => {
+    throw new Error('connection reset');
+  });
+  const error = await lost.exec.run(vm, ['apt-get', 'upgrade'], 1000).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(UnknownStateError);
+  // Settles once Proxmox shows the guest stopped (nothing can still run).
+  stopped = true;
+  await (error as UnknownStateError).settled;
+  expect(lost.calls).toContain('GET /nodes/orbit/qemu/701/status/current');
+
+  stopped = false;
+  const busy = reply(() => new Response('proxy error', { status: 502 }));
+  expect(await busy.exec.run(vm, ['true'], 1000).catch((e: unknown) => e)).toBeInstanceOf(UnknownStateError);
+
+  const refused = reply(() => new Response('no such agent', { status: 400 }));
+  const plain = await refused.exec.run(vm, ['true'], 1000).catch((e: unknown) => e);
+  expect(plain).toBeInstanceOf(Error);
+  expect(plain).not.toBeInstanceOf(UnknownStateError);
+});
+
 test('output keeps the last 200 lines', () => {
   const text = Array.from({ length: 500 }, (_, i) => `line ${i}`).join('\n');
   const kept = lastLines(text).split('\n');

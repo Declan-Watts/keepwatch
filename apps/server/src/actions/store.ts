@@ -119,6 +119,12 @@ export class ActionStore {
     this.db.query('INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?)').run(row.hostId, row.name, row.expiresAt);
   }
 
+  /** Only for snapshots already recorded: the owner's manual snapshots are never added here. */
+  setSnapshotExpiry(hostId: string, name: string, expiresAt: string) {
+    if (this.closed) return;
+    this.db.query('UPDATE snapshots SET expires_at = ? WHERE host_id = ? AND name = ?').run(expiresAt, hostId, name);
+  }
+
   expiredSnapshots(now: string): SnapshotRow[] {
     if (this.closed) return [];
     return this.db

@@ -28,6 +28,7 @@ export const NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 const PATH = /^\/[\w./-]+$/;
 const IMAGE_ID = /^(?:sha256:)?[a-f0-9]{12,64}$/;
 const REF = /^[\w./:@-]+$/;
+const CONTAINER_ID = /^[a-f0-9]{12,64}$/;
 
 /** How long to wait before checking containers are still up. Tests shorten it. */
 export const waits = { restartMs: 5_000, healthMs: 30_000 };
@@ -168,11 +169,40 @@ export function imageTags(text: string | undefined) {
   return images.length ? images : undefined;
 }
 
-/** Image ids compare without the `sha256:` prefix; compose may print them short. */
-const sameImage = (a: string, b: string) => {
-  const [x, y] = [a, b].map((id) => id.replace(/^sha256:/, ''));
-  return !!x && !!y && (x.startsWith(y) || y.startsWith(x));
-};
+/** One line per container: compose service, full image ID, running. */
+export const SERVICE_FORMAT = '{{index .Config.Labels "com.docker.compose.service"}} {{.Image}} {{.State.Running}}';
+const FULL_ID = /^sha256:[a-f0-9]{64}$/;
+
+export interface ServiceState {
+  image: string;
+  running: number;
+}
+
+/**
+ * `docker inspect --format SERVICE_FORMAT` → service → image ID + running replicas. Undefined when a line is odd or a
+ * service's containers use different images, so nothing is recorded that couldn't be proved later.
+ */
+export function serviceStates(text: string | undefined) {
+  const states = new Map<string, ServiceState>();
+  for (const line of (text ?? '').split('\n').filter((l) => l.trim())) {
+    const [service, image, running, ...rest] = line.trim().split(' ');
+    if (!service || !NAME.test(service) || !image || !FULL_ID.test(image) || rest.length) return undefined;
+    if (running !== 'true' && running !== 'false') return undefined;
+    const state = states.get(service) ?? { image, running: 0 };
+    if (state.image !== image) return undefined;
+    state.running += running === 'true' ? 1 : 0;
+    states.set(service, state);
+  }
+  return states.size ? states : undefined;
+}
+
+/** Every recorded service has the same running replicas, each on the recorded image. */
+export function sameServices(before: Map<string, ServiceState>, after: Map<string, ServiceState> | undefined) {
+  return [...before].every(([service, old]) => {
+    const now = after?.get(service);
+    return now?.image === old.image && now.running === old.running;
+  });
+}
 
 /** Names of containers in the project that aren't running. */
 export function notRunning(text: string | undefined) {
@@ -211,7 +241,18 @@ export const updateContainers: RunbookImpl = {
     // Undo uses only the images already on the guest: never pull or build on the way back.
     const restore = [...up, '--pull', 'never', '--no-build'];
     const ps = [...compose, 'ps', '-a', '--format', 'json'];
+    const ids = [...compose, 'ps', '-a', '-q'];
+    /** The project's containers → service states, read with `docker inspect`. */
+    const services = async (run: ActionContext) => {
+      const found = (await exec(run, target, ids, 60_000)).split('\n').map((id) => id.trim());
+      const containers = found.filter((id) => CONTAINER_ID.test(id));
+      if (!containers.length || containers.length !== found.filter(Boolean).length) return undefined;
+      return serviceStates(
+        await exec(run, target, ['docker', 'inspect', '--format', SERVICE_FORMAT, ...containers], 60_000),
+      );
+    };
     let recorded: { id: string; ref: string }[] = [];
+    let before = new Map<string, ServiceState>();
     const steps: ExecStep[] = [
       {
         label: 'Record current images',
@@ -219,18 +260,18 @@ export const updateContainers: RunbookImpl = {
         command: show(images),
         run: async (run) => {
           const found = imageTags(await exec(run, target, images, 60_000));
-          if (!found) throw new Error('Cannot record every image');
+          const states = await services(run);
+          if (!found || !states) throw new Error('Cannot record every image');
           recorded = found;
+          before = states;
           run.log(`${recorded.length} images recorded`);
         },
         // Undone last, so any later failure re-tags the old images and brings the project back up on them.
         undo: async (run) => {
           for (const image of recorded) await exec(run, target, ['docker', 'tag', image.id, image.ref], 60_000);
           await exec(run, target, restore, 5 * 60_000);
-          const now = imageTags(await exec(run, target, images, 60_000)) ?? [];
-          const wrong = now.filter((image) => !recorded.some((old) => sameImage(old.id, image.id)));
-          if (!now.length || wrong.length)
-            throw new Error(`Not on the old images: ${wrong.map((i) => i.ref).join(', ')}`);
+          // Proved, not assumed: every service runs as many replicas as before, each on its recorded image.
+          if (!sameServices(before, await services(run))) throw new Error('Rollback did not restore every service');
         },
       },
       guestStep(target, 'Pull new images', [...compose, 'pull'], 15 * 60_000),

@@ -23,7 +23,8 @@ import type {
 } from '@keepwatch/shared';
 import type { Config } from '../config';
 import { createGuestExec } from './guest-exec';
-import { createProxmoxWriter, isRunning, refusingWriter, rollbackTo, sleep } from './proxmox-writer';
+import { createProxmoxWriter, refusingWriter, rollbackTo, sleep } from './proxmox-writer';
+import { redact } from './redact';
 import { runbooks as allRunbooks } from './runbooks';
 import { ActionStore } from './store';
 import {
@@ -38,6 +39,7 @@ import {
   UnknownStateError,
 } from './types';
 
+export { redact } from './redact';
 export { ActionError } from './types';
 
 export interface PlanInput {
@@ -68,8 +70,13 @@ export interface EngineOptions {
   now?: () => Date;
   /** Demo: how long each simulated step takes. */
   demoStepMs?: number;
-  /** Shutdown: how long `close()` waits for running undo. */
+  /** Shutdown: how long `close()` waits for running undo and the sweep. */
   drainMs?: number;
+  /**
+   * Another process (stdio MCP) that shares the database: it reads, plans and lists approvals but never acts, so it
+   * doesn't recover (mark the server's runs interrupted), sweep, run, decide, roll back or cancel.
+   */
+  passive?: boolean;
 }
 
 interface Planned {
@@ -98,11 +105,6 @@ const RECENT_RUNS = 50;
 const AUDIT_LINES = 200;
 const DRAIN_MS = 60_000;
 
-const SECRET =
-  /(password|passwd|secret|token|api[_-]?key|authorization)(\s*[=:]\s*)(?!Bearer\s)("[^"]*"|'[^']*'|[^\s'"]+)/gi;
-const BEARER = /\bBearer\s+[^\s"']+/gi;
-/** Hide obvious credentials (`TOKEN=…`, `password: …`, `Bearer …`) before anything is stored, shown or logged. */
-export const redact = (text: string) => text.replace(BEARER, 'Bearer •••').replace(SECRET, '$1$2•••');
 const redactParams = (params: ActionPlan['params']): ActionPlan['params'] =>
   Object.fromEntries(
     Object.entries(params).map(([key, value]) => [
@@ -135,6 +137,8 @@ export class ActionEngine {
   private readonly demoApprovals = new Map<DemoSet, Approval[]>();
   private readonly audit: LogLine[] = [];
   private readonly sweepTimer?: ReturnType<typeof setInterval>;
+  private readonly passive: boolean;
+  private sweeping?: Promise<number>;
   private lastSweep = Number.NEGATIVE_INFINITY;
   private lastPing = 0;
   private closed = false;
@@ -155,6 +159,8 @@ export class ActionEngine {
     this.proxmox =
       options.proxmox ?? (pve.enabled ? createProxmoxWriter(pve) : refusingWriter('Proxmox is not configured'));
     this.guest = options.guest ?? (pve.enabled ? createGuestExec(pve) : noGuest);
+    this.passive = options.passive ?? false;
+    if (this.passive) return;
     this.store.recover(this.iso());
     if (!this.demo && config.actions.enabled) {
       this.sweepTimer = setInterval(() => void this.sweep(), SWEEP_MS);
@@ -264,6 +270,7 @@ export class ActionEngine {
 
   /** Owner runs start at once; assistant/schedule runs wait as an Approval (status awaiting-approval). */
   async run(planId: string, requestedBy: ActionRun['requestedBy'] = 'owner', client?: string): Promise<ActionRun> {
+    this.mustAct();
     this.mustBeEnabled();
     const planned = this.plans.get(planId);
     if (!planned) throw new ActionError('Plan not found', 404);
@@ -311,6 +318,7 @@ export class ActionEngine {
   }
 
   async decide(approvalId: string, decision: 'approve' | 'deny'): Promise<Approval> {
+    this.mustAct();
     this.expireApprovals();
     const fixture = this.demo ? this.fixtureApprovals().find((a) => a.id === approvalId) : undefined;
     const approval = fixture ?? this.store.approval(approvalId);
@@ -346,6 +354,7 @@ export class ActionEngine {
   }
 
   async cancel(runId: string): Promise<ActionRun> {
+    this.mustAct();
     const active = this.active.get(runId);
     if (active) {
       if (!active.controller.signal.aborted) {
@@ -369,6 +378,7 @@ export class ActionEngine {
 
   /** Roll a finished run back to the `kw-` snapshot it took, while the rollback window is open. */
   async rollback(runId: string): Promise<ActionRun> {
+    this.mustAct();
     this.mustBeEnabled();
     const run = this.get(runId);
     if (!run) throw new ActionError('Run not found', 404);
@@ -386,8 +396,8 @@ export class ActionEngine {
       label: 'Roll back to snapshot',
       where: 'hypervisor',
       run: async (ctx) => {
-        // A disk-only rollback leaves the guest stopped: bring it back if it was running.
-        const wasRunning = ctx.hosts().some((h) => h.id === run.hostId && isRunning(h));
+        // A disk-only rollback leaves the guest stopped: bring it back if Proxmox says it is running right now.
+        const wasRunning = await ctx.proxmox.isRunning(target);
         await rollbackTo(ctx.proxmox, target, snapshot, wasRunning);
         ctx.log(wasRunning ? `Rolled back to ${snapshot} and started` : `Rolled back to ${snapshot}`);
       },
@@ -406,11 +416,22 @@ export class ActionEngine {
     return structuredClone(next);
   }
 
-  /** Delete `kw-` snapshots older than three days. Runs at most hourly. */
-  async sweep(): Promise<number> {
+  /** Delete expired `kw-` snapshots (three days, or the rollback window). Runs at most hourly. */
+  sweep(): Promise<number> {
     const now = this.now().getTime();
-    if (this.demo || !this.config.actions.enabled || now - this.lastSweep < SWEEP_MS) return 0;
+    const off = this.passive || this.demo || !this.config.actions.enabled || this.closing || this.sweeping;
+    if (off || now - this.lastSweep < SWEEP_MS) return Promise.resolve(0);
     this.lastSweep = now;
+    // Tracked so shutdown waits for it before closing the database.
+    this.sweeping = this.sweepNow(now)
+      .catch(() => 0)
+      .finally(() => {
+        this.sweeping = undefined;
+      });
+    return this.sweeping;
+  }
+
+  private async sweepNow(now: number) {
     let deleted = 0;
     for (const row of this.store.expiredSnapshots(new Date(now).toISOString())) {
       const target = this.target(row.hostId);
@@ -438,13 +459,17 @@ export class ActionEngine {
     while (this.active.size) await Promise.all([...this.active.values()].map((a) => a.done));
   }
 
-  /** Stop accepting runs, cancel running ones and wait (bounded) for their undo before closing the database. */
+  /**
+   * Stop accepting runs and sweeps, cancel running ones and wait (bounded) for their undo and any sweep in flight
+   * before closing the database.
+   */
   close(): Promise<void> {
     this.closing ??= (async () => {
       if (this.sweepTimer) clearInterval(this.sweepTimer);
       for (const active of this.active.values()) active.controller.abort();
       let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([this.idle(), new Promise<void>((resolve) => (timer = setTimeout(resolve, this.drainMs)))]);
+      const drained = Promise.all([this.idle(), this.sweeping]);
+      await Promise.race([drained, new Promise<void>((resolve) => (timer = setTimeout(resolve, this.drainMs)))]);
       clearTimeout(timer);
       this.closed = true;
       this.store.close();
@@ -463,11 +488,21 @@ export class ActionEngine {
     options: { from?: number; rollback?: boolean } = {},
   ) {
     for (const host of hosts) this.busy.add(host);
+    const release = () => {
+      for (const host of hosts) this.busy.delete(host);
+    };
     const controller = new AbortController();
     const active: Active = { run, controller, done: Promise.resolve() };
     this.active.set(run.id, active);
     run.startedAt ??= this.iso();
-    this.change(run, why);
+    try {
+      this.change(run, why);
+    } catch (error) {
+      // Nothing ran: give the hosts back.
+      this.active.delete(run.id);
+      release();
+      throw error;
+    }
     const holds: Holds = [];
     active.done = this.execute(run, planned, controller.signal, holds, options)
       .catch(() => {
@@ -475,14 +510,16 @@ export class ActionEngine {
         run.finishedAt = this.iso();
       })
       .finally(() => {
-        this.active.delete(run.id);
-        if (!this.closed) this.change(run);
-        // A guest command in an unknown state keeps its hosts locked until it has really finished.
-        const release = () => {
-          for (const host of hosts) this.busy.delete(host);
-        };
-        if (holds.length) void Promise.allSettled(holds).then(release);
-        else release();
+        try {
+          this.active.delete(run.id);
+          if (!this.closed) this.change(run);
+        } catch {
+          // The final save failed; the hosts are still released below.
+        } finally {
+          // A guest command in an unknown state keeps its hosts locked until it has really finished.
+          if (holds.length) void Promise.allSettled(holds).then(release);
+          else release();
+        }
       });
   }
 
@@ -532,12 +569,12 @@ export class ActionEngine {
       run.result = rollback
         ? `Rolled back to ${run.rollback?.snapshot ?? 'snapshot'}`
         : await planned.result?.(ctx).catch(() => undefined);
-      if (!rollback && run.rollback?.snapshot) {
-        run.rollback = {
-          available: true,
-          snapshot: run.rollback.snapshot,
-          until: new Date(this.now().getTime() + SNAPSHOT_KEEP_MS).toISOString(),
-        };
+      const snapshot = run.rollback?.snapshot;
+      if (!rollback && snapshot) {
+        const until = new Date(this.now().getTime() + SNAPSHOT_KEEP_MS).toISOString();
+        run.rollback = { available: true, snapshot, until };
+        // The sweep keeps the snapshot as long as it is offered for rollback.
+        this.store.setSnapshotExpiry(run.hostId, snapshot, until);
       }
     } else if (holds.length) {
       // Undoing on top of a command that may still be running would make things worse: stop and tell the owner.
@@ -592,6 +629,7 @@ export class ActionEngine {
     const base = this.proxmox;
     const taking = new Map<string, { hostId: string; name: string }>();
     return {
+      isRunning: (t) => base.isRunning(t),
       start: (t) => base.start(t),
       shutdown: (t, seconds) => base.shutdown(t, seconds),
       stop: (t) => base.stop(t),
@@ -653,6 +691,11 @@ export class ActionEngine {
     return { node, kind: match[1] === 'lxc' ? 'lxc' : 'qemu', vmid: Number(match[2]), hostId, name: host.name };
   }
 
+  /** Only the server's engine acts; a passive one (stdio MCP) only reads and plans. */
+  private mustAct() {
+    if (this.passive) throw new ActionError('Actions run in the Keepwatch server', 409);
+  }
+
   private mustBeEnabled() {
     if (!this.demo && !this.config.actions.enabled) {
       throw new ActionError('Actions are off: set actions.enabled in config', 403);
@@ -667,6 +710,8 @@ export class ActionEngine {
   }
 
   private expireApprovals() {
+    // Expiring writes to the shared database: leave it to the server.
+    if (this.passive) return;
     const now = this.now().getTime();
     for (const approval of this.store.approvals(500)) {
       if (approval.status !== 'pending' || Date.parse(approval.expiresAt) > now) continue;

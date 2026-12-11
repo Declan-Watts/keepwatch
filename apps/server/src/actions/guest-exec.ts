@@ -3,11 +3,14 @@
  * so containers report unavailable. Argv only, never a shell string. Owner: Builder G.
  *
  * Every command runs under `timeout -k 10 <secs>s` so the guest itself kills it at the deadline. If it still hasn't
- * exited after a grace period, the step fails with UnknownStateError and we keep watching it in the background.
+ * exited after a grace period, the step fails with UnknownStateError and we keep watching it in the background. The
+ * same when the `agent/exec` request gets no definite answer (network error, timeout, 5xx): the command may be
+ * running. A 4xx means it never started.
  */
 import { z } from 'zod';
-import type { Fetch } from '../collectors/http';
+import { type Fetch, SourceHttpError } from '../collectors/http';
 import type { ProxmoxConfig } from '../collectors/proxmox';
+import { CollectorError } from '../collectors/types';
 import { guestPath, type PveOptions, type PveRequest, pveRequest, sleep } from './proxmox-writer';
 import { type GuestExec, type GuestTarget, UnknownStateError } from './types';
 
@@ -59,7 +62,19 @@ export function guestExecFrom(request: PveRequest, options: GuestExecOptions = {
       const path = `${guestPath(target)}/agent`;
       const seconds = Math.max(1, Math.ceil(Math.min(timeoutMs, MAX_TIMEOUT_MS) / 1000));
       const command = ['timeout', '-k', '10', `${seconds}s`, ...argv];
-      const { pid } = await request('POST', `${path}/exec`, z.object({ pid: z.number().int() }), { command });
+      const started = await request('POST', `${path}/exec`, z.object({ pid: z.number().int() }), { command }).catch(
+        (error: unknown) => {
+          if (!(error instanceof CollectorError) || (error instanceof SourceHttpError && error.code < 500)) throw error;
+          // No pid to poll: settled once Proxmox shows the guest stopped, or at the cap.
+          const stopped = () =>
+            request('GET', `${guestPath(target)}/status/current`, z.object({ status: z.string() })).then(
+              (current) => current.status !== 'running' || undefined,
+              () => undefined,
+            );
+          throw new UnknownStateError(settled(stopped, pollMs, settleMs));
+        },
+      );
+      const { pid } = started;
       /** The exit status once the guest reports it; undefined while running or when a poll fails. */
       const poll = () =>
         request('GET', `${path}/exec-status?pid=${pid}`, execStatus).then(

@@ -8,6 +8,7 @@ import {
   notRunning,
   restartContainer,
   runCommand,
+  SERVICE_FORMAT,
   updateContainers,
   waits,
 } from '../src/actions/runbooks/containers';
@@ -103,8 +104,15 @@ describe('update-containers', () => {
     });
     f.replies.set('docker tag sha256:aaaaaaaaaaaa1111 example/app:latest', {});
     f.replies.set('docker tag bbbbbbbbbbbb2222 example/db:16', {});
+    // The running services before the pull: two app replicas and one db, by full image ID.
+    f.replies.set(`${base} ps -a -q`, { stdout: 'c0ffee000001\nc0ffee000002\nc0ffee000003\n' });
+    f.replies.set(inspect, { stdout: services });
     return f;
   };
+  const inspect = `docker inspect --format ${SERVICE_FORMAT} c0ffee000001 c0ffee000002 c0ffee000003`;
+  const app = `sha256:${'a'.repeat(64)}`;
+  const db = `sha256:${'b'.repeat(64)}`;
+  const services = `app ${app} true\napp ${app} true\ndb ${db} true\n`;
 
   test('parsers', () => {
     expect(composeFiles(ls, 'media')).toEqual(['/srv/media/compose.yml', '/srv/media/compose.override.yml']);
@@ -141,21 +149,30 @@ describe('update-containers', () => {
     const f = setup(false);
     const planned = await updateContainers.plan(f.ctx, 'pve:qemu:101', { project: 'media' });
     expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: false, error: 'Not running: media-db-1' });
-    // Back on the recorded images without pulling or building, then checked.
-    expect(f.execs.slice(-4)).toEqual([
+    // Back on the recorded images without pulling or building, then every service checked.
+    expect(f.execs.slice(-5)).toEqual([
       '101: docker tag sha256:aaaaaaaaaaaa1111 example/app:latest',
       '101: docker tag bbbbbbbbbbbb2222 example/db:16',
       `101: ${base} up -d --pull never --no-build`,
-      `101: ${base} images --format json`,
+      `101: ${base} ps -a -q`,
+      `101: ${inspect}`,
     ]);
   });
 
-  test('undo fails when the containers are not back on the recorded images', async () => {
-    const f = setup(false);
-    const newer = images.replace('bbbbbbbbbbbb2222', 'dddddddddddd4444');
-    f.replies.set(`${base} images --format json`, (count) => ({ stdout: count === 1 ? images : newer }));
-    const planned = await updateContainers.plan(f.ctx, 'pve:qemu:101', { project: 'media' });
-    await expect(runSteps(f.ctx, planned.steps)).rejects.toThrow('Not on the old images: example/db:16');
+  test('undo proves the old state: same running replicas per service, each on the recorded image ID', async () => {
+    // One app replica didn't come back, though `compose images` would still list the old image.
+    const fewer = setup(false);
+    fewer.replies.set(inspect, (count) => ({ stdout: count === 1 ? services : services.replace(/true\n/, 'false\n') }));
+    const planned = await updateContainers.plan(fewer.ctx, 'pve:qemu:101', { project: 'media' });
+    await expect(runSteps(fewer.ctx, planned.steps)).rejects.toThrow('Rollback did not restore every service');
+
+    // db came back on another image.
+    const other = setup(false);
+    other.replies.set(inspect, (count) => ({
+      stdout: count === 1 ? services : services.replace(db, `sha256:${'d'.repeat(64)}`),
+    }));
+    const again = await updateContainers.plan(other.ctx, 'pve:qemu:101', { project: 'media' });
+    await expect(runSteps(other.ctx, again.steps)).rejects.toThrow('Rollback did not restore every service');
   });
 
   test('unknown project is a blocker; invalid names are refused', async () => {

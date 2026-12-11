@@ -5,7 +5,6 @@
  * Refuses: shrinking disks, snapshots without the `kw-` prefix, config keys outside the hardware allow-list.
  */
 import { randomBytes } from 'node:crypto';
-import type { HostDetail } from '@keepwatch/shared';
 import { z } from 'zod';
 import { type Fetch, sourceJson } from '../collectors/http';
 import type { ProxmoxConfig } from '../collectors/proxmox';
@@ -38,9 +37,6 @@ export function snapshotName(now: Date, suffix = randomBytes(2).toString('hex'))
   const iso = now.toISOString();
   return `kw-${iso.slice(0, 10).replaceAll('-', '')}-${iso.slice(11, 19).replaceAll(':', '')}-${suffix}`;
 }
-
-/** Collector status that means the guest is up. */
-export const isRunning = (host: HostDetail) => host.status === 'ok' || host.status === 'warn' || host.status === 'crit';
 
 /**
  * Roll back to a `kw-` snapshot. Keepwatch snapshots are disk-only, so the guest is stopped afterwards: start it again
@@ -137,6 +133,10 @@ export function createProxmoxWriter(
   };
 
   const writer: ProxmoxWriter = {
+    async isRunning(target) {
+      const current = await request('GET', `${guestPath(target)}/status/current`, z.object({ status: z.string() }));
+      return current.status === 'running';
+    },
     start: (target) => status(target, 'start'),
     shutdown(target, timeoutSeconds) {
       if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 3600) {
@@ -214,6 +214,7 @@ export function createProxmoxWriter(
 export function refusingWriter(reason: string): ProxmoxWriter {
   const no = () => Promise.reject(new Error(reason));
   return {
+    isRunning: no,
     start: no,
     shutdown: no,
     stop: no,

@@ -30,6 +30,8 @@ export interface Fake {
   /** Scripted replies by exact argv (joined by spaces); a function sees how often it was called. */
   replies: Map<string, Reply | ((count: number) => Reply)>;
   agentOff: Set<number>;
+  /** Guests Proxmox reports as stopped right now (whatever the collector says). */
+  stopped: Set<number>;
   failTasks: Set<string>;
   abort: AbortController;
 }
@@ -41,6 +43,7 @@ export function fake(hosts: HostDetail[], services: ServiceSummary[] = []): Fake
   const replies = new Map<string, Reply | ((count: number) => Reply)>();
   const counts = new Map<string, number>();
   const agentOff = new Set<number>();
+  const stopped = new Set<number>();
   const failTasks = new Set<string>();
   const abort = new AbortController();
   const upid = (what: string, target: GuestTarget) => {
@@ -48,6 +51,7 @@ export function fake(hosts: HostDetail[], services: ServiceSummary[] = []): Fake
     return `UPID:${what}:${target.vmid}`;
   };
   const proxmox: ProxmoxWriter = {
+    isRunning: async (t) => !stopped.has(t.vmid),
     start: async (t) => upid('start', t),
     shutdown: async (t) => upid('shutdown', t),
     stop: async (t) => upid('stop', t),
@@ -94,7 +98,7 @@ export function fake(hosts: HostDetail[], services: ServiceSummary[] = []): Fake
     signal: abort.signal,
     log: (line) => logs.push(line),
   };
-  return { ctx, writes, execs, logs, replies, agentOff, failTasks, abort };
+  return { ctx, writes, execs, logs, replies, agentOff, stopped, failTasks, abort };
 }
 
 /** Run steps the way the engine will: in order, undo finished steps in reverse when one fails. */

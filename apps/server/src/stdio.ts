@@ -12,7 +12,8 @@ async function main() {
     return;
   }
   // The store opens the same assistant.db as the web server (WAL), so switches and the call log are shared.
-  const watch = new Keepwatch(config);
+  // Passive actions: only the server's engine recovers, sweeps and runs; this one reads and plans.
+  const watch = new Keepwatch(config, { actionsPassive: true });
   const assistant = watch.assistantStore;
   // A run requested here would wait in this process, where the owner can't approve it: writes go over HTTP.
   const lab: McpLab = {

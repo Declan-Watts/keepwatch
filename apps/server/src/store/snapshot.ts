@@ -135,21 +135,26 @@ export class Keepwatch {
 
   constructor(
     readonly config: Config,
-    option: { memory?: boolean } = {},
+    /** `actionsPassive`: another process (stdio MCP) that reads and plans actions but never runs them. */
+    option: { memory?: boolean; actionsPassive?: boolean } = {},
   ) {
     const dataDir = config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir;
     this.history = new History(dataDir, option.memory);
     this.sessions = this.history;
     this.logStore = new LogStore(dataDir, option.memory);
-    this.actions = new ActionEngine(config, {
-      dataDir,
-      memory: option.memory,
-      demoSet: () => this.set,
-      details: () => this.snapshot.details,
-      services: () => this.snapshot.services,
-      changed: () => this.changed('actions'),
-      audit: (line) => this.logStore.add([line]),
-    });
+    this.actions = new ActionEngine(
+      config,
+      {
+        dataDir,
+        memory: option.memory,
+        demoSet: () => this.set,
+        details: () => this.snapshot.details,
+        services: () => this.snapshot.services,
+        changed: () => this.changed('actions'),
+        audit: (line) => this.logStore.add([line]),
+      },
+      { passive: option.actionsPassive },
+    );
     this.assistantStore = new Assistant(config, { dataDir, memory: option.memory });
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];

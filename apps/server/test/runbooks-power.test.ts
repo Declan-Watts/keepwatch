@@ -65,6 +65,7 @@ function fakeCtx(fail: string[] = []) {
     return `UPID:${what}`;
   };
   const proxmox: ProxmoxWriter = {
+    isRunning: async () => true,
     start: (t) => task(`start ${t.vmid}`)(),
     shutdown: (t, s) => task(`shutdown ${t.vmid} ${s}`)(),
     stop: (t) => task(`stop ${t.vmid}`)(),

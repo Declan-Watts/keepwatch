@@ -35,8 +35,13 @@ export interface GuestTarget {
   name: string;
 }
 
-/** The only Proxmox writes Keepwatch can make. Owner: Builder G (actions/proxmox-writer.ts). Each returns a task UPID. */
+/**
+ * The only Proxmox writes Keepwatch can make (plus `isRunning`, a read). Owner: Builder G (actions/proxmox-writer.ts).
+ * Writes return a task UPID.
+ */
 export interface ProxmoxWriter {
+  /** Live power state from Proxmox (`status/current`), read right before a rollback decides whether to restart. */
+  isRunning(target: GuestTarget): Promise<boolean>;
   start(target: GuestTarget): Promise<string>;
   shutdown(target: GuestTarget, timeoutSeconds: number): Promise<string>;
   stop(target: GuestTarget): Promise<string>;

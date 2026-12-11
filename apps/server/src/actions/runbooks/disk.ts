@@ -6,7 +6,8 @@
  */
 import type { ActionPlan, HostDetail, PlanStep, Runbook } from '@keepwatch/shared';
 import { z } from 'zod';
-import { isRunning, rollbackTo, snapshotName } from '../proxmox-writer';
+import { rollbackTo, snapshotName } from '../proxmox-writer';
+import { redactArg } from '../redact';
 import {
   type ActionContext,
   ActionError,
@@ -47,9 +48,17 @@ export function vmTarget(ctx: DescribeCtx, hostId: string): GuestTarget {
   return target;
 }
 
-/** Human-readable argv for the plan preview (POSIX quoting, display only: we never run this string). */
+/**
+ * Human-readable argv for the plan preview (POSIX quoting, display only: we never run this string). Each element is
+ * redacted before quoting, so quoting can't split a secret out of view.
+ */
 export function show(argv: string[]) {
-  return argv.map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`)).join(' ');
+  return argv
+    .map((raw, index) => {
+      const arg = redactArg(raw, argv[index - 1] === '-c');
+      return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
+    })
+    .join(' ');
 }
 
 const lines = (text: string) => text.split('\n').filter((line) => line.trim() !== '');
@@ -134,6 +143,7 @@ const findmntJson = z.object({ filesystems: z.array(z.object({ source: z.string(
 
 export const LSBLK = ['lsblk', '-J', '-b', '-o', 'NAME,PATH,TYPE,SIZE,SERIAL'];
 export const FINDMNT = ['findmnt', '-J', '-o', 'SOURCE,FSTYPE', '/'];
+export const BY_ID = ['find', '/dev/disk/by-id', '-maxdepth', '1', '-type', 'l', '-printf', '%f %l\\n'];
 const DEVICE = /^\/dev\/[\w./-]+$/;
 
 function json(text: string | undefined) {
@@ -159,32 +169,49 @@ function chainTo(devices: BlockDevice[], source: string): BlockDevice[] | undefi
   return undefined;
 }
 
+const DRIVE = /(?:^|[-_])drive-((?:scsi|virtio|sata|ide)\d{1,2})$/;
+
 /**
- * The Proxmox disk key ("scsi0") for a guest disk. QEMU disks from Proxmox carry their key in the serial
- * (`drive-scsi0`); use it when present. Otherwise guess from the name (vdX → virtioN, sdX → scsiN), but only when no
- * other disk has the same size: the resize then refuses unless Proxmox's disk is exactly that size.
+ * The Proxmox disk key ("scsi0") for a guest disk, only from a verified identity: QEMU disks from Proxmox carry their
+ * key in the serial (`drive-scsi0`) and in a `/dev/disk/by-id/*drive-scsi0` link. Never guessed from name or size.
  */
-function proxmoxDisk(disk: BlockDevice, all: BlockDevice[]) {
-  const serial = /(?:^|[-_])drive-((?:scsi|virtio|sata|ide)\d{1,2})$/.exec(disk.serial ?? '')?.[1];
+function proxmoxDisk(disk: BlockDevice, links: Map<string, string>) {
+  const serial = DRIVE.exec(disk.serial ?? '')?.[1];
   if (serial) return serial;
-  const twins = all.filter(
-    (other) => other !== disk && other.type === 'disk' && Number(other.size) === Number(disk.size),
+  const keys = new Set(
+    [...links].flatMap(([link, device]) => (device === disk.name ? (DRIVE.exec(link)?.[1] ?? []) : [])),
   );
-  const match = /^(vd|sd)([a-z])$/.exec(disk.name);
-  if (twins.length || !match?.[1] || !match[2]) return undefined;
-  return `${match[1] === 'vd' ? 'virtio' : 'scsi'}${match[2].charCodeAt(0) - 97}`;
+  return keys.size === 1 ? [...keys][0] : undefined;
+}
+
+/** `find /dev/disk/by-id -printf '%f %l\n'` → link name → device name ("scsi-0QEMU_…_drive-scsi0" → "sda"). */
+export function byIdLinks(text: string | undefined) {
+  const links = new Map<string, string>();
+  for (const line of lines(text ?? '')) {
+    const [link, target, ...rest] = line.trim().split(' ');
+    const device = target?.split('/').at(-1);
+    if (link && device && !rest.length) links.set(link, device);
+  }
+  return links;
 }
 
 export interface DiskLayout {
-  /** Proxmox disk key ("scsi0"). */
-  disk: string;
+  /** Proxmox disk key ("scsi0"), or undefined when the guest gives no verified identity for the disk. */
+  disk?: string;
+  /** The whole disk in the guest ("/dev/sda") and its serial, re-checked before anything changes. */
+  device: string;
+  serial: string | null;
   sizeBytes: number;
   /** Guest commands after the hypervisor resize, in order. */
   commands: { label: string; argv: string[] }[];
 }
 
-/** Read lsblk + findmnt output and work out how to grow `/`, or undefined for layouts we don't handle. */
-export function diskLayout(lsblkOut: string | undefined, findmntOut: string | undefined): DiskLayout | undefined {
+/** Read lsblk + findmnt (+ by-id links) and work out how to grow `/`, or undefined for layouts we don't handle. */
+export function diskLayout(
+  lsblkOut: string | undefined,
+  findmntOut: string | undefined,
+  byIdOut?: string,
+): DiskLayout | undefined {
   const tree = lsblkJson.safeParse(json(lsblkOut));
   const mount = findmntJson.safeParse(json(findmntOut));
   if (!tree.success || !mount.success) return undefined;
@@ -196,12 +223,12 @@ export function diskLayout(lsblkOut: string | undefined, findmntOut: string | un
   if (chain.length > 3 || (lv && lv.type !== 'lvm')) return undefined;
   // growpart only helps when the partition is the last one on the disk.
   if (disk.children?.at(-1) !== part) return undefined;
-  const key = proxmoxDisk(disk, tree.data.blockdevices);
+  const key = proxmoxDisk(disk, byIdLinks(byIdOut));
   const number = part.name.startsWith(disk.name) ? /^p?(\d+)$/.exec(part.name.slice(disk.name.length))?.[1] : undefined;
   const sizeBytes = Number(disk.size);
   const diskPath = devicePath(disk);
   const partPath = devicePath(part);
-  if (!key || !number || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) return undefined;
+  if (!number || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) return undefined;
   if (![diskPath, partPath].every((path) => DEVICE.test(path))) return undefined;
   const fs =
     root.fstype === 'xfs'
@@ -214,7 +241,7 @@ export function diskLayout(lsblkOut: string | undefined, findmntOut: string | un
       { label: 'Extend the logical volume', argv: ['lvextend', '-l', '+100%FREE', root.source] },
     );
   commands.push(fs);
-  return { disk: key, sizeBytes, commands };
+  return { disk: key, device: diskPath, serial: disk.serial ?? null, sizeBytes, commands };
 }
 
 const TASK_MS = 5 * 60_000;
@@ -225,17 +252,31 @@ async function task(ctx: ActionContext, target: GuestTarget, upid: string, what:
 }
 
 function snapshotStep(target: GuestTarget, name: string): ExecStep {
-  let wasRunning = false;
   return {
     label: 'Take a snapshot',
     where: 'hypervisor',
     command: `qm snapshot ${target.vmid} ${name}`,
     run: async (ctx) => {
-      wasRunning = ctx.hosts().some((host) => host.id === target.hostId && isRunning(host));
       await task(ctx, target, await ctx.proxmox.snapshot(target, name, 'Keepwatch before grow-disk'), 'Snapshot');
     },
-    // The rollback leaves the guest stopped; rollbackTo starts it again when it was running.
-    undo: (ctx) => rollbackTo(ctx.proxmox, target, name, wasRunning),
+    // The rollback leaves the guest stopped: start it again only if Proxmox says it is running right now.
+    undo: async (ctx) => rollbackTo(ctx.proxmox, target, name, await ctx.proxmox.isRunning(target)),
+  };
+}
+
+/** Re-read lsblk at run time: the disk the plan grows must still be the same device, serial and size. */
+function identityStep(target: GuestTarget, layout: DiskLayout): ExecStep {
+  return {
+    label: 'Check disk identity',
+    where: 'guest',
+    command: show(LSBLK),
+    run: async (ctx) => {
+      const tree = lsblkJson.safeParse(json(await exec(ctx, target, LSBLK, 20_000)));
+      const now = tree.data?.blockdevices.find((device) => devicePath(device) === layout.device);
+      if (!now || (now.serial ?? null) !== layout.serial || Number(now.size) !== layout.sizeBytes) {
+        throw new Error(`${layout.device} changed since the plan; nothing changed`);
+      }
+    },
   };
 }
 
@@ -273,18 +314,25 @@ export const growDisk: RunbookImpl = {
     const target = vmTarget(ctx, hostId);
     const clean = { size };
     if (!(await ctx.guest.available(target))) return blocked(growDiskInfo, hostId, clean, AGENT_OFF);
-    const layout = diskLayout(await probe(ctx, target, LSBLK), await probe(ctx, target, FINDMNT));
+    const layout = diskLayout(
+      await probe(ctx, target, LSBLK),
+      await probe(ctx, target, FINDMNT),
+      await probe(ctx, target, BY_ID),
+    );
     if (!layout) return blocked(growDiskInfo, hostId, clean, 'Disk layout not recognised');
+    const disk = layout.disk;
+    if (!disk) return blocked(growDiskInfo, hostId, clean, 'Disk identity unknown');
     const current = Math.round(layout.sizeBytes / GIB);
     if (size <= current) invalid(`New size must be over ${current} GB`);
     const name = snapshotName(ctx.now());
     const steps: ExecStep[] = [
+      identityStep(target, layout),
       snapshotStep(target, name),
       {
-        label: `Grow ${layout.disk} to ${size} GB`,
+        label: `Grow ${disk} to ${size} GB`,
         where: 'hypervisor',
-        command: `qm resize ${target.vmid} ${layout.disk} ${size}G`,
-        run: (run) => run.proxmox.resizeDisk(target, layout.disk, `${size}G`, layout.sizeBytes),
+        command: `qm resize ${target.vmid} ${disk} ${size}G`,
+        run: (run) => run.proxmox.resizeDisk(target, disk, `${size}G`, layout.sizeBytes),
       },
       ...layout.commands.map((command) => guestStep(target, command.label, command.argv, TASK_MS)),
     ];
