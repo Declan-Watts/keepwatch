@@ -48,3 +48,23 @@ bun run typecheck
 bun test apps/server
 bunx biome check .
 ```
+
+## Phase 2 collectors
+
+- **Synology DSM** (`collectors.synology`): logs in, reads storage, shares, Hyper Backup tasks and the system log, and
+  always logs out. Use an account without 2FA (DSM's API can't answer an OTP prompt).
+- **ASUS router** (`collectors.asus`): one admin session per run (log in, read, log out), never more often than the
+  interval; backs off while someone else is logged in. UPnP mappings are also read over the LAN (`upnp: true`).
+- **Proxmox logs** (on by default with Proxmox): node syslog + finished tasks. The token needs `Sys.Syslog` and
+  `Sys.Audit` on `/nodes`.
+- **Outside probe** (`collectors.probe`): see `apps/probe-worker/README.md`. It only ever probes the caller's own IP.
+
+## Time-limited sessions (test browsers)
+
+```sh
+bun apps/server/src/cli.ts session issue --ttl 8h --label terra   # prints the kw_session cookie value once
+bun apps/server/src/cli.ts session list
+bun apps/server/src/cli.ts session revoke terra
+```
+
+CLI sessions keep a fixed expiry; browser sessions slide for 30 days.

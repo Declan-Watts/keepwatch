@@ -92,7 +92,8 @@ export class History {
     return (
       this.db
         .query(
-          'UPDATE sessions SET last_seen = MAX(last_seen, ?), expires = MAX(expires, ?) WHERE id_hash = ? AND expires > ?',
+          // CLI-issued sessions (user_agent 'cli:<label>') keep their fixed expiry; browser sessions slide.
+          "UPDATE sessions SET last_seen = MAX(last_seen, ?), expires = CASE WHEN substr(user_agent, 1, 4) = 'cli:' THEN expires ELSE MAX(expires, ?) END WHERE id_hash = ? AND expires > ?",
         )
         .run(now, expires, hash, now).changes !== 0
     );

@@ -22,7 +22,7 @@ import { beszelCollector } from '../collectors/beszel';
 import { checksCollector } from '../collectors/checks';
 import { demoSnapshot } from '../collectors/demo';
 import { nginxCollector } from '../collectors/nginx';
-import { probeCollector } from '../collectors/probe';
+import { probeCollector, probeFindings } from '../collectors/probe';
 import { proxmoxCollector } from '../collectors/proxmox';
 import { proxmoxFirewallCollector } from '../collectors/proxmox-firewall';
 import { proxmoxLogsCollector } from '../collectors/proxmox-logs';
@@ -32,6 +32,7 @@ import type { Collection, Collector } from '../collectors/types';
 import type { AppInput, AppPatch, Config } from '../config';
 import { buildNetworkView } from '../network';
 import { linearDrift, ruleFindings } from '../rules';
+import { nasFindings } from '../rules-nas';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
 import { mergeLiveHosts, uniqueHost } from './live-hosts';
@@ -135,12 +136,12 @@ export class Keepwatch {
       if (proxmox.enabled) {
         enabled.push(proxmoxCollector(proxmox, config.lab.timezone));
         if (proxmox.firewall) enabled.push(proxmoxFirewallCollector(proxmox));
-        if (proxmox.logs) enabled.push(proxmoxLogsCollector(proxmox));
+        if (proxmox.logs) enabled.push(proxmoxLogsCollector(proxmox, config.lab.timezone));
       }
       if (beszel.enabled) enabled.push(beszelCollector(beszel));
       if (nginx.enabled) enabled.push(nginxCollector(nginx));
       if (checks.enabled) enabled.push(checksCollector(checks, config.lab.timezone));
-      if (synology.enabled) enabled.push(synologyCollector(synology));
+      if (synology.enabled) enabled.push(synologyCollector(synology, config.lab.timezone));
       if (asus.enabled) enabled.push(asusCollector(asus));
       if (probe.enabled) enabled.push(probeCollector(probe));
       for (const [id, name, source] of [
@@ -466,7 +467,26 @@ export class Keepwatch {
       ({ id, status }) => status === 'disabled' || this.collection.has(id),
     );
     const findings = this.history
-      .dateFindings(ruleFindings(details, monitors, backups.items), generatedAt, collected)
+      .dateFindings(
+        [
+          ...ruleFindings(details, monitors, backups.items),
+          // Rising bad sectors compare against the daily value about a week ago.
+          ...nasFindings(
+            details,
+            (hostId, diskId) => this.history.series(hostId, `badSectors:${diskId}`, DAY, 8, at).values[0] ?? undefined,
+          ),
+          ...probeFindings(
+            buildNetworkView({
+              hosts: details,
+              services,
+              parts: parts.flatMap((part) => (part.network ? [part.network] : [])),
+              probe: { running: false },
+            }),
+          ),
+        ],
+        generatedAt,
+        collected,
+      )
       .sort((a, b) => ['crit', 'warn', 'info'].indexOf(a.severity) - ['crit', 'warn', 'info'].indexOf(b.severity));
     const suggestions = visibleSuggestions(
       parts.flatMap((part) => part.suggestions ?? []),

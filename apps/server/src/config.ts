@@ -74,8 +74,8 @@ const proxmoxSettings = {
   insecure_tls: z.boolean().default(false),
   /** Phase 2: read firewall rules (Builder C flips the default to true when built). */
   firewall: z.boolean().default(false),
-  /** Phase 2: read node syslog + task log into Logs (Builder D flips the default to true when built). */
-  logs: z.boolean().default(false),
+  /** Read node syslog + task log into Logs (token needs Sys.Syslog + Sys.Audit on /nodes). */
+  logs: z.boolean().default(true),
 };
 const beszelSettings = { interval: duration.prefault('60s') };
 const nginxSettings = { interval: duration.prefault('10m') };
