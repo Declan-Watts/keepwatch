@@ -92,7 +92,8 @@ function snapshotStep(target: GuestTarget, name: string): ExecStep {
     label: 'Take snapshot',
     where: 'hypervisor',
     command: cli(target, 'snapshot', ` ${name} --description "${SNAPSHOT_DESCRIPTION}"`),
-    run: (ctx) => task(ctx, target, ctx.proxmox.snapshot(target, name, SNAPSHOT_DESCRIPTION), SNAPSHOT_WAIT_MS, 'Snapshot'),
+    run: (ctx) =>
+      task(ctx, target, ctx.proxmox.snapshot(target, name, SNAPSHOT_DESCRIPTION), SNAPSHOT_WAIT_MS, 'Snapshot'),
   };
 }
 
@@ -139,10 +140,9 @@ const startGuest: RunbookImpl = {
         where: 'hypervisor',
         command: cli(target, 'set', ` --memory ${mb}`),
         run: (c) => c.proxmox.setConfig(target, { memory: mb }),
-        undo:
-          current === undefined
-            ? undefined
-            : (c) => c.proxmox.setConfig(target, { memory: Math.round(current * 1024) }),
+        undo: host.memory?.total
+          ? (c) => c.proxmox.setConfig(target, { memory: Math.round((host.memory?.total ?? 0) / 1024 ** 2) })
+          : undefined,
       });
     }
     steps.push(startStep(target));
@@ -240,7 +240,11 @@ const snapshot: RunbookImpl = {
     const name = snapshotName(ctx.now());
     const blockers = host.snapshots?.some((s) => s.name === name) ? ['Snapshot name taken; retry in a minute'] : [];
     const steps = [snapshotStep(target, name)];
-    return planned('snapshot', hostId, params, snapshotMeta, steps, { estimate: 20, blockers, result: async () => name });
+    return planned('snapshot', hostId, params, snapshotMeta, steps, {
+      estimate: 20,
+      blockers,
+      result: async () => name,
+    });
   },
 };
 
