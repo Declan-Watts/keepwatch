@@ -1,0 +1,190 @@
+import { afterAll, expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { collect } from '../../agent/src/collect';
+import { fakeRun, fullOutputs } from '../../agent/test/fakes';
+import { addAgentToken, agentHost, listAgentTokens, revokeAgentToken } from '../src/agent-tokens';
+import {
+  AgentInbox,
+  type AgentReport,
+  agentCollector,
+  agentReport,
+  handleAgentReport,
+  mapAgentReports,
+} from '../src/collectors/agent';
+
+const dir = mkdtempSync(join(tmpdir(), 'kw-agent-'));
+const tokensFile = join(dir, 'agent-tokens.json');
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const now = Date.parse('2026-10-15T11:00:00Z');
+const options = {
+  hostId: 'web-01',
+  hostname: 'web-01.example.test',
+  intervalSeconds: 60,
+  since: new Date(now - 3600_000),
+  now: new Date(now),
+};
+const sample = () => collect(fakeRun(fullOutputs), options);
+
+const post = (body: string, token?: string, headers: Record<string, string> = {}) =>
+  new Request('http://keepwatch.example.test/api/agent/report', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+    body,
+  });
+
+test('agent tokens: per host, stored hashed, revocable', () => {
+  const token = addAgentToken(tokensFile, 'web-01');
+  expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(readFileSync(tokensFile, 'utf8')).not.toContain(token);
+  expect(() => addAgentToken(tokensFile, 'web-01')).toThrow('already');
+  expect(() => addAgentToken(tokensFile, '../etc')).toThrow();
+  const other = addAgentToken(tokensFile, 'nas-01');
+  expect(listAgentTokens(tokensFile)).toEqual(['web-01', 'nas-01']);
+  expect(agentHost(tokensFile, `Bearer ${token}`)).toBe('web-01');
+  revokeAgentToken(tokensFile, 'nas-01');
+  expect(agentHost(tokensFile, `Bearer ${other}`)).toBeUndefined();
+  expect(() => revokeAgentToken(tokensFile, 'nas-01')).toThrow();
+});
+
+test('the agent report validates against the server contract and unknown fields are dropped', async () => {
+  const report = await sample();
+  const parsed = agentReport.parse({ ...report, env: { SECRET: 'x' }, containers: report.containers });
+  expect('env' in parsed).toBe(false);
+  expect(parsed.journal).toHaveLength(3);
+});
+
+test('POST /api/agent/report: 401 without or with an unknown token, 403 for another host, 413 over 256 KB', async () => {
+  const token = addAgentToken(tokensFile, 'edge-01');
+  // No rate limit here: every call below is refused for its own reason.
+  const inbox = new AgentInbox(0);
+  const body = JSON.stringify(await sample());
+  const call = (request: Request) => handleAgentReport(request, { inbox, tokensFile, now });
+
+  expect((await call(post(body))).status).toBe(401);
+  const unknown = await call(post(body, 'B'.repeat(43)));
+  expect(unknown.status).toBe(401);
+  expect(unknown.headers.get('www-authenticate')).toBe('Bearer');
+  expect((await handleAgentReport(post(body, token), { inbox })).status).toBe(401);
+  expect((await call(post(body, token))).status).toBe(403);
+
+  const big = JSON.stringify({ ...(await sample()), hostId: 'edge-01', hostname: 'x'.repeat(300 * 1024) });
+  expect((await call(post(big, token))).status).toBe(413);
+  expect((await call(post(big, token, { 'content-length': String(300 * 1024) }))).status).toBe(413);
+  expect((await call(post('{', token))).status).toBe(400);
+  expect((await call(post('{"hostId":"edge-01"}', token))).status).toBe(400);
+  expect((await call(post(body, token, { 'content-type': 'text/plain' }))).status).toBe(415);
+  expect(inbox.latest()).toEqual([]);
+});
+
+test('accepted reports are kept per host and rate limited', async () => {
+  const token = addAgentToken(tokensFile, 'app-01');
+  const inbox = new AgentInbox(10_000);
+  const body = JSON.stringify({ ...(await sample()), hostId: 'app-01' });
+  expect((await handleAgentReport(post(body, token), { inbox, tokensFile, now })).status).toBe(204);
+  const limited = await handleAgentReport(post(body, token), { inbox, tokensFile, now: now + 5000 });
+  expect(limited.status).toBe(429);
+  expect(limited.headers.get('retry-after')).toBe('5');
+  expect((await handleAgentReport(post(body, token), { inbox, tokensFile, now: now + 11_000 })).status).toBe(204);
+  expect(inbox.latest().map(({ report, receivedAt }) => [report.hostId, receivedAt])).toEqual([
+    ['app-01', now + 11_000],
+  ]);
+});
+
+test('mapping: services, host firewall, logs, SMART disks and edges from known peers', async () => {
+  const report = agentReport.parse(await sample());
+  const known = [
+    { id: 'web-01', ip: '192.0.2.20' },
+    { id: 'desk', ip: '192.0.2.10' },
+  ];
+  const lines = (report.journal ?? []).map((line) => ({ hostId: report.hostId, line }));
+  const part = mapAgentReports([{ report, receivedAt: now }], known, now, lines);
+
+  expect(part.services?.map((s) => [s.name, s.state, s.ports.map((p) => `${p.port}/${p.protocol}`).join(' ')])).toEqual(
+    [
+      ['tasks-web', 'running', '8080/tcp'],
+      ['tasks-db', 'running', ''],
+      ['metrics', 'exited', ''],
+      ['relay', 'restarting', '6000/udp 6001/udp 6002/udp'],
+      ['sshd', 'running', '22/tcp'],
+      ['unknown', 'running', '5353/udp'],
+      ['panel', 'running', '9443/tcp'],
+    ],
+  );
+  expect(part.services?.every((s) => s.source === 'agent' && s.hostId === 'web-01')).toBe(true);
+
+  const firewall = part.network?.firewall ?? [];
+  expect(firewall).toHaveLength(4);
+  expect(firewall[1]).toEqual({
+    id: 'agent:web-01:nft:1',
+    where: 'host',
+    hostId: 'web-01',
+    direction: 'in',
+    action: 'allow',
+    from: '192.0.2.0/24',
+    to: 'web-01',
+    port: '22/tcp',
+    note: 'filter/input',
+  });
+
+  expect(part.network?.edges).toEqual([
+    { id: 'agent:desk>web-01:tcp/22', from: 'desk', to: 'web-01', ports: '22', allowed: true, via: 'agent' },
+  ]);
+
+  expect(part.logs?.map((l) => [l.level, l.source, l.message])).toEqual([
+    ['warn', 'agent/tasks.service', 'disk usage above 80%'],
+    ['error', 'agent/panel.service', 'login failed: password=••• for user demo'],
+    ['error', 'agent/kernel', 'ext4 err'],
+  ]);
+  expect(part.logs?.[0]?.id).toStartWith('agent:web-01:');
+
+  expect(part.hosts?.[0]).toMatchObject({ id: 'web-01', name: 'web-01.example.test', status: 'ok' });
+  expect(part.hosts?.[0]?.disks).toEqual([
+    {
+      id: 'sda',
+      model: 'Example HDD 8TB',
+      sizeBytes: 8_001_563_222_016,
+      status: 'warn',
+      tempC: 38,
+      powerOnHours: 21_000,
+      badSectors: 10,
+    },
+    {
+      id: 'nvme0',
+      model: 'Example NVMe 1TB',
+      sizeBytes: 1_000_204_886_016,
+      status: 'ok',
+      tempC: 44,
+      powerOnHours: 3_200,
+      badSectors: 0,
+    },
+  ]);
+  expect(part.warning).toBeUndefined();
+});
+
+test('stale agents turn unknown and are named in the warning; failed SMART health is crit', () => {
+  const report: AgentReport = {
+    hostId: 'nas-01',
+    at: '2026-10-15T10:00:00Z',
+    agent: '0.1.0',
+    intervalSeconds: 60,
+    disks: [{ device: '/dev/sdb', passed: false }],
+  };
+  const part = mapAgentReports([{ report, receivedAt: now - 10 * 60_000 }], [], now);
+  expect(part.hosts?.[0]).toMatchObject({ status: 'unknown', disks: [{ id: 'sdb', status: 'crit' }] });
+  expect(part.warning).toBe('No recent report from nas-01');
+});
+
+test('the collector hands journal lines to the log store once', async () => {
+  const inbox = new AgentInbox();
+  inbox.accept('web-01', agentReport.parse(await sample()), now);
+  const collector = agentCollector(inbox);
+  const ctx = { now: new Date(now), signal: new AbortController().signal, hosts: () => [], apps: () => [] };
+  expect((await collector.run(ctx)).logs).toHaveLength(3);
+  const again = await collector.run(ctx);
+  expect(again.logs).toEqual([]);
+  expect(again.services?.length).toBeGreaterThan(0);
+  expect(again.items).toBe('1 agent');
+});

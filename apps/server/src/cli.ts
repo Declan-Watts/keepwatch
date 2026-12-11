@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { addAgentToken, listAgentTokens, revokeAgentToken } from './agent-tokens';
 import {
   credentialHash,
   listTokens,
@@ -161,12 +162,12 @@ async function main(args: string[]) {
       const token = newCredential();
       updateTokens(file, (tokens) => {
         if (tokens.some((entry) => entry.name === name)) throw new Error('A token with that name already exists.');
-        return [...tokens, { name, hash: credentialHash(token) }];
+        return [...tokens, { name, hash: credentialHash(token), purpose: 'mcp' }];
       });
       console.log(token);
     } else {
       updateTokens(file, (tokens) => {
-        const kept = tokens.filter((entry) => entry.name !== name);
+        const kept = tokens.filter((entry) => entry.name !== name || entry.purpose !== 'mcp');
         if (kept.length === tokens.length) throw new Error('No token with that name.');
         return kept;
       });
@@ -174,11 +175,29 @@ async function main(args: string[]) {
     return;
   }
 
+  if (command === 'agent-token') {
+    const file = config.collectors.keepwatch_agent.tokens_file;
+    if (!file) throw new Error('Set collectors.keepwatch_agent.tokens_file in Keepwatch config first.');
+    if (action === 'list' && name === undefined) {
+      for (const host of listAgentTokens(file)) console.log(host);
+      return;
+    }
+    if (action === 'add' && name !== undefined && !rest.length) {
+      console.log(addAgentToken(file, name));
+      console.error(`Agent token for ${name} created. It is shown once: put it in the agent's token_file.`);
+      return;
+    }
+    if (action === 'revoke' && name !== undefined && !rest.length) {
+      revokeAgentToken(file, name);
+      return;
+    }
+  }
+
   if (command === 'session' && session(config, args.slice(1))) return;
 
   throw new Error(
     'Usage: cli.ts set-password | mcp-token add|revoke <name> | mcp-token list | ' +
-      'session issue --ttl <dur> --label <text> | session list | session revoke <label>',
+      'agent-token add|revoke <host> | agent-token list | session issue --ttl <dur> --label <text> | session list | session revoke <label>',
   );
 }
 

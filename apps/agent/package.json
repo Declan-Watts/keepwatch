@@ -1,0 +1,12 @@
+{
+  "name": "@keepwatch/agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/index.ts",
+    "compile": "bun build src/index.ts --compile --minify --outfile dist/keepwatch-agent",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  }
+}

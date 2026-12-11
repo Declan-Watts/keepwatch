@@ -246,7 +246,7 @@ test('manages hashed bearer tokens with the CLI and revokes HTTP MCP access imme
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     const entries = await readFile(file, 'utf8');
     expect(entries).not.toContain(token);
-    expect(JSON.parse(entries)).toEqual([{ name: 'synthetic-client', hash: credentialHash(token) }]);
+    expect(JSON.parse(entries)).toEqual([{ name: 'synthetic-client', hash: credentialHash(token), purpose: 'mcp' }]);
     expect((await command('add', 'synthetic-client')).exit).toBe(1);
     expect((await command('list')).stdout).toBe('synthetic-client\n');
 

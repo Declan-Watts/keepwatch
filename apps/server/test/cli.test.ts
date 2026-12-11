@@ -106,3 +106,49 @@ test('issues, lists and revokes labelled sessions that store only a hash', async
     await rm(dir, { recursive: true });
   }
 }, 30_000);
+
+test('adds, lists and revokes per-host agent tokens that store only a hash', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'keepwatch-cli-'));
+  const configPath = join(dir, 'keepwatch.yaml');
+  const tokensFile = join(dir, 'agent-tokens.json');
+  try {
+    await writeFile(configPath, 'mode: demo');
+    const unset = await run(configPath, ['agent-token', 'list']);
+    expect(unset.exit).toBe(1);
+    expect(unset.stderr).toContain('Set collectors.keepwatch_agent.tokens_file');
+
+    await writeFile(configPath, `collectors: { keepwatch_agent: { enabled: false, tokens_file: ${tokensFile} } }`);
+    const added = await run(configPath, ['agent-token', 'add', 'web-01']);
+    expect(added.exit).toBe(0);
+    const token = added.stdout.trim();
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(added.stderr).not.toContain(token);
+    const stored = await Bun.file(tokensFile).text();
+    expect(stored).not.toContain(token);
+    expect(stored).toContain(credentialHash(token));
+    expect((await run(configPath, ['agent-token', 'add', 'nas-01'])).exit).toBe(0);
+
+    const duplicate = await run(configPath, ['agent-token', 'add', 'web-01']);
+    expect(duplicate.exit).toBe(1);
+    expect(duplicate.stderr).toContain('already has an agent token');
+    const bad = await run(configPath, ['agent-token', 'add', '../etc']);
+    expect(bad.exit).toBe(1);
+    expect(bad.stdout).toBe('');
+    for (const args of [
+      ['agent-token', 'list', 'extra'],
+      ['agent-token', 'add'],
+      ['agent-token', 'revoke', 'a', 'b'],
+    ]) {
+      expect((await run(configPath, args)).stderr).toContain('Usage:');
+    }
+
+    expect((await run(configPath, ['agent-token', 'list'])).stdout).toBe('web-01\nnas-01\n');
+    expect((await run(configPath, ['agent-token', 'revoke', 'nas-01'])).exit).toBe(0);
+    expect((await run(configPath, ['agent-token', 'list'])).stdout).toBe('web-01\n');
+    const missing = await run(configPath, ['agent-token', 'revoke', 'nas-01']);
+    expect(missing.exit).toBe(1);
+    expect(missing.stderr).toContain('No agent token for that host.');
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+}, 30_000);

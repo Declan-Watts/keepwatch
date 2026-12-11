@@ -25,6 +25,7 @@ import {
   sessionCookie,
   sessionSeconds,
 } from './auth';
+import { handleAgentReport } from './collectors/agent';
 import { appInput, appPatch } from './config';
 import { handleMcpHttp } from './mcp';
 import type { Keepwatch } from './store/snapshot';
@@ -121,6 +122,13 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   const authAction = (method: string, path: string) =>
     method === 'POST' && (path === '/api/auth/login' || path === '/api/auth/logout');
 
+  // keepwatch-agent pushes with a per-host bearer token and no cookies, so this route sits before the origin and
+  // session checks. The handler caps the body at 256 KB and rate-limits each host itself.
+  api.post('/api/agent/report', (c) => {
+    const settings = watch.config.collectors.keepwatch_agent;
+    if (watch.config.mode !== 'live' || !settings.enabled) return c.json(notFound, 404);
+    return handleAgentReport(c.req.raw, { inbox: watch.agentInbox, tokensFile: settings.tokens_file, now: now() });
+  });
   api.use('/api/*', cors({ origin: devOrigins, credentials: true, allowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS'] }));
   api.use('/api/*', async (c, next) => {
     const source = requestOrigin(c.req.raw, bindHost, c.env?.clientIp ?? '', configured);
