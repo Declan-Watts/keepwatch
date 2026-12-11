@@ -1,0 +1,79 @@
+import { expect, test } from 'bun:test';
+import { createGuestExec, lastLines, NO_CONTAINER_EXEC } from '../src/actions/guest-exec';
+import type { GuestTarget } from '../src/actions/types';
+import type { Fetch } from '../src/collectors/http';
+import { parseConfig } from '../src/config';
+
+const source = parseConfig(`
+  collectors:
+    proxmox:
+      enabled: true
+      url: https://orbit.example.test:8006/api2/json
+      token_file: env:KEEPWATCH_FAKE_PVE_EXEC
+`).collectors.proxmox;
+if (!source.enabled) throw new Error('Invalid fixture config');
+const proxmox = source;
+process.env.KEEPWATCH_FAKE_PVE_EXEC = 'example@pve!exec=fixture-placeholder';
+
+const vm: GuestTarget = { node: 'orbit', kind: 'qemu', vmid: 701, hostId: 'pve:qemu:701', name: 'alpha' };
+const ct: GuestTarget = { node: 'orbit', kind: 'lxc', vmid: 702, hostId: 'pve:lxc:702', name: 'beta' };
+
+function fake(handler: (method: string, path: string, body: unknown) => Response) {
+  const calls: string[] = [];
+  const fetcher: Fetch = async (target, options) => {
+    const url = new URL(target);
+    const path = url.pathname.slice('/api2/json'.length) + url.search;
+    const method = options?.method ?? 'GET';
+    calls.push(`${method} ${path}`);
+    return handler(method, path, options?.body ? JSON.parse(String(options.body)) : undefined);
+  };
+  return { calls, exec: createGuestExec(proxmox, fetcher, { pollMs: 1 }) };
+}
+
+test('available pings the QEMU agent; containers have no exec', async () => {
+  const { calls, exec } = fake(() => Response.json({ data: {} }));
+  expect(await exec.available(vm)).toBe(true);
+  expect(await exec.available(ct)).toBe(false);
+  expect(calls).toEqual(['POST /nodes/orbit/qemu/701/agent/ping']);
+
+  const down = fake(() => new Response('agent not running', { status: 500 }));
+  expect(await down.exec.available(vm)).toBe(false);
+  await expect(down.exec.run(ct, ['true'], 1000)).rejects.toThrow(NO_CONTAINER_EXEC);
+});
+
+test('run sends argv, polls exec-status and returns output', async () => {
+  let polls = 0;
+  let sent: unknown;
+  const { calls, exec } = fake((method, _path, body) => {
+    if (method === 'POST') {
+      sent = body;
+      return Response.json({ data: { pid: 4242 } });
+    }
+    polls++;
+    return Response.json({
+      data: polls < 2 ? { exited: 0 } : { exited: 1, exitcode: 0, 'out-data': 'Filesystem  Size\n/dev/sda1 1T\n' },
+    });
+  });
+  const result = await exec.run(vm, ['df', '-h', '/'], 5000);
+  expect(sent).toEqual({ command: ['df', '-h', '/'] });
+  expect(calls).toEqual([
+    'POST /nodes/orbit/qemu/701/agent/exec',
+    'GET /nodes/orbit/qemu/701/agent/exec-status?pid=4242',
+    'GET /nodes/orbit/qemu/701/agent/exec-status?pid=4242',
+  ]);
+  expect(result).toEqual({ exitCode: 0, stdout: 'Filesystem  Size\n/dev/sda1 1T', stderr: '' });
+});
+
+test('run is bounded by its timeout', async () => {
+  const { exec } = fake((method) => Response.json({ data: method === 'POST' ? { pid: 1 } : { exited: false } }));
+  await expect(exec.run(vm, ['sleep', '999'], 20)).rejects.toThrow('timed out');
+  await expect(exec.run(vm, [], 20)).rejects.toThrow('Invalid command');
+});
+
+test('output keeps the last 200 lines', () => {
+  const text = Array.from({ length: 500 }, (_, i) => `line ${i}`).join('\n');
+  const kept = lastLines(text).split('\n');
+  expect(kept).toHaveLength(200);
+  expect(kept[0]).toBe('line 300');
+  expect(kept.at(-1)).toBe('line 499');
+});
