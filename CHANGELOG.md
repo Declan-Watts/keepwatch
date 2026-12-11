@@ -3,7 +3,7 @@
 All notable changes to Keepwatch. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-11)
 
 First release.
 
@@ -25,5 +25,13 @@ First release.
 - MCP over HTTP and stdio. Read tools on by default. Write tools off by default, switchable per tool, and always
   waiting for your approval.
 - Owner login (Argon2id), sliding browser sessions, CLI-issued test sessions, hashed MCP tokens.
-- Container image (`Dockerfile`, `compose.yaml`) and CI.
+- Findings and drift engine: disks, volumes and pools filling ("full in ~9 days"), memory creep, certificates
+  expiring, stale backups, flapping checks and restarts; MCP tool `findings.drifts`.
+- Cloud backup with rclone: a per-item switch that previews an rclone dry run, syncs only into Keepwatch's own
+  remote prefix and moves files gone from the source to `_removed/` instead of deleting them; daily schedule.
+- `keepwatch-agent`: an optional read-only agent per host (containers and ports, listening sockets, host firewall,
+  warning logs, SMART) that reports with a per-host token and may only describe its own host.
+- Phone layout for the network map (top to bottom, fitted to the screen width).
+- Container image (`Dockerfile`, `compose.yaml`) and CI. Release builds publish the image to GitHub's container
+  registry and attach `keepwatch-agent` binaries for Linux x64 and arm64.
 - Docs: install, configuration, collectors, security, MCP.

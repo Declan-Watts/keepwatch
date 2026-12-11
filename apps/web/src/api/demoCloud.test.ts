@@ -75,7 +75,7 @@ describe('browser demo cloud backup', () => {
       { runbookId: 'cloud-backup', hostId: 'rclone', params: { item: item.id, mode: 'disable' } },
       T0,
     );
-    expect(off.steps.map((s) => s.label)).toEqual(['Stop future syncs']);
+    expect(off.steps.map((s) => s.label)).toEqual(['Stop syncing, keep cloud copy']);
     const offRun = runDemoPlan(SET, off.id, T0);
     expect(getDemoRun(SET, offRun.id, T0 + DEMO_STEP_MS).result).toBe('Off · cloud copy kept');
     expect(getDemoBackups(SET).items.find((b) => b.id === item.id)?.cloud).toBe(false);

@@ -190,7 +190,8 @@ function cloudPlan(hostId: string, set: DemoSet, params: ActionPlan['params']): 
           ? 'Mode must be enable, disable or run-now'
           : undefined;
   if (blocker || !item || !mode) return { ...base, steps: [], blockers: [blocker ?? 'Not a cloud backup item'] };
-  if (mode === 'disable') return { ...base, steps: [{ label: 'Stop future syncs', where: 'keepwatch' }], estimate: 1 };
+  if (mode === 'disable')
+    return { ...base, steps: [{ label: 'Stop syncing, keep cloud copy', where: 'keepwatch' }], estimate: 1 };
   // First sync copies the whole item; later syncs a small delta.
   const bytes = Math.round(mode === 'enable' ? (item.sizeBytes ?? 0) : (item.sizeBytes ?? 0) * 0.02);
   const files = Math.max(1, Math.round(bytes / (mode === 'enable' ? 6e6 : 3e6)));

@@ -187,7 +187,7 @@ describe('cloud-backup runbook', () => {
     const { cloud, f, runbook } = lab();
     cloud.setEnabled('backup:pve:qemu:101', true);
     const planned = await runbook.plan(f.ctx, RUNNER, { item: 'backup:pve:qemu:101', mode: 'disable' });
-    expect(planned.plan.steps).toEqual([{ label: 'Stop future syncs', where: 'keepwatch' }]);
+    expect(planned.plan.steps).toEqual([{ label: 'Stop syncing, keep cloud copy', where: 'keepwatch' }]);
     expect(await runSteps(f.ctx, planned.steps)).toEqual({ ok: true });
     expect(f.execs).toEqual([]);
     expect(cloud.enabled('backup:pve:qemu:101')).toBe(false);

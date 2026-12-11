@@ -123,7 +123,7 @@ export function cloudBackupRunbook(cloud: CloudBackup): RunbookImpl {
         if (!on) return blocked(info, hostId, clean, 'Already off');
         const steps: ExecStep[] = [
           {
-            label: 'Stop future syncs',
+            label: 'Stop syncing, keep cloud copy',
             where: 'keepwatch',
             run: async () => cloud.setEnabled(item.id, false),
             undo: async () => cloud.setEnabled(item.id, true),

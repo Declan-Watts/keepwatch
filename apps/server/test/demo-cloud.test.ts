@@ -27,7 +27,7 @@ test('demo cloud-backup plans carry steps, the rclone command and a dry run per 
   expect(now.dryRun?.map((d) => d.label)).toEqual(['To upload', 'Moved to _removed']);
 
   const off = plan('cloud-backup', 'rclone', 'typical', { item: 'b-photos', mode: 'disable' });
-  expect(off.steps).toEqual([{ label: 'Stop future syncs', where: 'keepwatch' }]);
+  expect(off.steps).toEqual([{ label: 'Stop syncing, keep cloud copy', where: 'keepwatch' }]);
   expect(off.dryRun).toBeUndefined();
 
   expect(plan('cloud-backup', 'devbox', 'typical', { item: 'b-photos', mode: 'enable' }).blockers).toEqual([

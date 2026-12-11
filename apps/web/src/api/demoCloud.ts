@@ -79,7 +79,7 @@ export function demoCloudPlan(
   if (blocker || !item) return { ...base, steps: [], blockers: [blocker ?? 'Not a cloud backup item'] };
 
   if (mode === 'disable') {
-    return { ...base, steps: [{ label: 'Stop future syncs', where: 'keepwatch' }], estimate: 1 };
+    return { ...base, steps: [{ label: 'Stop syncing, keep cloud copy', where: 'keepwatch' }], estimate: 1 };
   }
   const size = item.sizeBytes ?? 0;
   const bytes = Math.round(mode === 'enable' ? size : size * 0.02);
