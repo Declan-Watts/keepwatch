@@ -7,6 +7,7 @@ import {
   buildMapEdges,
   findDefaultTraceTarget,
   layoutTopology,
+  mapDoors,
   mapWorldSize,
   type NodeBox,
   nodeDisplayName,
@@ -53,7 +54,7 @@ interface Gesture {
 }
 
 export function NetworkMap({
-  network,
+  network: fullNetwork,
   hosts = [],
   pveDetail,
   nasDetail,
@@ -66,6 +67,9 @@ export function NetworkMap({
   compact = false,
 }: NetworkMapProps) {
   const navigate = useNavigate();
+  // Busy routers would draw dozens of doors: the map shows the ones that matter, Exposure lists them all.
+  const { doors, hidden: hiddenDoors } = useMemo(() => mapDoors(fullNetwork.forwards), [fullNetwork.forwards]);
+  const network = useMemo(() => ({ ...fullNetwork, forwards: doors }), [fullNetwork, doors]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isPhone = useMediaQuery(PHONE_QUERY);
   const [boxSize, setBoxSize] = useState({ w: compact ? 760 : 1140, h: compact ? 460 : 668 });
@@ -99,10 +103,11 @@ export function NetworkMap({
     () =>
       layoutTopology(network.nodes, network.forwards, {
         hasHypervisorPool: hasPool,
+        extraDoors: hiddenDoors ? 1 : 0,
         compactNas:
           !network.nodes.some((n) => n.id === 'nas') && !nasDetail?.disks?.length && !nasDetail?.volumes?.length,
       }),
-    [network.nodes, network.forwards, hasPool, nasDetail],
+    [network.nodes, network.forwards, hasPool, nasDetail, hiddenDoors],
   );
   const world = useMemo(() => mapWorldSize(boxes), [boxes]);
 
@@ -457,6 +462,20 @@ export function NetworkMap({
               </button>
             );
           })}
+          {hiddenDoors > 0 && (
+            <button
+              type="button"
+              className="mdoor more"
+              style={{ top: routerDoorY(box, network.forwards.length) - box.y - 15 }}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                navigate('/network?tab=exposure');
+              }}
+              title={`${hiddenDoors} more open ports`}
+            >
+              <b>+{hiddenDoors}</b>
+            </button>
+          )}
         </div>
       );
     }

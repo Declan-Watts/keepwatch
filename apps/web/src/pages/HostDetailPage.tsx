@@ -120,18 +120,18 @@ function HostBackupCard({ item }: { item: BackupItem }) {
           <b>{item.name === 'homeassistant' ? 'home' : item.name}</b>
           <small>{formatBytes(item.sizeBytes)}</small>
         </span>
-        <span className="sw-wrap" title="Cloud actions arrive in phase 3">
+        <span className="sw-wrap" title="Cloud backup isn't set up yet">
           <button
             type="button"
             className={`sw${item.cloud ? ' on' : ''}`}
             role="switch"
             aria-checked={item.cloud}
-            aria-label={`Cloud backup for ${item.name} (Phase 3)`}
+            aria-label={`Cloud backup for ${item.name} (not set up)`}
             disabled
           >
             <i />
           </button>
-          <span className="sw-hint">Phase 3</span>
+          <span className="sw-hint">Not set up</span>
         </span>
       </div>
       <div className="bbot">

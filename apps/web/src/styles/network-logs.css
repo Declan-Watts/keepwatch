@@ -353,6 +353,13 @@ button.mn:hover {
   --tc: #9db4f3;
 }
 
+/* "+N" door: the rest live on Exposure. */
+.mdoor.more {
+  --tc: var(--ink2);
+  justify-content: center;
+  color: var(--ink2);
+}
+
 .mn.pool {
   grid-template-columns: auto auto 1fr auto;
   align-items: center;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
-import type { LogLine } from '@keepwatch/shared';
+import type { LogLine, PortForward } from '@keepwatch/shared';
 import {
   buildLogsQueryParams,
   buildMapEdges,
@@ -11,6 +11,7 @@ import {
   formatCompactCount,
   formatLogTimeShort,
   layoutTopology,
+  mapDoors,
   mapWorldSize,
   minLevelParam,
   shortSiteName,
@@ -210,5 +211,32 @@ describe('compact NAS', () => {
     const nodes = [{ id: 'nas:box', label: 'box', kind: 'nas' as const, status: 'ok' as const, lane: 4, row: 1 }];
     expect(layoutTopology(nodes, [], { compactNas: true })['nas:box']?.h).toBe(96);
     expect(layoutTopology(nodes, [])['nas:box']?.h).toBe(326);
+  });
+});
+
+describe('map doors', () => {
+  const door = (id: string, externalPort: number, extra: Partial<PortForward> = {}): PortForward => ({
+    id,
+    externalPort,
+    protocol: 'tcp',
+    targetHostId: 'web',
+    targetPort: externalPort,
+    source: 'router',
+    risk: 'ok',
+    ...extra,
+  });
+  it('merges TCP/UDP twins and keeps the order when few', () => {
+    const { doors, hidden } = mapDoors([door('a', 80), door('b', 80, { protocol: 'udp' }), door('c', 443)]);
+    expect(doors.map((d) => d.id)).toEqual(['a', 'c']);
+    expect(hidden).toBe(0);
+  });
+  it('caps busy routers, proxied and risky doors first', () => {
+    const many = Array.from({ length: 12 }, (_, i) => door(`p${i}`, 20000 + i));
+    many.push(door('site', 443, { vhosts: [{ host: 'x.example.test', upstream: 'web:80', login: true }] }));
+    many.push(door('risky', 3389, { risk: 'crit' }));
+    const { doors, hidden } = mapDoors(many, 8);
+    expect(doors.slice(0, 2).map((d) => d.id)).toEqual(['site', 'risky']);
+    expect(doors).toHaveLength(8);
+    expect(hidden).toBe(6);
   });
 });

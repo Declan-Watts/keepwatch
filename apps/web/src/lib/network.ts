@@ -141,8 +141,11 @@ export function layoutTopology(
   nodes: TopologyNode[],
   forwards: PortForward[],
   options: {
-    hasHypervisorPool?: boolean /** A NAS with nothing to show inside gets a short card. */;
+    hasHypervisorPool?: boolean;
+    /** A NAS with nothing to show inside gets a short card. */
     compactNas?: boolean;
+    /** Room for a "+N" door below the drawn ones. */
+    extraDoors?: number;
   } = {},
 ): Record<string, NodeBox> {
   const boxes: Record<string, NodeBox> = {};
@@ -183,7 +186,7 @@ export function layoutTopology(
     } else if (n.kind === 'cloud') {
       boxes[n.id] = { id: n.id, x: 1150, y: 262, w: 112, h: 112, shape: 'circle' };
     } else if (n.kind === 'router') {
-      const doorCount = Math.max(forwards.length, 1);
+      const doorCount = Math.max(forwards.length + (options.extraDoors ?? 0), 1);
       const h = Math.max(180, 102 + doorCount * 36 - 8);
       boxes[n.id] = { id: n.id, x: 194, y: 252, w: 128, h, shape: 'router' };
     } else if (n.kind === 'nas') {
@@ -285,6 +288,25 @@ export function mapWorldSize(boxes: Record<string, NodeBox>): { w: number; h: nu
     h = Math.max(h, b.y + b.h + 40);
   }
   return { w, h };
+}
+
+/**
+ * The doors the map draws: one per port and target (TCP/UDP twins merged). Labs with more than `max` keep the ones
+ * that matter first (sites behind a proxy, then risky ports) and report how many are left for Exposure.
+ */
+export function mapDoors(forwards: PortForward[], max = 8): { doors: PortForward[]; hidden: number } {
+  const unique = new Map<string, PortForward>();
+  for (const f of forwards) {
+    const key = `${f.externalPort}>${f.targetHostId ?? f.targetIp ?? ''}`;
+    const seen = unique.get(key);
+    if (!seen || (!seen.vhosts?.length && f.vhosts?.length)) unique.set(key, f);
+  }
+  const doors = [...unique.values()];
+  if (doors.length <= max) return { doors, hidden: 0 };
+  const rank = (f: PortForward) =>
+    f.vhosts?.length ? 0 : f.risk === 'crit' || f.risk === 'down' ? 1 : f.risk === 'warn' ? 2 : 3;
+  const sorted = doors.sort((a, b) => rank(a) - rank(b) || a.externalPort - b.externalPort);
+  return { doors: sorted.slice(0, max), hidden: sorted.length - max };
 }
 
 export function routerDoorY(routerBox: NodeBox, index: number): number {

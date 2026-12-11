@@ -37,7 +37,16 @@ function RunbookTile({ runbook, run, onOpen }: { runbook: Runbook; run?: ActionR
   );
 }
 
-function PendingCard({ pending, onApply }: { pending: PendingChange[]; onApply?: () => void }) {
+function PendingCard({
+  pending,
+  onApply,
+  off,
+}: {
+  pending: PendingChange[];
+  onApply?: () => void;
+  /** Actions are switched off: Apply stays visible but can't be pressed. */
+  off?: boolean;
+}) {
   const { data: hosts = [] } = useHosts();
   if (pending.length === 0) return null;
   const byHost = new Map<string, PendingChange[]>();
@@ -73,7 +82,13 @@ function PendingCard({ pending, onApply }: { pending: PendingChange[]; onApply?:
           );
         })}
         {onApply && (
-          <button type="button" className="btn primary sm" onClick={onApply}>
+          <button
+            type="button"
+            className="btn primary sm"
+            onClick={onApply}
+            disabled={off}
+            title={off ? 'Actions are off' : undefined}
+          >
             <Icon name="bolt" size={16} />
             Apply
           </button>
@@ -177,6 +192,7 @@ export function ActionsBoard({ view, hostId }: { view: ActionsView; hostId?: str
         {!hostId && <ApprovalStrip approvals={approvals} />}
         <PendingCard
           pending={pending}
+          off={!view.enabled}
           onApply={
             applyable && firstPendingHost
               ? () => setTarget({ runbookId: 'apply-pending', hostId: hostId ?? firstPendingHost })
