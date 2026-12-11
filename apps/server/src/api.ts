@@ -4,7 +4,7 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ApiRoutes } from '@keepwatch/shared';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { serveStatic } from 'hono/bun';
 import { getCookie, setCookie } from 'hono/cookie';
@@ -12,6 +12,7 @@ import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import metadata from '../package.json';
+import { ActionError } from './actions/engine';
 import {
   credentialHash,
   isCredential,
@@ -30,6 +31,25 @@ import type { Keepwatch } from './store/snapshot';
 
 const devOrigins = ['http://localhost:8763', 'http://127.0.0.1:8763', 'http://[::1]:8763'];
 const demoInput = z.object({ set: z.enum(['typical', 'incident']) });
+const planInput = z.object({
+  runbookId: z.enum([
+    'apply-pending',
+    'grow-disk',
+    'free-space',
+    'update-containers',
+    'restart-container',
+    'run-command',
+    'power-schedule',
+    'start-guest',
+    'stop-guest',
+    'snapshot',
+    'cloud-backup',
+  ]),
+  hostId: z.string().min(1).max(200),
+  params: z
+    .record(z.string(), z.union([z.string().max(2000), z.number(), z.array(z.string().max(200)).max(50)]))
+    .default({}),
+});
 const logsQuery = z.object({
   q: z.string().max(200).optional(),
   host: z.string().max(200).optional(),
@@ -200,6 +220,62 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   api.get('/api/collectors', (c) => c.json(watch.read().collectors));
   api.get('/api/network', (c) => c.json(watch.network()));
   api.post('/api/network/probe', (c) => c.json({ started: watch.probeNow() }));
+  const actionError = (c: Context, error: unknown) =>
+    error instanceof ActionError
+      ? c.json({ error: error.message }, error.status)
+      : c.json({ error: 'Action failed' }, 500);
+  api.get('/api/actions', (c) => {
+    try {
+      return c.json(watch.actions.view());
+    } catch (error) {
+      return actionError(c, error);
+    }
+  });
+  api.post('/api/actions/plan', async (c) => {
+    const body = planInput.safeParse(await json(c.req.raw));
+    if (!body.success) return c.json(invalid, 400);
+    try {
+      return c.json(await watch.actions.plan(body.data));
+    } catch (error) {
+      return actionError(c, error);
+    }
+  });
+  api.post('/api/actions/run', async (c) => {
+    const body = z.object({ planId: z.string().min(1).max(200) }).safeParse(await json(c.req.raw));
+    if (!body.success) return c.json(invalid, 400);
+    try {
+      return c.json(await watch.actions.run(body.data.planId, 'owner'));
+    } catch (error) {
+      return actionError(c, error);
+    }
+  });
+  api.get('/api/actions/runs/:id', (c) => {
+    const run = watch.actions.get(c.req.param('id'));
+    return run ? c.json(run) : c.json(notFound, 404);
+  });
+  for (const verb of ['rollback', 'cancel'] as const) {
+    api.post(`/api/actions/runs/:id/${verb}`, async (c) => {
+      try {
+        return c.json(await watch.actions[verb](c.req.param('id')));
+      } catch (error) {
+        return actionError(c, error);
+      }
+    });
+  }
+  api.get('/api/approvals', (c) => c.json(watch.actions.approvals()));
+  api.post('/api/approvals/:id', async (c) => {
+    const body = z.object({ decision: z.enum(['approve', 'deny']) }).safeParse(await json(c.req.raw));
+    if (!body.success) return c.json(invalid, 400);
+    try {
+      return c.json(await watch.actions.decide(c.req.param('id'), body.data.decision));
+    } catch (error) {
+      return actionError(c, error);
+    }
+  });
+  api.post('/api/backups/:id/cloud', (c) => c.json({ error: 'Cloud backup arrives once its backend is chosen' }, 501));
+  api.get('/api/assistant', (c) => c.json(watch.assistant()));
+  api.patch('/api/assistant/tools/:name', (c) => c.json({ error: 'Tool switches are not built yet' }, 501));
+  api.get('/api/agents', (c) => c.json(watch.agents()));
   api.get('/api/logs', (c) => {
     const query = logsQuery.safeParse(c.req.query());
     if (!query.success) return c.json(invalid, 400);

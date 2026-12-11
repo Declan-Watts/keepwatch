@@ -1,9 +1,12 @@
 import { join } from 'node:path';
 import type { DemoSet } from '@keepwatch/fixtures';
+import { agents as demoAgents } from '@keepwatch/fixtures/actions';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
+  AgentsView,
   ApiRoutes,
   App,
+  AssistantView,
   BackupsView,
   CollectorStatus,
   Drift,
@@ -16,7 +19,10 @@ import type {
   NetworkView,
   Series,
 } from '@keepwatch/shared';
+import { ActionEngine } from '../actions/engine';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
+import { assistantView } from '../assistant';
+import { agentsCollector } from '../collectors/agents';
 import { asusCollector } from '../collectors/asus';
 import { beszelCollector } from '../collectors/beszel';
 import { checksCollector } from '../collectors/checks';
@@ -115,6 +121,7 @@ export class Keepwatch {
   private set: DemoSet = 'typical';
   private lastMaintenance = -Infinity;
   private readonly logStore: LogStore;
+  readonly actions: ActionEngine;
 
   constructor(
     readonly config: Config,
@@ -125,6 +132,7 @@ export class Keepwatch {
       option.memory,
     );
     this.sessions = this.history;
+    this.actions = new ActionEngine(config, () => this.set);
     this.logStore = new LogStore(
       config.mode === 'demo' ? join(config.server.data_dir, 'demo') : config.server.data_dir,
       option.memory,
@@ -132,7 +140,7 @@ export class Keepwatch {
     this.configured = configApps(config.apps);
     const enabled: Collector[] = [];
     if (config.mode === 'live') {
-      const { proxmox, beszel, nginx, checks, synology, asus, probe } = config.collectors;
+      const { proxmox, beszel, nginx, checks, synology, asus, probe, agents } = config.collectors;
       if (proxmox.enabled) {
         enabled.push(proxmoxCollector(proxmox, config.lab.timezone));
         if (proxmox.firewall) enabled.push(proxmoxFirewallCollector(proxmox));
@@ -144,6 +152,7 @@ export class Keepwatch {
       if (synology.enabled) enabled.push(synologyCollector(synology, config.lab.timezone));
       if (asus.enabled) enabled.push(asusCollector(asus));
       if (probe.enabled) enabled.push(probeCollector(probe));
+      if (agents.enabled) enabled.push(agentsCollector(agents));
       for (const [id, name, source] of [
         ['proxmox', 'Proxmox', proxmox],
         ['proxmox-firewall', 'Proxmox firewall', { ...proxmox, enabled: proxmox.enabled && proxmox.firewall }],
@@ -154,6 +163,7 @@ export class Keepwatch {
         ['synology', 'Synology DSM', synology],
         ['asus', 'ASUS router', asus],
         ['probe', 'Outside probe', probe],
+        ['agents', 'Agents', agents],
       ] as const) {
         this.statuses.set(id, {
           id,
@@ -187,6 +197,7 @@ export class Keepwatch {
     this.listeners.clear();
     this.history.close();
     this.logStore.close();
+    this.actions.close();
   }
 
   read() {
@@ -212,6 +223,22 @@ export class Keepwatch {
   logs(query: LogsQuery): LogsView {
     if (this.config.mode === 'demo') return demoLogs(this.set, query);
     return this.logStore.query(query);
+  }
+
+  agents(): AgentsView {
+    if (this.config.mode === 'demo') return demoAgents(this.set);
+    return (
+      this.collection.get('agents')?.agents ?? {
+        runs: [],
+        activity: { stepSeconds: 3600, values: [] },
+        bots: [],
+        secrets: [],
+      }
+    );
+  }
+
+  assistant(): AssistantView {
+    return assistantView(this.config, this.set, this.actions.approvals());
   }
 
   /** Start an outside probe now. Demo mode reports success without doing anything. */

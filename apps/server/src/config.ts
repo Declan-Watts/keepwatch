@@ -82,6 +82,7 @@ const nginxSettings = { interval: duration.prefault('10m') };
 const synologySettings = { interval: duration.prefault('5m'), insecure_tls: z.boolean().default(false) };
 const asusSettings = { interval: duration.prefault('10m'), insecure_tls: z.boolean().default(false) };
 const probeSettings = { interval: duration.prefault('1h') };
+const agentsSettings = { interval: duration.prefault('2m') };
 const bindHost = z.string().refine((value) => isIP(value) !== 0 || /^[a-z0-9][a-z0-9.-]*$/i.test(value));
 const configSchema = z.object({
   mode: z.enum(['demo', 'live']).default('demo'),
@@ -182,6 +183,24 @@ const configSchema = z.object({
           }),
         ])
         .prefault({ enabled: false }),
+      agents: z
+        .discriminatedUnion('enabled', [
+          z.object({
+            ...agentsSettings,
+            enabled: z.literal(true),
+            /** Where agent activity lives on this machine (Builder K defines what each source reads). */
+            sources: z.array(z.object({ kind: z.string().min(1), path: path })).default([]),
+            /** Directories with env-style secret files: Keepwatch reads NAMES only, never values. */
+            secret_dirs: z.array(path).default([]),
+          }),
+          z.object({
+            ...agentsSettings,
+            enabled: z.literal(false),
+            sources: z.array(z.object({ kind: z.string(), path })).default([]),
+            secret_dirs: z.array(path).default([]),
+          }),
+        ])
+        .prefault({ enabled: false }),
       checks: z
         .object({
           enabled: z.boolean().default(true),
@@ -198,6 +217,14 @@ const configSchema = z.object({
             .default([]),
         })
         .prefault({}),
+    })
+    .prefault({}),
+  /** Phase 3: allow Keepwatch to change the lab (each run still needs an approval). Off by default. */
+  actions: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Minutes a plan stays valid for approval. */
+      plan_ttl: duration.prefault('30m'),
     })
     .prefault({}),
   apps: z.array(appInput).default([]),

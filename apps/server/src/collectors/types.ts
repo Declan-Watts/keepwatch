@@ -1,4 +1,5 @@
 import type {
+  AgentsView,
   App,
   AppSuggestion,
   BackupsView,
@@ -45,6 +46,7 @@ export interface Collection {
   checks?: CheckResult[];
   backups?: BackupsView;
   network?: NetworkPart;
+  agents?: AgentsView;
   /** New log lines since the last run (the log store keeps history). */
   logs?: LogLine[];
   metrics?: MetricSample[];

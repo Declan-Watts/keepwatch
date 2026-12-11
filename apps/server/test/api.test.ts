@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ApiRoutes, KeepwatchEvent } from '@keepwatch/shared';
+import type { ActionRoutes, ApiRoutes, KeepwatchEvent } from '@keepwatch/shared';
 import { createApi } from '../src/api';
 import { parseConfig } from '../src/config';
 import { Keepwatch } from '../src/store/snapshot';
@@ -13,10 +13,12 @@ const payload = (method: string, data: unknown): RequestInit => ({
   body: JSON.stringify(data),
 });
 
-async function get<T extends keyof ApiRoutes & `GET ${string}`>(api: ReturnType<typeof createApi>, route: T) {
+type Routes = ApiRoutes & ActionRoutes;
+
+async function get<T extends keyof Routes & `GET ${string}`>(api: ReturnType<typeof createApi>, route: T) {
   const response = await api.request(route.slice(4));
   expect(response.status).toBe(200);
-  return (await response.json()) as ApiRoutes[T];
+  return (await response.json()) as Routes[T];
 }
 
 test('serves every typed GET route, with ISO timestamps and CORS for web dev', async () => {
@@ -147,6 +149,31 @@ test('streams snapshot changes over SSE', async () => {
     expect(event).toMatchObject({ type: 'snapshot', changed: expect.arrayContaining(['hosts', 'findings']) });
   } finally {
     await reader?.cancel();
+    await watch.close();
+  }
+});
+
+test('serves the phase 3–4 routes from fixtures in demo mode and refuses unbuilt writes', async () => {
+  const watch = new Keepwatch(parseConfig(''), { memory: true });
+  const api = createApi(watch);
+  try {
+    const actions = await get(api, 'GET /api/actions');
+    expect(actions.runbooks.length).toBeGreaterThan(0);
+    expect((await get(api, 'GET /api/assistant')).tools.length).toBeGreaterThan(0);
+    expect((await get(api, 'GET /api/agents')).secrets.every((s) => !('value' in s))).toBe(true);
+    expect(await get(api, 'GET /api/approvals')).toEqual([]);
+    const plan = await api.request(
+      '/api/actions/plan',
+      payload('POST', { runbookId: 'free-space', hostId: 'devbox', params: {} }),
+    );
+    expect(plan.status).toBe(200);
+    expect(await plan.json()).toMatchObject({ runbookId: 'free-space', hostId: 'devbox', steps: expect.any(Array) });
+    expect((await api.request('/api/actions/plan', payload('POST', { runbookId: 'rm-rf', hostId: 'x' }))).status).toBe(
+      400,
+    );
+    expect((await api.request('/api/actions/run', payload('POST', { planId: 'plan-x' }))).status).toBe(501);
+    expect((await api.request('/api/actions/runs/missing')).status).toBe(404);
+  } finally {
     await watch.close();
   }
 });
