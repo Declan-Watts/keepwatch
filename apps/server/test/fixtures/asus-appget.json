@@ -1,0 +1,31 @@
+{
+  "productid": "RT-EXAMPLE",
+  "firmver": "3.0.0.4",
+  "buildno": "388_99999",
+  "lan_ipaddr": "10.77.0.1",
+  "wan0_ipaddr": "203.0.113.45",
+  "vts_enable_x": "1",
+  "vts_rulelist": "<web>443>10.77.0.20>443>TCP>&#60game>27015:27020>10.77.0.31>>BOTH><vpn>51820>10.77.0.20>>UDP><broken>99999>10.77.0.20>1>TCP><nohost>8080>not-an-ip>80>TCP>",
+  "get_clientlist": {
+    "maclist": ["02:00:00:00:00:01", "02:00:00:00:00:02"],
+    "ClientAPILevel": "2",
+    "02:00:00:00:00:01": {
+      "mac": "02:00:00:00:00:01",
+      "name": "media-box",
+      "nickName": "",
+      "ip": "10.77.0.20",
+      "vendor": "Example Corp",
+      "isOnline": "1"
+    },
+    "02:00:00:00:00:02": {
+      "mac": "02:00:00:00:00:02",
+      "name": "",
+      "nickName": "Laptop",
+      "ip": "10.77.0.31",
+      "vendor": "",
+      "isOnline": "0"
+    }
+  },
+  "netdev": { "INTERNET_rx": "0x3B9ACA00", "INTERNET_tx": "0x1DCD6500" },
+  "uptime": " Thu, 10 Dec 2026 09:00:00 +0000(86400 secs since boot)"
+}
