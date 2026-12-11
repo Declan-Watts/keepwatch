@@ -132,6 +132,7 @@ Accepts reports from [keepwatch-agent](../apps/agent/README.md) at `POST /api/ag
 | `enabled` | bool | `false` | When off, the report route answers 404. |
 | `tokens_file` | path | *required* | Hashed per-host agent tokens, managed with `cli.ts agent-token`. |
 | `interval` | duration | `30s` | How often Keepwatch reads the latest reports. Set the agents to the same or a longer interval. |
+| `listen` | `{ host, port }` | none | A second listener (for example a LAN address) that serves only `POST /api/agent/report`, for hosts that can't reach the main address. Everything else on it answers 404. |
 
 ### `collectors.checks`
 

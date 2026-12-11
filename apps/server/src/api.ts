@@ -108,6 +108,17 @@ async function json(request: Request): Promise<unknown> {
   }
 }
 
+/** The agent-only listener (`collectors.keepwatch_agent.listen`): the report route and nothing else. */
+export function createAgentApi(watch: Keepwatch, now = Date.now) {
+  return (request: Request) => {
+    const settings = watch.config.collectors.keepwatch_agent;
+    const path = new URL(request.url).pathname;
+    if (watch.config.mode !== 'live' || !settings.enabled || request.method !== 'POST' || path !== '/api/agent/report')
+      return Response.json(notFound, { status: 404 });
+    return handleAgentReport(request, { inbox: watch.agentInbox, tokensFile: settings.tokens_file, now: now() });
+  };
+}
+
 export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   const api = new Hono<RequestEnv>();
   const passwordHash = readPasswordHash(watch.config);

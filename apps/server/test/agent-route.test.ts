@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { collect } from '../../agent/src/collect';
 import { fakeRun, fullOutputs } from '../../agent/test/fakes';
 import { addAgentToken } from '../src/agent-tokens';
-import { createApi } from '../src/api';
+import { createAgentApi, createApi } from '../src/api';
 import { newCredential, writePrivate } from '../src/auth';
 import { parseConfig } from '../src/config';
 import { Keepwatch } from '../src/store/snapshot';
@@ -124,6 +124,35 @@ test('bearer per host, size cap and rate limit, without a session; a valid repor
         .services.filter(({ hostId }) => hostId === 'web-01')
         .map(({ name }) => name),
     ).toContain('tasks-web');
+  } finally {
+    await watch.close();
+  }
+});
+
+test('the agent-only listener serves the report route and nothing else', async () => {
+  const watch = new Keepwatch(
+    parseConfig(`
+      mode: live
+      collectors:
+        checks: { enabled: false }
+        keepwatch_agent: { enabled: true, tokens_file: ${tokensFile}, listen: { host: 127.0.0.1, port: 18999 } }
+    `),
+    { memory: true },
+  );
+  try {
+    const handle = createAgentApi(watch);
+    const base = 'http://192.0.2.10:18999';
+    expect((await handle(new Request(`${base}/`))).status).toBe(404);
+    expect((await handle(new Request(`${base}/api/health`))).status).toBe(404);
+    expect((await handle(new Request(`${base}/api/agent/report`))).status).toBe(404);
+    const unsigned = await handle(
+      new Request(`${base}/api/agent/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      }),
+    );
+    expect(unsigned.status).toBe(401);
   } finally {
     await watch.close();
   }

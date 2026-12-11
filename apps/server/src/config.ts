@@ -88,7 +88,11 @@ const synologySettings = { interval: duration.prefault('5m'), insecure_tls: z.bo
 const asusSettings = { interval: duration.prefault('10m'), insecure_tls: z.boolean().default(false) };
 const probeSettings = { interval: duration.prefault('1h') };
 const agentsSettings = { interval: duration.prefault('2m') };
-const keepwatchAgentSettings = { interval: duration.prefault('30s') };
+const keepwatchAgentSettings = {
+  interval: duration.prefault('30s'),
+  /** Optional second listener (e.g. a LAN address) that serves only the report route, for hosts outside the tailnet. */
+  listen: z.object({ host: z.string().min(1), port: z.number().int().min(1).max(65535) }).optional(),
+};
 const bindHost = z.string().refine((value) => isIP(value) !== 0 || /^[a-z0-9][a-z0-9.-]*$/i.test(value));
 const configSchema = z
   .object({
