@@ -156,32 +156,40 @@ async function callWorker(
 /** Findings from outside evidence: sites served without a login, and forwards nothing answers behind. */
 export function probeFindings(view: NetworkView): Finding[] {
   const findings: Finding[] = [];
+  const quiet = new Map<number, (typeof view.forwards)[number]>();
+  const seen = new Set<number>();
   for (const f of view.forwards) {
     const probe = f.probe;
-    if (!probe) continue;
-    const base = {
-      source: 'probe' as const,
-      since: probe.at,
-      link: { page: 'network' as const, id: f.id },
-      ...(f.targetHostId ? { hostId: f.targetHostId } : {}),
-    };
+    // A TCP/UDP pair of forwards shares one probe result: judge each port once.
+    if (!probe || seen.has(f.externalPort)) continue;
+    seen.add(f.externalPort);
     const noLogin = probe.detail.find((line) => /^\d+ without a login$/.test(line));
     if (probe.state === 'open' && noLogin)
       findings.push({
-        ...base,
+        source: 'probe',
+        since: probe.at,
+        link: { page: 'network', id: f.id },
+        ...(f.targetHostId ? { hostId: f.targetHostId } : {}),
         id: `probe:${f.id}:no-login`,
         severity: 'warn',
         title: `Port ${f.externalPort} open without login`,
         basedOn: ['Outside probe', ...probe.detail.filter((line) => line === noLogin || line.endsWith(', no login'))],
       });
-    if (probe.state === 'no-answer')
-      findings.push({
-        ...base,
-        id: `probe:${f.id}:no-answer`,
-        severity: 'info',
-        title: `Forward ${f.externalPort} answers nothing`,
-        basedOn: ['Outside probe', 'Forwarded port has nothing behind it'],
-      });
+    if (probe.state === 'no-answer') quiet.set(f.externalPort, f);
+  }
+  // Forwards with nothing behind them: one finding listing the ports.
+  const [first] = quiet.values();
+  if (first?.probe) {
+    const ports = [...quiet.keys()].sort((a, b) => a - b);
+    findings.push({
+      source: 'probe',
+      since: first.probe.at,
+      link: { page: 'network', id: first.id },
+      id: 'probe:no-answer',
+      severity: 'info',
+      title: ports.length === 1 ? `Forward ${ports[0]} answers nothing` : `${ports.length} forwards answer nothing`,
+      basedOn: ['Outside probe', ports.join(', ')],
+    });
   }
   return findings;
 }
