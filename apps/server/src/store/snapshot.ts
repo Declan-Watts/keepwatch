@@ -39,6 +39,7 @@ import type { AppInput, AppPatch, Config } from '../config';
 import { buildNetworkView } from '../network';
 import { linearDrift, ruleFindings } from '../rules';
 import { nasFindings } from '../rules-nas';
+import { networkFindings } from '../rules-network';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
 import { mergeLiveHosts, uniqueHost } from './live-hosts';
@@ -227,6 +228,7 @@ export class Keepwatch {
       services: this.snapshot.services,
       parts,
       probe: { lastRunAt: probeStatus?.lastRunAt, running: this.scheduler.isRunning('probe') },
+      backups: this.snapshot.backups,
     });
   }
 
@@ -262,6 +264,10 @@ export class Keepwatch {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  demoSet(): DemoSet {
+    return this.set;
   }
 
   switchDemo(set: DemoSet) {
@@ -345,6 +351,20 @@ export class Keepwatch {
     }
   }
 
+  /** Median daily blocked count per kind over the past week (needs 3+ days), for the spike rule. */
+  private blockedBaseline(view: NetworkView, at: number) {
+    return Object.fromEntries(
+      view.traffic.blocked.flatMap(({ kind }) => {
+        const days = this.history
+          .series('lab', `blocked:${kind}`, DAY, 8, at)
+          .values.slice(0, -1)
+          .filter((v): v is number => typeof v === 'number')
+          .sort((a, b) => a - b);
+        return days.length >= 3 ? [[kind, days[Math.floor(days.length / 2)] ?? 0]] : [];
+      }),
+    );
+  }
+
   private record(status: CollectorStatus, part?: Collection) {
     const now = new Date();
     this.history.recordRun(status, epoch(now));
@@ -358,6 +378,9 @@ export class Keepwatch {
         const hostsFor = (id: string) => (id === status.id ? merged : this.collection.get(id))?.hosts ?? [];
         const { hosts } = mergeLiveHosts(hostsFor('proxmox'), hostsFor('beszel'));
         allMetrics.push({ hostId: 'lab', metric: 'hostsUp', ts: epoch(now), value: hosts.filter(hostUp).length });
+      }
+      for (const { kind, count } of part.network?.blocked ?? []) {
+        allMetrics.push({ hostId: 'lab', metric: `blocked:${kind}`, ts: epoch(now), value: count });
       }
       this.history.record(allMetrics, hourly ?? [], checkSamples ?? []);
       this.maintain(now, Boolean(hourly?.length));
@@ -503,6 +526,13 @@ export class Keepwatch {
     const collected = [...this.statuses.values()].every(
       ({ id, status }) => status === 'disabled' || this.collection.has(id),
     );
+    const network = buildNetworkView({
+      hosts: details,
+      services,
+      parts: parts.flatMap((part) => (part.network ? [part.network] : [])),
+      probe: { running: false },
+      backups,
+    });
     const findings = this.history
       .dateFindings(
         [
@@ -512,14 +542,8 @@ export class Keepwatch {
             details,
             (hostId, diskId) => this.history.series(hostId, `badSectors:${diskId}`, DAY, 8, at).values[0] ?? undefined,
           ),
-          ...probeFindings(
-            buildNetworkView({
-              hosts: details,
-              services,
-              parts: parts.flatMap((part) => (part.network ? [part.network] : [])),
-              probe: { running: false },
-            }),
-          ),
+          ...probeFindings(network),
+          ...networkFindings(network, this.blockedBaseline(network, at)),
         ],
         generatedAt,
         collected,

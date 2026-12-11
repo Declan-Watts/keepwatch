@@ -40,6 +40,8 @@ collectors:
     # Read reverse-proxy hosts to discover apps. Either a local directory or a remote one over SSH (read-only `cat`).
     conf_dir: /etc/nginx/sites-enabled
     # ssh: { host: edge.example.net, user: keepwatch, paths: [/etc/nginx/sites-enabled] }
+    # Which host runs nginx, for the network map (host id, name or IP; defaults to ssh.host).
+    # host: edge
     interval: 10m
 
   checks:

@@ -47,7 +47,7 @@ test('reconciles Beszel metrics and containers with Proxmox guests after either 
   const config = parseConfig(`
     mode: live
     collectors:
-      proxmox: { enabled: true, interval: 5s, url: ${origin}, token_file: 'env:KEEPWATCH_MERGE_PVE', logs: false }
+      proxmox: { enabled: true, interval: 5s, url: ${origin}, token_file: 'env:KEEPWATCH_MERGE_PVE', logs: false, firewall: false }
       beszel: { enabled: true, interval: 5s, url: ${origin}, credentials_file: 'env:KEEPWATCH_MERGE_BESZEL' }
       checks: { interval: 5s }
     apps:

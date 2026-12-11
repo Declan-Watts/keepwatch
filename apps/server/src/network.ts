@@ -25,10 +25,8 @@ export interface ProxyVhost extends VirtualHost {
   port: number;
 }
 
-/** NetworkPart plus facts the shared collector type does not carry yet. */
-export interface NetworkFacts extends NetworkPart {
-  vhosts?: ProxyVhost[];
-}
+/** What collectors report about the network (kept as a name for the builders' code). */
+export type NetworkFacts = NetworkPart;
 
 export interface NetworkInput {
   hosts: HostDetail[];

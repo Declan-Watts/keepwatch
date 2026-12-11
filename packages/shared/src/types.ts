@@ -328,5 +328,10 @@ export interface ApiRoutes {
   'GET /api/backups': BackupsView;
   'GET /api/findings': Finding[];
   'GET /api/collectors': CollectorStatus[];
-  'GET /api/health': { ok: true; version: string; mode: 'live' | 'demo' };
+  'GET /api/health': {
+    ok: true;
+    version: string;
+    mode: 'live' | 'demo' /** Demo scenario, in demo mode. */;
+    set?: 'typical' | 'incident';
+  };
 }

@@ -14,6 +14,7 @@ import type {
   TopologyEdge,
   TrafficView,
 } from '@keepwatch/shared';
+import type { ProxyVhost } from '../network';
 import type { CheckSample, MetricSample } from '../store/db';
 
 export interface Discovery extends AppSuggestion {
@@ -37,6 +38,8 @@ export interface NetworkPart {
   events?: SecurityEvent[];
   /** Outside probe results keyed by external port. */
   probes?: Record<number, NonNullable<PortForward['probe']>>;
+  /** Hostnames a reverse proxy serves (attached to forwards that land on the proxy). */
+  vhosts?: ProxyVhost[];
 }
 
 export interface Collection {

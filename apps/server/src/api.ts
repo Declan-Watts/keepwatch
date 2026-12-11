@@ -178,6 +178,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
       ok: true,
       version: metadata.version,
       mode: watch.config.mode,
+      ...(watch.config.mode === 'demo' ? { set: watch.demoSet() } : {}),
     } satisfies ApiRoutes['GET /api/health']),
   );
   api.get('/api/overview', (c) => c.json(watch.read().overview));

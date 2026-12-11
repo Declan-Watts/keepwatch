@@ -72,8 +72,8 @@ const ssh = z.object({
 const proxmoxSettings = {
   interval: duration.prefault('30s'),
   insecure_tls: z.boolean().default(false),
-  /** Phase 2: read firewall rules (Builder C flips the default to true when built). */
-  firewall: z.boolean().default(false),
+  /** Read cluster, node and guest firewall rules + 24 h drop counts (GET only). */
+  firewall: z.boolean().default(true),
   /** Read node syslog + task log into Logs (token needs Sys.Syslog + Sys.Audit on /nodes). */
   logs: z.boolean().default(true),
 };
