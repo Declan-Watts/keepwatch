@@ -1,0 +1,65 @@
+import type { Finding, RunbookId, Severity } from '@keepwatch/shared';
+import type { IconName, Tone } from './format';
+
+/** The one primary button a finding sheet offers. */
+export type NextStep =
+  | { kind: 'runbook'; runbookId: Extract<RunbookId, 'apply-pending' | 'grow-disk'>; hostId: string; label: string }
+  | { kind: 'page'; to: string; label: string };
+
+export const SEVERITY_ORDER: Severity[] = ['crit', 'warn', 'info'];
+
+export const SEVERITY_LABEL: Record<Severity, string> = { crit: 'Critical', warn: 'Warning', info: 'Info' };
+
+export function severityTone(severity: Severity): Tone {
+  return severity === 'info' ? 'sky' : severity;
+}
+
+export function findingGlyph(finding: Finding): IconName {
+  const t = finding.title.toLowerCase();
+  if (t.includes('disk')) return 'disk';
+  if (t.includes('login') || t.includes('site') || t.includes('port')) return 'unlock';
+  if (t.includes('backup') || t.includes('backed')) return 'cloud';
+  if (t.includes('down')) return 'x';
+  return 'alert';
+}
+
+/** Findings grouped crit, warn, info; empty groups left out. */
+export function groupBySeverity(findings: Finding[]): { severity: Severity; findings: Finding[] }[] {
+  return SEVERITY_ORDER.map((severity) => ({
+    severity,
+    findings: findings.filter((f) => f.severity === severity),
+  })).filter((g) => g.findings.length > 0);
+}
+
+/**
+ * Picks the finding's next step: a fitting runbook when the host can run it (`canRun`), else the page it links to,
+ * else its host. Null when there is nowhere useful to go.
+ */
+export function findingNextStep(
+  finding: Finding,
+  hostName: (hostId: string) => string,
+  canRun: (runbookId: RunbookId, hostId: string) => boolean,
+): NextStep | null {
+  const { hostId, link } = finding;
+  if (hostId) {
+    if (finding.id.endsWith(':pending') && canRun('apply-pending', hostId)) {
+      return { kind: 'runbook', runbookId: 'apply-pending', hostId, label: 'Apply' };
+    }
+    if (/\bfull\b/i.test(finding.title) && canRun('grow-disk', hostId)) {
+      return { kind: 'runbook', runbookId: 'grow-disk', hostId, label: 'Grow disk' };
+    }
+  }
+  if (/never backed up/i.test(finding.title)) return { kind: 'page', to: '/backups', label: 'Open Backups' };
+  switch (link?.page) {
+    case 'backups':
+      return { kind: 'page', to: '/backups', label: 'Open Backups' };
+    case 'network':
+      return { kind: 'page', to: '/network?tab=exposure', label: 'Open Network' };
+    case 'monitors':
+      return { kind: 'page', to: '/monitors', label: 'Open Monitors' };
+    case 'app':
+      return { kind: 'page', to: '/apps', label: 'Open Apps' };
+  }
+  const target = link?.page === 'host' ? (link.id ?? hostId) : hostId;
+  return target ? { kind: 'page', to: `/hosts/${target}`, label: `Open ${hostName(target)}` } : null;
+}
