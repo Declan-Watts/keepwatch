@@ -6,6 +6,16 @@ Keepwatch is an open-source dashboard that brings server health, backup coverage
 scans together. See which Linux packages, app dependencies and running Docker images have known
 vulnerabilities, then check whether a fix is available. You choose when to update.
 
+## Film and audio
+
+[Watch the 36-second film](https://declan-watts.github.io/keepwatch/film/keepwatch.mp4) or
+[play the 15-second vertical cut](https://declan-watts.github.io/keepwatch/film/keepwatch-vertical.mp4).
+Both use the sample lab, a synthetic English voiceover and an original instrumental score,
+[First Light](https://declan-watts.github.io/keepwatch/film/first-light.mp3).
+
+Each MP4 includes an English caption track. For platforms that accept a separate WebVTT file,
+download the [widescreen captions](film/keepwatch.vtt) or [vertical captions](film/keepwatch-vertical.vtt).
+
 ## Artwork
 
 | Asset | Use |

@@ -48,6 +48,8 @@ jobs:
           for host in $hosts; do
             mkdir -p "hosts/$host" && cp index.html "hosts/$host/index.html"
           done
+      - name: Include the narrated films, captions and soundtrack
+        run: cp -R brand/film apps/web/dist/film
       - uses: actions/upload-pages-artifact@v5
         with:
           path: apps/web/dist

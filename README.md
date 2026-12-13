@@ -13,6 +13,7 @@
 
 <p align="center">
   <b><a href="https://declan-watts.github.io/keepwatch/">Try the interactive demo</a></b>
+  · <a href="https://declan-watts.github.io/keepwatch/film/keepwatch.mp4">Watch the 36-second film</a>
   · <a href="https://declan-watts.github.io/keepwatch/security/">Explore a security scan</a>
   · <a href="docs/install.md#your-own-lab-in-docker">Connect your lab</a>
   · <a href="docs/collectors.md">Supported sources</a>
