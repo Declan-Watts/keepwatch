@@ -17,8 +17,10 @@ export function Grove({ mood }: { mood: CompanionMood }) {
   return (
     <div className="kw-grove" aria-hidden="true">
       <svg viewBox="0 0 560 218" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
-        <circle cx="386" cy="85" r="63" fill="var(--sun)" />
-        <circle className="kw-moon" cx="365" cy="64" r="53" fill="var(--grove)" />
+        <g className="kw-sky">
+          <circle cx="386" cy="85" r="63" fill="var(--sun)" />
+          <circle className="kw-moon" cx="365" cy="64" r="53" fill="var(--grove)" />
+        </g>
         <path fill="var(--far)" d="M0 166 Q80 163 162 124 T350 116 T560 60 V218H0" />
         <path fill="var(--middle)" d="M0 198 Q120 137 240 153 T466 113 L560 115V218H0" />
         <path

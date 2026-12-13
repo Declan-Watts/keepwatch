@@ -286,6 +286,12 @@
   }
   .kw-grove {
     width: 55%;
+    /* The copy occupies up to 66% of the card. Fade in the landscape beyond it. */
+    mask-image: linear-gradient(90deg, transparent 38%, #000 53%);
+  }
+  .kw-sky {
+    transform-origin: top right;
+    transform: scale(0.64);
   }
   .kw-grove .kw-perch {
     width: 40%;
