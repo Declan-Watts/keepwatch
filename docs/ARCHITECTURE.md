@@ -28,6 +28,10 @@ Most collectors pull. `keepwatch-agent` pushes one report per interval to `POST 
 token, and may only describe its own host. The outside probe is a Cloudflare Worker you deploy, which only probes the
 address that calls it.
 
+The [daily security collector](security-scans.md) checks Linux hosts locally or over SSH. It reads APT
+updates and uses Trivy to check host packages, applications and running Docker images. The snapshot carries
+the findings. The Security page requests the full reports separately from `security.db`.
+
 ## Findings and drift
 
 Rules turn the snapshot into findings ("needs you"). Each finding records the evidence it is based on. The drift

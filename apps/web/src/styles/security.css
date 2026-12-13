@@ -1,0 +1,225 @@
+.kw-security {
+  display: grid;
+  grid-template-columns: minmax(190px, 23%) minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.kw-security small {
+  display: block;
+  font-size: 13px;
+  margin-top: 3px;
+}
+.kw-security .kw-muted {
+  font-size: 13px;
+}
+.kw-scan-hosts button,
+.kw-security-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-block: 13px;
+  width: 100%;
+}
+.kw-scan-hosts button {
+  padding-inline: 12px;
+  border-radius: 12px;
+  text-align: left;
+}
+.kw-scan-hosts button:hover {
+  background: var(--soft);
+}
+.kw-scan-hosts button[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--accent);
+}
+.kw-scan-hosts details {
+  padding: 14px 8px 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.kw-security summary {
+  cursor: pointer;
+}
+.kw-security-report {
+  overflow: hidden;
+}
+.kw-scan-intro {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 154px;
+  margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 15px;
+  padding: var(--pad);
+  background: var(--grove);
+}
+.kw-scan-intro .kw-grove {
+  width: min(52%, 398px);
+  mask-image: linear-gradient(90deg, transparent, black 34%);
+}
+.kw-scan-intro .kw-grove + div {
+  position: relative;
+  width: 62%;
+  line-height: 1.5;
+}
+.kw-scan-intro b {
+  font-size: 13px;
+  gap: 6px;
+}
+.kw-scan-intro h2 {
+  font-size: clamp(24px, 2vw, 32px);
+  margin: 6px 0;
+}
+.kw-scan-versions span {
+  display: inline-block;
+  max-width: 100%;
+}
+.kw-scan-versions span + span::before {
+  content: "·";
+  padding-inline: 5px;
+}
+.kw-scan-schedule .btn {
+  flex-shrink: 0;
+}
+/* Give Hoot's status light the shield silhouette from the security artwork. */
+.kw-scan-intro .kw-perch .kw-light {
+  r: 5px;
+  clip-path: polygon(50% 0, 94% 16%, 90% 60%, 75% 84%, 50% 100%, 25% 84%, 10% 60%, 6% 16%) fill-box;
+}
+.kw-security-report .kw-note {
+  margin-top: 14px;
+  font-size: 14px;
+}
+.kw-security-line,
+.kw-risk {
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.kw-security-line > :last-child {
+  text-align: right;
+}
+.kw-security-filters,
+.kw-security p {
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+.kw-security-filters {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.kw-security-filters select {
+  padding: 8px 12px;
+  background: var(--soft);
+  border-radius: 10px;
+  color: inherit;
+}
+.kw-security-filters input {
+  accent-color: var(--accent);
+}
+.kw-risk summary {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 75px minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 14px 0;
+}
+.kw-risk summary:hover {
+  background: var(--soft);
+}
+.kw-risk summary::-webkit-details-marker {
+  display: none;
+}
+.kw-risk[open] summary svg {
+  transform: rotate(90deg);
+}
+.kw-severity {
+  text-transform: capitalize;
+  color: var(--muted);
+  font-weight: 680;
+}
+.kw-security-critical,
+.kw-severity.risk-CRITICAL {
+  color: var(--bad);
+}
+.kw-severity.risk-HIGH {
+  color: var(--warn);
+}
+.kw-advisories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  background: var(--soft);
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 12px;
+  max-height: 260px;
+  overflow: auto;
+}
+.kw-advisories p {
+  width: 100%;
+  margin: 0;
+}
+.kw-advisories a {
+  text-decoration: underline;
+  color: var(--accent);
+}
+@media (max-width: 1050px) {
+  .kw-security {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kw-scan-hosts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+    gap: 6px;
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 10px;
+  }
+  .kw-scan-hosts button {
+    padding: 7px 8px;
+  }
+  .kw-scan-hosts .kw-heading,
+  .kw-scan-hosts button .ic {
+    display: none;
+  }
+  .kw-scan-hosts details {
+    grid-column: 1 / -1;
+    padding-block: 2px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 720px) {
+  .kw-scan-intro .kw-grove {
+    width: 55%;
+    mask-image: linear-gradient(90deg, transparent 38%, black 53%);
+  }
+  .kw-scan-intro .kw-grove + div {
+    width: 67%;
+    font-size: 13px;
+  }
+  .kw-scan-versions span {
+    display: block;
+  }
+  .kw-scan-versions span + span::before {
+    content: none;
+  }
+  .kw-risk summary {
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+  .kw-risk summary > :nth-child(2) {
+    grid-row: 2;
+  }
+  .kw-risk summary > :nth-child(3) {
+    grid-area: 2 / 2;
+  }
+  .kw-risk summary > :last-child {
+    justify-self: end;
+    font-size: 12px;
+  }
+  .kw-security .kw-mode {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}

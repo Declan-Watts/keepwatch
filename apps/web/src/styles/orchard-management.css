@@ -16,6 +16,7 @@
 }
 .login-card small {
   color: var(--muted);
+  text-wrap: balance;
   font-size: 13px;
   margin-bottom: 16px;
 }

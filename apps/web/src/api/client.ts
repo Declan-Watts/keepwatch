@@ -1,4 +1,5 @@
 import type { DemoSet } from '@keepwatch/fixtures';
+import { security as demoSecurity } from '@keepwatch/fixtures/api';
 import type { ApiRoutes } from '@keepwatch/shared';
 import {
   acceptDemoSuggestion,
@@ -292,6 +293,18 @@ export const apiClient = {
       () => fetchJson<ApiRoutes['GET /api/backups']>('/api/backups'),
       () => getDemoBackups(currentDemoSet),
     );
+  },
+
+  getSecurity(): Promise<ApiRoutes['GET /api/security']> {
+    return withFallback(
+      () => fetchJson<ApiRoutes['GET /api/security']>('/api/security'),
+      () => demoSecurity(currentDemoSet),
+    );
+  },
+
+  scanSecurity(): Promise<ApiRoutes['POST /api/security/scan']> {
+    if (fallbackDemo) return Promise.resolve({ started: true });
+    return fetchJson('/api/security/scan', { method: 'POST', body: '{}' });
   },
 
   getFindings(): Promise<ApiRoutes['GET /api/findings']> {

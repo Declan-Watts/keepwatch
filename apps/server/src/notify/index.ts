@@ -2,7 +2,7 @@
  * Notifications (wave 4): tell the owner when something needs them. Owner: Builder W.
  *
  * The store calls `onSnapshot` after every publish. A finding at or above `min_severity` is sent once per id (again
- * only if its severity rises), a waiting approval once per id, and a finding gone for 15 minutes counts as resolved.
+ * if severity rises or its revision changes), a waiting approval once per id, and a finding gone for 15 minutes counts as resolved.
  * Quiet hours hold everything but crit and send one digest afterwards. At most 10 messages go out per 10 minutes;
  * the overflow becomes one summary. Sent ids and held messages live in `notify.db` so a restart doesn't resend.
  */
@@ -49,6 +49,7 @@ const MIGRATIONS = [
   `CREATE TABLE findings (id TEXT PRIMARY KEY, severity TEXT NOT NULL, title TEXT NOT NULL, seen INTEGER NOT NULL);
    CREATE TABLE approvals (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
    CREATE TABLE held (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL);`,
+  `ALTER TABLE findings ADD COLUMN revision TEXT;`,
 ];
 
 const words = (text: string, max = 8) => text.split(/\s+/).filter(Boolean).slice(0, max).join(' ');
@@ -79,6 +80,7 @@ export function inQuietHours(range: string | undefined, date: Date, timeZone: st
 
 function findingPath(link: Finding['link']) {
   if (!link) return '/';
+  if (link.page === 'security') return link.id ? `/security?host=${encodeURIComponent(link.id)}` : '/security';
   if (link.page === 'host') return link.id ? `/hosts/${encodeURIComponent(link.id)}` : '/hosts';
   return link.page === 'app' ? '/apps' : `/${link.page}`;
 }
@@ -129,9 +131,12 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
     for (const finding of findings) {
       if (RANK[finding.severity] < RANK[config.min_severity]) continue;
       const row = db
-        .query<{ severity: Severity }, [string]>('SELECT severity FROM findings WHERE id = ?')
+        .query<{ severity: Severity; revision: string | null }, [string]>(
+          'SELECT severity, revision FROM findings WHERE id = ?',
+        )
         .get(finding.id);
-      const rises = !row || RANK[finding.severity] > RANK[row.severity];
+      const revision = finding.notificationRevision ?? null;
+      const rises = !row || RANK[finding.severity] > RANK[row.severity] || revision !== row.revision;
       if (rises) {
         fresh.push({
           type: 'finding',
@@ -143,8 +148,8 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
         });
       }
       db.query(
-        'INSERT INTO findings (id, severity, title, seen) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET severity = excluded.severity, title = excluded.title, seen = excluded.seen',
-      ).run(finding.id, rises ? finding.severity : (row?.severity ?? finding.severity), finding.title, t);
+        'INSERT INTO findings (id, severity, title, seen, revision) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET severity = excluded.severity, title = excluded.title, seen = excluded.seen, revision = excluded.revision',
+      ).run(finding.id, rises ? finding.severity : (row?.severity ?? finding.severity), finding.title, t, revision);
     }
     const gone = db
       .query<{ id: string; title: string }, [number]>('SELECT id, title FROM findings WHERE seen < ?')

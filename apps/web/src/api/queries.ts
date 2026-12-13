@@ -17,6 +17,7 @@ export const queryKeys = {
   apps: ['apps'] as const,
   monitors: ['monitors'] as const,
   backups: ['backups'] as const,
+  security: ['security'] as const,
   findings: ['findings'] as const,
   collectors: ['collectors'] as const,
   network: ['network'] as const,
@@ -101,6 +102,22 @@ export function useBackups() {
     queryKey: queryKeys.backups,
     queryFn: () => apiClient.getBackups(),
     staleTime: 15_000,
+  });
+}
+
+export function useSecurity() {
+  return useQuery({
+    queryKey: queryKeys.security,
+    queryFn: apiClient.getSecurity,
+    refetchInterval: (query) => (query.state.data?.running ? 30_000 : false),
+  });
+}
+
+export function useSecurityScan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: apiClient.scanSecurity,
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.security }),
   });
 }
 
@@ -305,6 +322,8 @@ export function useKeepwatchEvents(enabled: boolean): void {
               void qc.invalidateQueries({ queryKey: queryKeys.monitors });
             } else if (key === 'backups') {
               void qc.invalidateQueries({ queryKey: queryKeys.backups });
+            } else if (key === 'security') {
+              void qc.invalidateQueries({ queryKey: queryKeys.security });
             } else if (key === 'findings') {
               void qc.invalidateQueries({ queryKey: queryKeys.findings });
             } else if (key === 'collectors') {

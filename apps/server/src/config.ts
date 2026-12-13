@@ -6,6 +6,7 @@ import { parse } from 'yaml';
 import { z } from 'zod';
 import { cloudBackupSchema } from './cloud';
 import { notifySchema } from './notify/config';
+import { securitySchema } from './security/config';
 
 const units: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
 const duration = z.string().transform((value, ctx) => {
@@ -132,6 +133,7 @@ const configSchema = z
       .prefault({}),
     collectors: z
       .object({
+        security: securitySchema.prefault({}),
         proxmox: z
           .discriminatedUnion('enabled', [
             z.object({ ...proxmoxSettings, enabled: z.literal(true), url: sourceUrl, token_file: secretRef }),

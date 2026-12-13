@@ -364,3 +364,20 @@ describe('channels', () => {
     expect(logs[0]).toMatch(/^notify: ntfy ntfy\.example\.test failed \(/);
   });
 });
+
+test('a new advisory on an open security finding sends once and keeps its host link', async () => {
+  const { notifier, calls, time } = setup({ resolved: true }, { publicUrl: 'https://lab.example.test' });
+  const item = finding('security:host:advisories', 'crit', {
+    notificationRevision: 'a',
+    link: { page: 'security', id: 'pve:qemu:100' },
+  });
+  await notifier.onSnapshot([item], []);
+  await notifier.onSnapshot([item], []);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.raw).toContain('https://lab.example.test/security?host=pve%3Aqemu%3A100');
+  item.notificationRevision = 'b';
+  await notifier.onSnapshot([item], []);
+  time.advance(16 * MIN);
+  await notifier.onSnapshot([item], []);
+  expect(calls).toHaveLength(2);
+});

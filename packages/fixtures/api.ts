@@ -16,6 +16,8 @@ import type {
   HostSummary,
   Monitor,
   OverviewView,
+  ScanTarget,
+  SecurityView,
   ServiceSummary,
   Status,
 } from '@keepwatch/shared';
@@ -297,8 +299,16 @@ const SHORT: Record<string, string> = {
   'a-media-down': 'media is down',
 };
 
+const securityUpdate = {
+  name: 'libssl3t64',
+  installed: '3.0.13-0ubuntu3.5',
+  candidate: '3.0.13-0ubuntu3.6',
+  security: true,
+};
+const scanHosts = ['devbox', 'edge', 'media'];
+
 export function findings(set: DemoSet = 'typical'): Finding[] {
-  return demoLab[set].attention.map((a) => ({
+  const items = demoLab[set].attention.map<Finding>((a) => ({
     id: a.id,
     severity: a.sev === 'crit' ? 'crit' : 'warn',
     title: set === 'incident' && a.id === 'a-disk2' ? 'Disk 2 failing' : (SHORT[a.id] ?? a.title),
@@ -314,6 +324,23 @@ export function findings(set: DemoSet = 'typical'): Finding[] {
           ? { page: 'network' }
           : { page: 'host', id: a.host },
   }));
+  const incident = set === 'incident';
+  items.splice(incident ? 2 : 1, 0, {
+    id: 'security:devbox:advisories',
+    severity: incident ? 'crit' : 'warn',
+    title: incident ? 'Critical fix for the gateway' : 'Security update available',
+    hostId: 'devbox',
+    since: '120 min ago',
+    source: 'rule',
+    basedOn: [
+      incident
+        ? 'express 4.20.0 → 4.21.2'
+        : `${securityUpdate.name} · ${securityUpdate.installed} → ${securityUpdate.candidate}`,
+      'Daily security scan',
+    ],
+    link: { page: 'security', id: 'devbox' },
+  });
+  return items;
 }
 
 export function collectors(set: DemoSet = 'typical'): CollectorStatus[] {
@@ -322,7 +349,7 @@ export function collectors(set: DemoSet = 'typical'): CollectorStatus[] {
     if (!m) return 0;
     return Number(m[1]) * (m[2] === 'h' ? 3600 : m[2] === 'min' ? 60 : 1);
   };
-  return demoLab[set].collectors.map((c) => ({
+  const sources = demoLab[set].collectors.map<CollectorStatus>((c) => ({
     id: c.id,
     name: c.name,
     kind: c.kind,
@@ -331,6 +358,16 @@ export function collectors(set: DemoSet = 'typical'): CollectorStatus[] {
     status: c.status === 'ok' ? 'ok' : 'warn',
     items: c.items,
   }));
+  sources.push({
+    id: 'security',
+    name: 'Daily security scan',
+    kind: 'security',
+    intervalSeconds: DAY,
+    lastRunAt: new Date(Date.now() - 7200_000).toISOString(),
+    status: 'ok',
+    items: `${scanHosts.length} of ${scanHosts.length} hosts checked`,
+  });
+  return sources;
 }
 
 export function overview(set: DemoSet = 'typical'): OverviewView {
@@ -356,5 +393,96 @@ export function overview(set: DemoSet = 'typical'): OverviewView {
       },
     ],
     hostSummaries: hs,
+  };
+}
+
+export function security(set: DemoSet = 'typical'): SecurityView {
+  const attemptedAt = new Date(Date.now() - 7200_000).toISOString();
+  const incident = set === 'incident';
+  return {
+    enabled: true,
+    running: false,
+    intervalSeconds: DAY,
+    nextRunAt: new Date(Date.parse(attemptedAt) + DAY * 1000).toISOString(),
+    hosts: scanHosts.map((hostId) => {
+      const devbox = hostId === 'devbox';
+      const targets: ScanTarget[] = [
+        {
+          kind: 'host',
+          id: 'host',
+          label: 'Host packages',
+          checkedAt: attemptedAt,
+          packages: devbox ? 843 : 612,
+          risks: devbox
+            ? [
+                {
+                  name: securityUpdate.name,
+                  installed: securityUpdate.installed,
+                  fixed: securityUpdate.candidate,
+                  severity: 'HIGH',
+                  advisories: ['DEMO-2026-1042'],
+                },
+              ]
+            : [],
+        },
+      ];
+      if (devbox)
+        targets.push({
+          kind: 'app',
+          id: 'builder',
+          label: 'Site builder',
+          checkedAt: attemptedAt,
+          packages: 316,
+          risks: [{ name: 'cookie', installed: '0.6.0', severity: 'LOW', advisories: ['DEMO-2026-1500'] }],
+        });
+      const images = new Map<string, string[]>();
+      for (const c of demoLab[set].containers) {
+        if (c.host !== hostId || c.state !== 'running') continue;
+        const names = images.get(c.image) ?? [];
+        names.push(c.name);
+        images.set(c.image, names);
+      }
+      for (const [image, containers] of images) {
+        targets.push({
+          kind: 'image',
+          id: image,
+          label: image,
+          containers,
+          checkedAt: attemptedAt,
+          packages: 128,
+          risks: containers.includes('agent-gateway')
+            ? [
+                {
+                  name: 'express',
+                  installed: '4.20.0',
+                  fixed: '4.21.2',
+                  severity: incident ? 'CRITICAL' : 'MEDIUM',
+                  advisories: ['DEMO-2026-2301', 'DEMO-2026-2309'],
+                  changed: incident ? ['DEMO-2026-2309'] : undefined,
+                },
+              ]
+            : [],
+        });
+      }
+      return {
+        hostId,
+        scan: {
+          hostId,
+          attemptedAt,
+          databaseAt: attemptedAt,
+          updatesAt: attemptedAt,
+          os: demoLab[set].hosts.find((h) => h.id === hostId)?.os,
+          kernel: '6.8.0-52-generic',
+          docker: '28.3.3',
+          reboot: incident && hostId === 'edge',
+          warnings: [],
+          updates: [
+            ...(devbox ? [securityUpdate] : []),
+            { name: 'git', installed: '2.43.0-1ubuntu7.1', candidate: '2.43.0-1ubuntu7.2', security: false },
+          ],
+          targets,
+        },
+      };
+    }),
   };
 }

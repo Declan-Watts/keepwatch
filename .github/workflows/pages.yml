@@ -41,7 +41,7 @@ jobs:
         run: |
           cd apps/web/dist
           cp index.html 404.html
-          for route in actions agents apps assistant backups hosts logs monitors network services settings; do
+          for route in actions agents apps assistant backups hosts logs monitors network security services settings; do
             mkdir -p "$route" && cp index.html "$route/index.html"
           done
           hosts=$(cd ../../.. && bun -e "import { demoLab } from './packages/fixtures/index.ts'; console.log([...new Set(Object.values(demoLab).flatMap((lab) => lab.hosts.map((h) => h.id)))].join(' '))")

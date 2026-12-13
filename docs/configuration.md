@@ -47,8 +47,22 @@ Value types used below:
 
 ## `collectors`
 
-Every collector has `enabled` (default `false`, except `checks`) and `interval`. When `enabled: true`, the keys
+Every collector has `enabled` (default `false`, except `checks`). Security runs daily. Other collectors accept an `interval`. When `enabled: true`, the keys
 marked *required* must be set. See [collectors.md](collectors.md) for what each one needs on the other side.
+
+### `collectors.security`
+
+See [Daily security scans](security-scans.md) for installation and coverage. Checks run every 24 hours.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | Run checks in live mode. |
+| `hosts` | list | *required when enabled* | Up to 32 unique hosts and SSH destinations. |
+| `hosts[].host_id` | text | *required* | Exact Keepwatch host ID for the findings. |
+| `hosts[].ssh` | text | local | SSH alias, address or `user@host`. Only one host may be local. |
+| `hosts[].docker` | bool or `socket` | `true` | Check running Docker images directly, skip Docker, or use the isolated image helper. |
+| `hosts[].apps` | list | empty | Up to 32 named checks, each with a unique `name` and absolute `path` on that host. |
+| `hosts[].app_roots` | paths | empty | Up to 16 parent directories for discovery of running projects. Local Linux hosts only. |
 
 ### `collectors.proxmox`
 

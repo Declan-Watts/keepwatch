@@ -332,7 +332,11 @@
 .kw-demo-info {
   color: #d4eade;
 }
-.kw-demo-banner a {
+.kw-demo-info a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.kw-demo-banner > a {
   margin-left: auto;
   min-height: 44px;
 }

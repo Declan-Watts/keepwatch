@@ -67,18 +67,18 @@ export function LoginPage() {
 
   return (
     <LoginSurface>
-      <form className="tile login-card" onSubmit={submit}>
+      <form className="tile login-card" aria-label="Owner sign in" onSubmit={submit}>
         <Hoot
           size={84}
           mood={state === 'success' ? 'proud' : state === 'incorrect' ? 'concerned' : 'sleepy'}
           celebrate={state === 'success'}
         />
         <h1>Keepwatch</h1>
-        <small>Owner sign in</small>
+        <small>Home lab monitoring with daily security scans</small>
         <input
           id="owner-password"
-          placeholder="Password"
-          aria-label="Password"
+          placeholder="Owner password"
+          aria-label="Owner password"
           type="password"
           name="password"
           autoComplete="current-password"

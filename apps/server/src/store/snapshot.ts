@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { DemoSet } from '@keepwatch/fixtures';
 import { agents as demoAgents, demoSchedules } from '@keepwatch/fixtures/actions';
+import { security as demoSecurity } from '@keepwatch/fixtures/api';
 import { logs as demoLogs, network as demoNetwork } from '@keepwatch/fixtures/network';
 import type {
   ActionPlan,
@@ -20,6 +21,7 @@ import type {
   LogsView,
   Monitor,
   NetworkView,
+  SecurityView,
   Series,
 } from '@keepwatch/shared';
 import { ActionEngine } from '../actions/engine';
@@ -52,6 +54,7 @@ import { type DriftTrend, driftFindings, drifts, scheduleSeconds } from '../rule
 import { nasFindings } from '../rules-nas';
 import { networkFindings } from '../rules-network';
 import { PowerSchedules, parseDays } from '../schedules';
+import { SecurityChecks } from '../security';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
 import { mergeLiveHosts, uniqueHost } from './live-hosts';
@@ -135,6 +138,7 @@ export class Keepwatch {
   private readonly history: History;
   readonly sessions: Pick<History, 'createSession' | 'renewSession' | 'hasSession' | 'deleteSession'>;
   private readonly scheduler: Scheduler;
+  private readonly securityChecks?: SecurityChecks;
   private readonly collection = new Map<string, Collection>();
   private readonly statuses = new Map<string, CollectorStatus>();
   private readonly listeners = new Set<(event: KeepwatchEvent) => void>();
@@ -235,6 +239,14 @@ export class Keepwatch {
     const enabled: Collector[] = [];
     if (config.mode === 'live') {
       const { proxmox, beszel, nginx, checks, synology, asus, probe, agents, keepwatch_agent } = config.collectors;
+      const security = config.collectors.security;
+      if (security.enabled) {
+        this.securityChecks = new SecurityChecks(security.hosts, dataDir, Boolean(option.memory));
+        // Stdio MCP reads saved results. Only the server owns the daily schedule.
+        if (!option.actionsPassive) enabled.push(this.securityChecks);
+        this.statuses.set('security', this.securityChecks.status());
+        if (this.securityChecks.nextRunAt()) this.collection.set('security', {});
+      }
       if (proxmox.enabled) {
         enabled.push(proxmoxCollector(proxmox, config.lab.timezone));
         if (proxmox.firewall) enabled.push(proxmoxFirewallCollector(proxmox));
@@ -304,6 +316,7 @@ export class Keepwatch {
     this.schedules.close();
     this.notifier.close();
     this.listeners.clear();
+    this.securityChecks?.close();
     this.history.close();
     this.logStore.close();
     this.assistantStore.close();
@@ -373,6 +386,22 @@ export class Keepwatch {
   probeNow() {
     if (this.config.mode === 'demo') return true;
     return this.scheduler.runNow('probe');
+  }
+
+  security(): SecurityView {
+    if (this.config.mode === 'demo') return demoSecurity(this.set);
+    return (
+      this.securityChecks?.view(this.scheduler.isRunning('security')) ?? {
+        enabled: false,
+        running: false,
+        intervalSeconds: DAY,
+        hosts: [],
+      }
+    );
+  }
+
+  scanNow() {
+    return this.config.mode === 'demo' || this.scheduler.runNow('security');
   }
 
   subscribe(listener: (event: KeepwatchEvent) => void) {
@@ -532,6 +561,7 @@ export class Keepwatch {
     const next = { ...status, items: status.items ?? previous?.items };
     this.statuses.set(status.id, next);
     this.publish(now);
+    if (status.id === 'security') this.changed('security');
     this.emit({ type: 'collector', at: now.toISOString(), status: next });
   }
 
@@ -722,6 +752,7 @@ export class Keepwatch {
       .dateFindings(
         [
           ...ruleFindings(details, monitors, backups.items),
+          ...(this.securityChecks?.findings(hosts, now) ?? []),
           // Rising bad sectors compare against the daily value about a week ago.
           ...nasFindings(
             details,

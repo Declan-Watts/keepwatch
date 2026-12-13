@@ -28,6 +28,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'network', path: '/network', label: 'Network', icon: 'route' },
   { id: 'backups', path: '/backups', label: 'Backups', icon: 'cloudUp' },
   { id: 'monitors', path: '/monitors', label: 'Monitors', icon: 'pulse', section: 'Observe' },
+  { id: 'security', path: '/security', label: 'Security', icon: 'shield' },
   { id: 'logs', path: '/logs', label: 'Logs', icon: 'term' },
   { id: 'actions', path: '/actions', label: 'Actions', icon: 'bolt', section: 'Manage' },
   { id: 'assistant', path: '/assistant', label: 'Assistant', icon: 'eye' },
@@ -82,6 +83,8 @@ export function Shell({ title, tabs, children }: { title: ReactNode; tabs?: Reac
     assistant: pending.length,
     apps: appData?.apps.filter((a) => ['crit', 'down'].includes(a.status)).length,
     monitors: checks?.monitors.filter((m) => ['crit', 'down'].includes(m.status)).length,
+    security: new Set(findings.filter((f) => f.link?.page === 'security' && f.severity !== 'info').map((f) => f.hostId))
+      .size,
   };
   const close = () => setPanel(null);
   const goto = (path: string) => {

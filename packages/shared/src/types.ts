@@ -267,6 +267,8 @@ export interface BackupsView {
 
 export interface Finding {
   id: string;
+  /** Changes when an ongoing finding contains new issues that warrant another notification. */
+  notificationRevision?: string;
   severity: Severity;
   /** ≤ 5 words ("Disk 2 wearing out"). */
   title: string;
@@ -278,7 +280,7 @@ export interface Finding {
   /** A specific drift that supports this finding, when available. */
   driftId?: string;
   /** Page + id the UI opens for it. */
-  link?: { page: 'host' | 'app' | 'backups' | 'monitors' | 'network'; id?: string };
+  link?: { page: 'host' | 'app' | 'backups' | 'monitors' | 'network' | 'security'; id?: string };
 }
 
 /* ----------------------------------------------------------- collectors */
@@ -329,6 +331,7 @@ export type KeepwatchEvent =
         | 'findings'
         | 'collectors'
         | 'network'
+        | 'security'
         | 'logs'
         | 'actions'
         | 'assistant'
@@ -354,6 +357,8 @@ export interface ApiRoutes {
   'POST /api/apps/suggestions/:id/ignore': { ok: true };
   'GET /api/monitors': { monitors: Monitor[]; drifts: Drift[] };
   'GET /api/backups': BackupsView;
+  'GET /api/security': import('./security').SecurityView;
+  'POST /api/security/scan': { started: boolean };
   'GET /api/findings': Finding[];
   'GET /api/collectors': CollectorStatus[];
   'GET /api/health': {

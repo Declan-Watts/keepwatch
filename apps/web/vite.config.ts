@@ -20,17 +20,18 @@ export default defineConfig({
         });
       },
       transformIndexHtml(html) {
-        const title = 'Keepwatch · Interactive home lab demo';
-        const description = 'Explore a sample lab, simulate a disk failure and check which machines have backups.';
+        const title = 'Keepwatch demo · Home lab monitoring and security';
+        const description =
+          'Explore a sample home lab. Follow a daily security scan from a vulnerable package to its fix, check backups and simulate an outage.';
         return html.replace(
-          '<title>Keepwatch</title>',
+          /<title>.*?<\/title>\s*<meta name="description"[^>]*>/,
           `<title>${title}</title>
     <meta name="description" content="${description}" />
     <meta property="og:title" content="${title}" />
     <meta property="og:description" content="${description}" />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="https://declan-watts.github.io/keepwatch/social-preview.png" />
-    <meta property="og:image:alt" content="Hoot watching over the hills of the Keepwatch home lab" />
+    <meta property="og:image:alt" content="Keepwatch. Home lab monitoring with daily security scans. Hoot wears a shield over the green hills." />
     <meta name="twitter:card" content="summary_large_image" />`,
         );
       },

@@ -17,7 +17,8 @@ export class Scheduler {
     if (this.started || this.controller.signal.aborted) return;
     this.started = true;
     for (const collector of this.collectors) {
-      this.schedule(collector, Math.floor(Math.random() * Math.min(5000, collector.intervalSeconds * 100)));
+      const jitter = Math.floor(Math.random() * Math.min(5000, collector.intervalSeconds * 100));
+      this.schedule(collector, Math.max(jitter, (collector.nextRunAt?.() ?? 0) - Date.now()));
     }
   }
 
@@ -47,8 +48,13 @@ export class Scheduler {
     if (this.controller.signal.aborted) return;
     const timer = setTimeout(async () => {
       this.timers.delete(timer);
-      if (this.running.has(collector.id)) {
-        this.schedule(collector, collector.intervalSeconds * 1000);
+      // A manual scan may have moved the next due time since this timer was created.
+      const remaining = (collector.nextRunAt?.() ?? 0) - Date.now();
+      if (remaining > 0 || this.running.has(collector.id)) {
+        this.schedule(
+          collector,
+          remaining > 0 ? remaining : collector.nextRunAt ? 60_000 : collector.intervalSeconds * 1000,
+        );
         return;
       }
       const run = this.run(collector);
@@ -57,7 +63,11 @@ export class Scheduler {
         await run;
       } finally {
         this.running.delete(collector.id);
-        this.schedule(collector, collector.intervalSeconds * 1000);
+        const next = collector.nextRunAt?.();
+        this.schedule(
+          collector,
+          next === undefined ? collector.intervalSeconds * 1000 : Math.max(60_000, next - Date.now()),
+        );
       }
     }, delay);
     this.timers.add(timer);

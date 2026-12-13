@@ -6,6 +6,11 @@ page, and its last good data stays visible, marked stale.
 Give each collector its own account with the least access it needs. Keep every secret in a file with mode 0600 (or an
 environment variable) and reference it from the config. Host names below are examples.
 
+## Security
+
+[Daily security scans](security-scans.md) use local package metadata, Trivy and optional SSH access to
+check OS packages, project dependencies and running Docker images. Each host is explicitly configured.
+
 ## Proxmox VE
 
 Keepwatch uses an API token.

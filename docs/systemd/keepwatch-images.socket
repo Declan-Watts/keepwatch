@@ -1,0 +1,14 @@
+[Unit]
+Description=Keepwatch image report socket
+
+[Socket]
+ListenStream=/run/keepwatch-images.sock
+# Replace with the login used by the Keepwatch security collector.
+SocketUser=keepwatch
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -260,6 +260,12 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   });
   api.get('/api/monitors', (c) => c.json(watch.read().monitors));
   api.get('/api/backups', (c) => c.json(watch.read().backups));
+  api.get('/api/security', (c) => c.json(watch.security()));
+  api.post('/api/security/scan', (c) => {
+    if (watch.config.mode === 'live' && !configured)
+      return c.json({ error: 'Set an owner password before running a manual scan' }, 403);
+    return c.json({ started: watch.scanNow() });
+  });
   api.get('/api/findings', (c) => c.json(watch.read().findings));
   api.get('/api/collectors', (c) => c.json(watch.read().collectors));
   api.get('/api/network', (c) => c.json(watch.network()));

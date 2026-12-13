@@ -19,6 +19,7 @@ const HostsPage = lazy(() => import('./pages/HostsPage').then((m) => ({ default:
 const LogsPage = lazy(() => import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })));
 const MonitorsPage = lazy(() => import('./pages/MonitorsPage').then((m) => ({ default: m.MonitorsPage })));
 const NetworkPage = lazy(() => import('./pages/NetworkPage').then((m) => ({ default: m.NetworkPage })));
+const SecurityPage = lazy(() => import('./pages/SecurityPage').then((m) => ({ default: m.SecurityPage })));
 const ServicesPage = lazy(() => import('./pages/ServicesPage').then((m) => ({ default: m.ServicesPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
@@ -79,6 +80,7 @@ export function App() {
             <Route path="/apps" element={<AppsPage />} />
             <Route path="/hosts" element={<HostsPage />} />
             <Route path="/hosts/:id" element={<HostDetailPage />} />
+            <Route path="/security" element={<SecurityPage />} />
             <Route path="/services" element={<ServicesPage />} />
             <Route path="/monitors" element={<MonitorsPage />} />
             <Route path="/backups" element={<BackupsPage />} />

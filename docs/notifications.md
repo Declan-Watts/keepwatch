@@ -6,7 +6,8 @@ Keepwatch can tell you when something needs you, so you don't have to keep the p
 ## What gets sent
 
 - **A new finding** at or above `min_severity`. Each finding is sent once. It is sent again only if its severity
-  rises (for example from `warn` to `crit`).
+  rises (for example from `warn` to `crit`) or a [daily security scan](security-scans.md) finds a new
+  high or critical advisory, published fix or APT security update on a host with an open package finding.
 - **An approval waiting**, when the assistant or a schedule asks to run something. Turn off with `approvals: false`.
 - **A resolved finding**, when one has been gone for 15 minutes. Off unless `resolved: true`.
 

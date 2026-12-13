@@ -73,6 +73,8 @@ export interface Collector {
   name: string;
   kind: string;
   intervalSeconds: number;
+  /** A persistent collector can resume its schedule instead of repeating work on restart. */
+  nextRunAt?(): number;
   run(ctx: CollectorContext): Promise<Collection>;
 }
 

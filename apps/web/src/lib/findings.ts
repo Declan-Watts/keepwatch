@@ -23,6 +23,7 @@ export function severityTone(severity: Severity): Tone {
 }
 
 export function findingGlyph(finding: Finding): IconName {
+  if (finding.link?.page === 'security') return 'shield';
   const t = finding.title.toLowerCase();
   if (t.includes('disk')) return 'disk';
   if (t.includes('login') || t.includes('site') || t.includes('port')) return 'unlock';
@@ -49,6 +50,12 @@ export function findingNextStep(
   canRun: (runbookId: RunbookId, hostId: string) => boolean,
 ): NextStep | null {
   const { hostId, link } = finding;
+  if (link?.page === 'security')
+    return {
+      kind: 'page',
+      to: link.id ? `/security?host=${encodeURIComponent(link.id)}` : '/security',
+      label: 'Review security',
+    };
   if (hostId) {
     if (finding.id.endsWith(':pending') && canRun('apply-pending', hostId)) {
       return { kind: 'runbook', runbookId: 'apply-pending', hostId, label: 'Apply' };

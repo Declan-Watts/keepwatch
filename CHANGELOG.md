@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Daily security scans for configured Linux hosts, applications and running Docker images. Security shows
+  known advisories, available APT upgrades, pending reboots and missed checks. New issues appear in Needs you.
+
 - Orchard interface with a lab briefing, app shortcuts, host comparisons, NAS drive bays, network traces,
   backup history by night, a power schedule calendar and concurrent agent sessions.
 - Updated the browser demo, screenshots and Hoot artwork. Use **Simulate incident** to try the sample lab's

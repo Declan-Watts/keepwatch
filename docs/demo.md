@@ -4,12 +4,18 @@ The live demo is the Keepwatch web app running in your browser with a made-up la
 hosts, apps, findings and logs come from the synthetic fixtures in `packages/fixtures`, so nothing you click reaches a
 real machine.
 
-What works in the demo:
+## Try a daily security scan
 
-- Every page: Overview, Apps, Hosts and host detail, Network, Backups, Logs, Actions, Assistant, Agents, Settings.
-- The **Demo** pill in the top bar switches between a calm lab and an incident.
-- Actions and cloud backup run as simulations: plan preview, approve, progress, done.
-- Changes you make live in the browser tab and reset when you reload.
+Open **Security update available** under **Needs you** in the [briefing](https://declan-watts.github.io/keepwatch/).
+Choose **Review security** to see the package on the sample devbox. **Updates** shows the installed version
+and the security update. **Coverage** lists the projects, Docker images and containers in the scan.
+
+From [Security](https://declan-watts.github.io/keepwatch/security/), choose **Simulate incident**. On a phone,
+open **More** first. Filter by **New or changed since last scan** to see a critical advisory for the gateway.
+Expand the row to see the sample advisory IDs. Every example uses invented data. **Scan now** simulates a scan.
+
+You can also inspect a failing NAS disk, check backup history and preview an action before you approve it.
+The demo simulates actions and cloud backups. Reloading the page resets your changes.
 
 There is no login page in the demo. A slim banner on top says it is a demo and links to the repo. You can hide it for
 the rest of the visit.

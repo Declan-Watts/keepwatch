@@ -122,6 +122,7 @@ function Configuration({ close }: { close: () => void }) {
         rows={[
           ['Collectors', 'collectors'],
           ['Host agents', 'collectors.keepwatch_agent'],
+          ['Daily security scans', 'collectors.security'],
           ['Notifications', 'notify'],
           ['Time zone', 'lab.timezone'],
         ]}

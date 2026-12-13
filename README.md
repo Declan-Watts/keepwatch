@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://declan-watts.github.io/keepwatch/">
-    <img src="docs/images/hero.png" alt="Keepwatch on desktop and phone. Open the interactive demo.">
+    <img src="docs/images/hero.png" alt="Keepwatch. Home lab monitoring with daily security scans. See the briefing on desktop and a security report on a phone.">
   </a>
 </p>
 
@@ -13,28 +13,34 @@
 
 <p align="center">
   <b><a href="https://declan-watts.github.io/keepwatch/">Try the interactive demo</a></b>
+  · <a href="https://declan-watts.github.io/keepwatch/security/">Explore a security scan</a>
   · <a href="docs/install.md#your-own-lab-in-docker">Connect your lab</a>
   · <a href="docs/collectors.md">Supported sources</a>
 </p>
 
 # Keepwatch
 
-Keepwatch is an open-source dashboard for your home lab. Spot a failing NAS disk, find a VM with no backup
-or trace an open port back to a service. It brings together Proxmox, Synology, Beszel and other tools you
-already run. Collectors are read-only. Optional actions show you a plan before you approve it.
+Keepwatch is an open-source home lab dashboard with daily security scans. See which servers need a patch,
+which backups are missing and which services are open to the internet. The briefing brings those findings
+together with disk health and uptime from Proxmox, Synology, Beszel and the other tools you run.
+
+Enable [daily scans](docs/security-scans.md) to check Linux packages, app dependencies and running Docker
+images against known vulnerabilities. Keepwatch shows the affected version and any published fix.
+You decide when to update.
 
 ## Try it in a minute
 
 Open the [browser demo](https://declan-watts.github.io/keepwatch/). Everything runs on sample data in your
 browser. You don't need an account or access to a lab.
 
-1. Open **Review finding** in the briefing to see why Hoot flagged disk 2.
-2. Choose **Simulate incident**, or **More → Simulate incident** on a phone. The media VM goes offline and the NAS drive starts failing.
-3. Open **Backups** to see which shares and VMs have a second copy. Look for the game server with no backup.
+1. Under **Needs you**, open **Security update available**. Select **Review security**, then **Updates** to compare the installed and available versions.
+2. Return to **Overview** and choose **Review finding** to see why Hoot flagged NAS disk 2.
+3. Open **Backups** and look for the game server with no backup.
+4. Choose **Simulate incident**, or **More → Simulate incident** on a phone. The media VM goes offline and the security report shows a critical fix for the gateway.
 
 <p align="center">
   <a href="https://declan-watts.github.io/keepwatch/">
-    <img src="docs/images/tour.gif" alt="The Keepwatch briefing, an incident in the sample lab and backup coverage" width="960">
+    <img src="docs/images/tour.gif" alt="Follow a security finding to a package update, inspect a failing drive and check backups in the sample lab" width="960">
   </a>
 </p>
 
@@ -54,6 +60,17 @@ and approvals. Switch to **Timeline** for recent events, or follow a trend under
 | Simulated incident | Dark mode |
 | --- | --- |
 | ![The media VM is offline and a NAS drive is failing](docs/screenshots/incident-overview.png) | ![Overview with Hoot under the moon](docs/screenshots/overview-dark.png) |
+
+### Daily security scans
+
+Open [Security in the demo](https://declan-watts.github.io/keepwatch/security/) and select a host.
+**Advisories** shows affected packages and published fixes. **Updates** lists available APT upgrades,
+with security updates first. **Coverage** shows which apps and images were checked and where a scan fell short.
+
+![Hoot flags new critical advisories for a Docker image. The report shows installed and fixed versions for the host, app and container.](docs/screenshots/security.png)
+
+[Set up scans](docs/security-scans.md) to track server versions, pending reboots and unsupported operating
+systems. After you apply a fix, use **Scan now** to check the result.
 
 ### Apps launcher
 
@@ -125,9 +142,9 @@ Every collector with its status and last run.
 
 ### On your phone
 
-The whole app works on a phone, including the network map.
+Follow a security finding from the briefing to the affected package, trace a connection or check a backup.
 
-![Phone views of Overview, Network, Backups and Assistant](docs/screenshots/phone-set.png)
+![Phone views of Overview, Security, Network and Backups](docs/screenshots/phone-set.png)
 
 ## Safe by design
 
@@ -152,6 +169,7 @@ More in [docs/security.md](docs/security.md).
 | ASUS router + UPnP | port forwards and UPnP mappings |
 | Outside probe | which ports answer from the internet (a Cloudflare Worker you deploy) |
 | keepwatch-agent | containers and ports, listening sockets, host firewall, logs, SMART |
+| Security | Trivy advisories, end-of-support warnings, server versions and APT updates |
 | Uptime checks | HTTP, TCP and ping |
 | rclone | cloud backup copies, with progress and history |
 | AI agents | Claude Code and Codex sessions, systemd timers (metadata only) |
@@ -203,7 +221,8 @@ header. Codex, stdio, tokens and the full tool list are in [docs/mcp.md](docs/mc
 - [Install](docs/install.md): Docker, or Bun and systemd.
 - [Configuration](docs/configuration.md): every key in `keepwatch.yaml`.
 - [Collectors](docs/collectors.md): what each source needs.
-- [Security](docs/security.md): login, sessions, tokens, approvals, what is never stored.
+- [Daily security scans](docs/security-scans.md) cover Linux hosts, app dependencies and running Docker images.
+- [Securing Keepwatch](docs/security.md) covers login, sessions, tokens and approvals.
 - [MCP](docs/mcp.md): connect Claude or Codex.
 - [keepwatch-agent](apps/agent/README.md): the optional agent for Linux hosts.
 - [Architecture](docs/ARCHITECTURE.md) and [Roadmap](docs/ROADMAP.md).
@@ -224,7 +243,8 @@ See [docs/ROADMAP.md](docs/ROADMAP.md).
 Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues
 privately, as described in [SECURITY.md](SECURITY.md).
 
-Screenshots and the demo use a synthetic lab with invented names.
+Screenshots and the demo use a synthetic lab with invented names. The [brand assets](brand/README.md)
+include Hoot, the social card and the product tour.
 
 ## Licence
 

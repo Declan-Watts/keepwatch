@@ -20,6 +20,18 @@ lab:
   timezone: Pacific/Auckland
 
 collectors:
+  # Daily Trivy scans and read-only APT update checks. Install Trivy on each selected machine.
+  # Omit ssh only for the machine running Keepwatch. See docs/security-scans.md.
+  security:
+    enabled: false
+    hosts:
+      - host_id: pve:qemu:122
+        docker: true
+        app_roots: [/srv/projects]
+        apps:
+          - { name: Portal, path: /srv/portal }
+      - { host_id: pve:qemu:123, ssh: keepwatch@media.example.test, docker: false }
+
   proxmox:
     enabled: false
     url: https://192.168.20.240:8006

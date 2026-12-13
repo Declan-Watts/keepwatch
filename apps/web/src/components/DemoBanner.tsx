@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { isForcedDemo } from '../api/client';
 import { Icon } from './Icon';
 
@@ -16,6 +17,7 @@ function wasDismissed(): boolean {
 /** Slim strip on top of every page in the static demo build (`VITE_DEMO=1`). */
 export function DemoBanner() {
   const [hidden, setHidden] = useState(wasDismissed);
+  const { pathname } = useLocation();
   if (!isForcedDemo() || hidden) return null;
 
   const dismiss = () => {
@@ -33,7 +35,14 @@ export function DemoBanner() {
         <Icon name="spark" size={16} />
         Keepwatch demo
       </span>
-      <span className="kw-demo-info">Sample data only. No real machines are connected.</span>
+      <span className="kw-demo-info">
+        Sample data only.{' '}
+        {pathname === '/' ? (
+          <Link to="/security">Explore a daily security scan</Link>
+        ) : (
+          'No real machines are connected.'
+        )}
+      </span>
       <a href={REPO_URL}>
         Get Keepwatch <Icon name="ext" size={16} />
       </a>
