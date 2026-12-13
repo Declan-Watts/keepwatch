@@ -5,6 +5,7 @@ import { useActions } from '../../api/queries';
 import { findingGlyph, findingNextStep, groupBySeverity, SEVERITY_LABEL, severityTone } from '../../lib/findings';
 import { formatTimeAgo, type IconName } from '../../lib/format';
 import { RunbookSheet, type SheetTarget } from '../actions/RunbookSheet';
+import { Drifts } from '../Drifts';
 import { Icon } from '../Icon';
 import { Sheet } from '../Sheet';
 import { Trend } from '../Trend';
@@ -56,7 +57,11 @@ export function AllFindingsSheet({
   hostName,
   onClose,
   onPick,
+  children,
+  drifts,
 }: {
+  drifts: Drift[];
+  children?: React.ReactNode;
   open: boolean;
   findings: Finding[];
   hostName: HostName;
@@ -66,14 +71,13 @@ export function AllFindingsSheet({
   return (
     <Sheet open={open} onClose={onClose} ariaLabel="Needs you" className="fit allfind">
       <header className="shead">
-        <span className="sg t-warn">
-          <Icon name="alert" size={22} />
-        </span>
         <h2>Needs you</h2>
         <button type="button" className="xbtn" onClick={onClose} aria-label="Close">
           <Icon name="x" size={16} />
         </button>
       </header>
+      {children}
+      {!!findings.length && <h3>Findings</h3>}
       {groupBySeverity(findings).map((group) => (
         <section key={group.severity} className="fgroup">
           <h3 className={`sec t-${severityTone(group.severity)}`}>
@@ -88,6 +92,12 @@ export function AllFindingsSheet({
           </div>
         </section>
       ))}
+      {!!drifts.length && (
+        <>
+          <h3>Drifting</h3>
+          <Drifts items={drifts} hostName={hostName} />
+        </>
+      )}
     </Sheet>
   );
 }
@@ -159,7 +169,7 @@ export function FindingSheet({
                     {drift.label}
                   </span>
                   <span className={`fnow t-${tone}`}>
-                    {drift.now}
+                    {Number(drift.now.toFixed(2))}
                     {drift.unit}
                   </span>
                 </div>
@@ -168,11 +178,11 @@ export function FindingSheet({
                   width={396}
                   height={140}
                   tone={finding.severity === 'crit' ? 'crit' : 'warn'}
-                  base={drift.series.values[0] ?? 0}
+                  base={drift.series.values[0] ?? null}
                   min={0}
                 />
                 <div className="ticks">
-                  <span>30 d</span>
+                  <span>{Math.round((drift.series.values.length * drift.series.stepSeconds) / 86400)} d</span>
                   <span>today</span>
                 </div>
               </div>
@@ -197,7 +207,7 @@ export function FindingSheet({
                       className="chip hostchip"
                       onClick={() => {
                         onClose();
-                        navigate(`/hosts/${finding.hostId}`);
+                        if (finding.hostId) navigate(`/hosts/${encodeURIComponent(finding.hostId)}`);
                       }}
                     >
                       {hostName(finding.hostId)}

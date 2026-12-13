@@ -366,6 +366,7 @@ function disk(d: NonNullable<AgentReport['disks']>[number]): Disk {
     tempC: d.tempC,
     powerOnHours: d.powerOnHours,
     badSectors: bad ?? d.mediaErrors,
+    pendingSectors: d.pending,
   };
 }
 
@@ -399,6 +400,18 @@ export function mapAgentReports(
       name: report.hostname ?? report.hostId,
       kind: 'device',
       status: fresh ? 'ok' : 'unknown',
+      agentReport: {
+        receivedAt: new Date(receivedAt).toISOString(),
+        intervalSeconds: report.intervalSeconds,
+        version: report.agent,
+        fresh,
+        containers: report.containers?.length,
+        sockets: report.listening?.length,
+        rules: report.firewall?.rules.length,
+        disks: report.disks?.length,
+        journalLines: report.journal?.length,
+        skipped: report.skipped?.map((s) => s.source) ?? [],
+      },
       disks: report.disks?.map(disk),
     });
     for (const socket of report.listening ?? []) {

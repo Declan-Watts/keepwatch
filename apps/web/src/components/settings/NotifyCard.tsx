@@ -3,7 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchJson, isBrowserDemo, withFallback } from '../../api/client';
 import { formatTimeAgo } from '../../lib/format';
 import { Icon } from '../Icon';
+import { PageState } from '../PageState';
 import { StatusIcon } from '../Ring';
+import { Count, Entry, Facts, Panel, Stamp } from './Management';
+import { displaySummary, quietWindow, severityLabel, targetLabel } from './metadata';
 
 const KEY = ['notify'] as const;
 const LABEL: Record<NotifyChannelKind, string> = { ntfy: 'ntfy', discord: 'Discord', webhook: 'Webhook' };
@@ -33,68 +36,97 @@ const notifyApi = {
       : fetchJson<NotifyResult>('/api/notify/test', { method: 'POST' }),
 };
 
-function lastLine(last: NotifyResult) {
-  if (last.ok) return `${last.test ? 'Test sent' : 'Sent'} ${formatTimeAgo(last.at)}`;
-  if (!last.channels.length) return 'No channels';
-  const failed = last.channels.find(({ ok }) => !ok);
-  return failed ? `${LABEL[failed.kind]}: ${failed.error ?? 'failed'}` : 'Failed';
+export function useNotifyView() {
+  return useQuery({ queryKey: KEY, queryFn: notifyApi.view, staleTime: 30_000 });
 }
 
-/** Settings card: where notifications go (kind + host only) and a "Send test" button. */
-export function NotifyCard() {
+export function NotifyCard({ configure }: { configure: () => void }) {
   const client = useQueryClient();
-  const { data: view, isError } = useQuery({ queryKey: KEY, queryFn: notifyApi.view, staleTime: 30_000 });
+  const { data: view, isLoading } = useNotifyView();
   const test = useMutation({
     mutationFn: notifyApi.test,
     onSuccess: (last) => client.setQueryData<NotifyView>(KEY, (old) => (old ? { ...old, last } : old)),
   });
-  if (isError || !view) return null;
-  const last = test.data ?? view.last;
-  const rules = [`${view.minSeverity}+`, view.approvals && 'approvals', view.quietHours && `quiet ${view.quietHours}`];
-
+  if (!view) return <PageState loading={isLoading} label="notification settings" />;
+  const last = view.last;
+  const window = quietWindow(view.quietHours);
   return (
-    <div className="tile yaml notify-card">
-      <span className="sl" style={{ justifyContent: 'space-between' }}>
-        <span className="sl">
-          <Icon name="bell" size={14} />
-          Notifications
-        </span>
-        <span className={`chip ${view.enabled ? 't-ok' : ''}`}>{view.enabled ? 'On' : 'Off'}</span>
-      </span>
-      {view.channels.length ? (
-        <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 6 }}>
-          {view.channels.map((channel, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: two channels may share kind and host
-            <li key={index} style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
-              <b>{LABEL[channel.kind]}</b>
-              {channel.host && <small className="coll-sub">{channel.host}</small>}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <small className="coll-sub">No channels in keepwatch.yaml</small>
-      )}
-      <small className="coll-sub">{rules.filter(Boolean).join(' · ')}</small>
-      <span style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button
-          className="btn soft"
-          type="button"
-          disabled={test.isPending || !view.channels.length}
-          onClick={() => test.mutate()}
-        >
-          {test.isPending ? 'Sending…' : 'Send test'}
-        </button>
-        {test.isError ? (
-          <small className="coll-sub">Could not send</small>
-        ) : (
-          last && (
-            <small className="coll-sub" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-              <StatusIcon tone={last.ok ? 'ok' : 'crit'} size={11} />
-              {lastLine(last)}
-            </small>
-          )
+    <div className="kw-management-grid">
+      <Panel title="Channels" action={<Count>{view.enabled ? 'On' : 'Off'}</Count>}>
+        {!view.channels.length && <p className="kw-muted">No channels in keepwatch.yaml.</p>}
+        {view.channels.map((channel, index) => {
+          const result = last?.channels[index];
+          const match = result?.kind === channel.kind && result.host === channel.host ? result : undefined;
+          return (
+            <Entry
+              // biome-ignore lint/suspicious/noArrayIndexKey: two endpoints can share a public host and kind
+              key={index}
+              title={LABEL[channel.kind]}
+              lead={<Stamp icon={channel.kind === 'discord' ? 'mail' : channel.kind === 'webhook' ? 'plug' : 'bell'} />}
+              sub={targetLabel(channel.host)}
+              end={
+                match && (
+                  <span className="kw-inline">
+                    <StatusIcon tone={match.ok ? 'ok' : 'crit'} size={12} />
+                    {match.ok ? 'Sent' : (displaySummary(match.error) ?? 'Failed')}
+                  </span>
+                )
+              }
+            />
+          );
+        })}
+        <div className="kw-management-buttons">
+          <button
+            type="button"
+            className="btn primary"
+            disabled={test.isPending || !view.channels.length}
+            onClick={() => test.mutate()}
+          >
+            <Icon name="bell" size={16} />
+            {test.isPending ? 'Sending…' : 'Send test'}
+          </button>
+          <small role="status">
+            {test.isPending
+              ? ''
+              : test.isError
+                ? 'Could not send the test.'
+                : last
+                  ? [
+                      last.ok ? (last.test ? 'Test sent' : 'Last sent') : 'Delivery failed',
+                      formatTimeAgo(last.at),
+                    ].join(' · ')
+                  : ''}
+          </small>
+        </div>
+      </Panel>
+      <Panel title="Delivery rules">
+        <Facts
+          rows={[
+            ['Severity', severityLabel[view.minSeverity]],
+            ['Approvals', view.approvals ? 'On' : 'Off'],
+            ['Resolved', view.resolved ? 'On' : 'Off'],
+            ['Quiet hours', window ? `${window.off} – ${window.on}` : (view.quietHours ?? 'Off')],
+          ]}
+        />
+        {window && (
+          <>
+            <div className="kw-schedule-track" aria-hidden="true">
+              {window.periods.map(([start, end]) => (
+                <i key={start} style={{ left: `${start / 14.4}%`, width: `${(end - start) / 14.4}%` }} />
+              ))}
+            </div>
+            <div className="kw-time-range">
+              <small>Off · {window.off}</small>
+              <small>On · {window.on}</small>
+            </div>
+            <small>Lab time · Critical alerts still go through.</small>
+          </>
         )}
-      </span>
+        <button type="button" className="kw-text" onClick={configure}>
+          Configuration
+          <Icon name="chev" size={15} />
+        </button>
+      </Panel>
     </div>
   );
 }

@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-label="Keepwatch architecture: sources feed collectors in one server process, which serves the web UI, the REST API with live events, and MCP">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0 0L10 5L0 10z" fill="#8c8f9b"/>
+      <path d="M0 0L10 5L0 10z" fill="#5d7069"/>
     </marker>
     <style>
-      text { font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif; fill: #232631; }
+      text { font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif; fill: #142f29; }
       .h { font-size: 15px; font-weight: 700; }
       .t { font-size: 13px; font-weight: 500; }
-      .s { font-size: 11.5px; fill: #8c8f9b; }
-      .box { fill: #ffffff; stroke: #e9e8ee; stroke-width: 1.5; }
-      .core { fill: #f2eefe; stroke: #8c70e6; stroke-width: 1.5; }
-      .safe { fill: #fbf1e0; stroke: #d39947; stroke-width: 1.5; }
-      .line { stroke: #8c8f9b; stroke-width: 1.5; fill: none; }
+      .s { font-size: 11.5px; fill: #5d7069; }
+      .box { fill: #ffffff; stroke: #e2e9e2; stroke-width: 1.5; }
+      .core { fill: #e1f0e6; stroke: #1d785d; stroke-width: 1.5; }
+      .safe { fill: #fff3dc; stroke: #ce8421; stroke-width: 1.5; }
+      .line { stroke: #5d7069; stroke-width: 1.5; fill: none; }
     </style>
   </defs>
-  <rect width="960" height="520" rx="20" fill="#f4f3f7"/>
+  <rect width="960" height="520" rx="20" fill="#f3f5ef"/>
 
   <!-- Sources -->
   <text x="40" y="46" class="h">Your lab</text>

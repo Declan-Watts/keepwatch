@@ -1,4 +1,4 @@
-import type { PortForward, VirtualHost } from '@keepwatch/shared';
+import type { PortForward } from '@keepwatch/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useHostDetail, useHosts, useNetwork, useProbeNetwork } from '../api/queries';
@@ -9,7 +9,7 @@ import { NetworkMap } from '../components/network/NetworkMap';
 import { TrafficTab } from '../components/network/TrafficTab';
 import { Shell } from '../components/Shell';
 import { useAppContext } from '../context/AppContext';
-import { shortSiteName, type TracedPath, tracePath } from '../lib/network';
+import { networkGraph } from '../lib/networkTrace';
 
 type NetworkTab = 'map' | 'exposure' | 'firewall' | 'traffic';
 
@@ -23,7 +23,7 @@ export function NetworkPage() {
   const activeTab = parseTab(searchParams.get('tab'));
   const { mode, showToast } = useAppContext();
 
-  const { data: netRes, isLoading } = useNetwork();
+  const { data: netRes, isLoading, refetch } = useNetwork();
   const { data: hosts = [] } = useHosts();
   const network = netRes?.status === 'ready' ? netRes.data : null;
   // Live ids differ from the demo ("nas:<name>"), so take the detail hosts from the topology itself.
@@ -33,9 +33,25 @@ export function NetworkPage() {
   const { data: nasDetail } = useHostDetail(nasId);
   const probeMutation = useProbeNetwork();
 
-  const [selectedForwardId, setSelectedForwardId] = useState<string | null>(() => searchParams.get('forward'));
-  const [traceReq, setTraceReq] = useState<{ targetNodeId: string; vhost?: VirtualHost } | null>(null);
-  const [scanning, setScanning] = useState(false);
+  const selectedForwardId = searchParams.get('forward');
+  const setSelectedForwardId = (id: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (id) next.set('forward', id);
+    else next.delete('forward');
+    setSearchParams(next, { replace: true });
+  };
+  const graph = useMemo(() => (network ? networkGraph(network, hosts, mode === 'demo') : null), [network, hosts, mode]);
+  const routes = searchParams.get('tab') === 'routes';
+  const host = searchParams.get('host');
+  const requested = searchParams.get('focus') ?? (host && network?.nodes.find((n) => n.hostId === host)?.id) ?? host;
+  const focus = requested && graph?.names.has(requested) ? requested : null;
+  const [pendingProbe, setScanning] = useState(false);
+  const scanning = pendingProbe || Boolean(network?.probe?.running);
+  useEffect(() => {
+    if (!network?.probe?.running) return;
+    const timer = window.setInterval(() => void refetch({ cancelRefetch: false }), 2000);
+    return () => window.clearInterval(timer);
+  }, [network?.probe?.running, refetch]);
   const [probeDone, setProbeDone] = useState(false);
   const scanTimerRef = useRef<number | null>(null);
   const doneTimerRef = useRef<number | null>(null);
@@ -59,40 +75,36 @@ export function NetworkPage() {
     return network.forwards.find((f) => f.id === selectedForwardId) ?? null;
   }, [network, selectedForwardId]);
 
-  const tracedPath: TracedPath | null = useMemo(() => {
-    if (!network || !traceReq) return null;
-    return tracePath(network, traceReq.targetNodeId, { vhost: traceReq.vhost });
-  }, [network, traceReq]);
-
   const handleTrace = useCallback(
-    (targetNodeId: string, vhost?: VirtualHost) => {
-      setSelectedForwardId(null);
-      setTraceReq({ targetNodeId, vhost });
-      if (activeTab !== 'map') {
-        setTab('map');
-      }
+    (key: string | null) => {
+      setSearchParams({ ...(routes && { tab: 'routes' }), ...(key && { focus: key }) }, { replace: true });
     },
-    [activeTab, setTab],
+    [setSearchParams, routes],
   );
 
-  const handleTraceVhost = useCallback(
-    (vhost: VirtualHost) => {
-      const [upHostRaw] = vhost.upstream.split(':');
-      const targetNodeId = upHostRaw === 'homeassistant' ? 'home' : (upHostRaw ?? 'edge');
-      handleTrace(targetNodeId, vhost);
-    },
-    [handleTrace],
-  );
+  const openMap = (key: string) => {
+    setSearchParams({ focus: key }, { replace: true });
+  };
 
   const handleRunProbe = useCallback(() => {
     if (scanning) return;
+    if (doneTimerRef.current !== null) window.clearTimeout(doneTimerRef.current);
     setScanning(true);
     setProbeDone(false);
 
     if (mode === 'demo') {
       scanTimerRef.current = window.setTimeout(() => {
         probeMutation.mutate(undefined, {
-          onSettled: () => {
+          onError: () => {
+            setScanning(false);
+            showToast('alert', 'Probe failed');
+          },
+          onSuccess: (res) => {
+            if (!res.started) {
+              setScanning(false);
+              showToast('alert', 'Probe unavailable');
+              return;
+            }
             setScanning(false);
             setProbeDone(true);
             showToast('radar', 'Outside probe finished', 'All forwards checked');
@@ -122,9 +134,22 @@ export function NetworkPage() {
   }, [scanning, mode, probeMutation, showToast]);
 
   const tabsNode = (
-    <nav className="seg" aria-label="Network views">
-      <button type="button" className={activeTab === 'map' ? 'on' : ''} onClick={() => setTab('map')}>
+    <nav className="seg nw-tabs" aria-label="Network views">
+      <button
+        type="button"
+        className={activeTab === 'map' && !routes ? 'on' : ''}
+        aria-pressed={activeTab === 'map' && !routes}
+        onClick={() => setSearchParams(focus ? { focus } : {}, { replace: true })}
+      >
         Map
+      </button>
+      <button
+        type="button"
+        className={routes ? 'on' : ''}
+        aria-pressed={routes}
+        onClick={() => setSearchParams({ tab: 'routes', ...(focus && { focus }) }, { replace: true })}
+      >
+        Routes
       </button>
       <button type="button" className={activeTab === 'exposure' ? 'on' : ''} onClick={() => setTab('exposure')}>
         Exposure
@@ -149,7 +174,7 @@ export function NetworkPage() {
     );
   }
 
-  if (!network) {
+  if (!network || !graph) {
     return (
       <Shell title="Network" tabs={tabsNode}>
         <div className="soon-wrap">
@@ -163,7 +188,7 @@ export function NetworkPage() {
     );
   }
 
-  const mapped = network.nodes.some((n) => n.kind !== 'internet');
+  const mapped = network.nodes.some((n) => n.kind !== 'internet') || network.forwards.length > 0;
 
   return (
     <Shell title="Network" tabs={tabsNode}>
@@ -183,9 +208,11 @@ export function NetworkPage() {
           hosts={hosts}
           pveDetail={pveDetail}
           nasDetail={nasDetail}
-          tracedPath={tracedPath}
+          graph={graph}
+          routes={routes}
+          focusNodeId={focus ?? undefined}
+          forwardOpen={Boolean(selectedForward)}
           onTrace={handleTrace}
-          onClearTrace={() => setTraceReq(null)}
           onSelectForward={(f) => setSelectedForwardId(f.id)}
           scanning={scanning}
         />
@@ -195,6 +222,8 @@ export function NetworkPage() {
         <ExposureTab
           network={network}
           selectedForwardId={selectedForwardId}
+          graph={graph}
+          onTrace={openMap}
           onSelectForward={(f) => setSelectedForwardId(f.id)}
           scanning={scanning}
           probeDone={probeDone}
@@ -208,12 +237,9 @@ export function NetworkPage() {
 
       <ForwardDetailSheet
         forward={selectedForward}
-        network={network}
+        graph={graph}
         onClose={() => setSelectedForwardId(null)}
-        onTraceVhost={(v) => {
-          handleTraceVhost(v);
-          showToast('route', `Tracing ${shortSiteName(v.host)}`);
-        }}
+        onTrace={openMap}
         onRunProbe={handleRunProbe}
         scanning={scanning}
       />

@@ -12,8 +12,10 @@ import type {
   Approval,
   AssistantView,
   McpTool,
+  PowerSchedule,
   RunbookId,
 } from '@keepwatch/shared';
+import { readPowerWindow } from '../lib/powerSchedule';
 import { simulateRun } from '../lib/runFlow';
 import { demoCloudPlan, demoCloudRunbook, finishDemoCloud } from './demoCloud';
 
@@ -65,17 +67,19 @@ interface DemoActionsState {
   runs: Map<string, DemoRun>;
   decisions: Map<string, Approval['status']>;
   tools: Map<string, boolean>;
+  schedules: PowerSchedule[];
   seq: number;
 }
 
-const fresh = (): DemoActionsState => ({
+const fresh = (set: DemoSet): DemoActionsState => ({
   plans: new Map(),
   runs: new Map(),
   decisions: new Map(),
   tools: new Map(),
+  schedules: fixtures.demoSchedules(set),
   seq: 0,
 });
-const state: Record<DemoSet, DemoActionsState> = { typical: fresh(), incident: fresh() };
+const state: Record<DemoSet, DemoActionsState> = { typical: fresh('typical'), incident: fresh('incident') };
 
 export class DemoActionError extends Error {
   constructor(
@@ -95,7 +99,31 @@ function current(set: DemoSet, id: string, nowMs: number): ActionRun | undefined
     const result = finishDemoCloud(set, r.plan, r.run);
     if (result) r.run = { ...r.run, result };
   }
+  if (!r.settled && r.run.status === 'done' && r.plan.runbookId === 'power-schedule') {
+    r.settled = true;
+    const window = readPowerWindow(r.plan.params);
+    const { hostId } = r.plan;
+    const s = state[set];
+    if (window && !s.schedules.some((entry) => entry.hostId === hostId)) {
+      s.schedules = [
+        { ...window, hostId, active: true, id: `sched-${r.run.id}`, createdAt: r.run.finishedAt ?? r.run.createdAt },
+        ...s.schedules,
+      ];
+      r.run = { ...r.run, result: 'Schedule saved' };
+    } else {
+      r.run = { ...r.run, status: 'failed', result: window ? 'Already has a schedule' : 'Invalid schedule' };
+    }
+  }
   return r.run;
+}
+
+/** Browser-only changes survive actions refetches and stay isolated by demo scenario. */
+export function updateDemoSchedule(set: DemoSet, id: string, verb: 'pause' | 'resume' | 'delete') {
+  const s = state[set];
+  if (!s.schedules.some((row) => row.id === id)) throw new DemoActionError('Schedule not found', 404);
+  s.schedules = s.schedules.flatMap((row) =>
+    row.id !== id ? [row] : verb === 'delete' ? [] : [{ ...row, active: verb === 'resume' }],
+  );
 }
 
 export function getDemoActions(set: DemoSet, nowMs = Date.now()): ActionsView {
@@ -104,7 +132,15 @@ export function getDemoActions(set: DemoSet, nowMs = Date.now()): ActionsView {
   const runbooks = view.runbooks.some((r) => r.id === 'cloud-backup')
     ? view.runbooks
     : [...view.runbooks, demoCloudRunbook(set)];
-  return { ...view, runbooks, runs: [...mine, ...view.runs] };
+  const { schedules } = state[set];
+  const available = runbooks.map((book) => {
+    if (book.id !== 'power-schedule') return book;
+    // The fixture's targets omit guests that already have a schedule. Deleting it frees that guest.
+    const guests = new Set([...book.targets, ...(view.schedules ?? []).map((s) => s.hostId)]);
+    for (const s of schedules) guests.delete(s.hostId);
+    return { ...book, targets: [...guests], unavailable: guests.size ? book.unavailable : 'No eligible guests' };
+  });
+  return { ...view, runbooks: available, schedules, runs: [...mine, ...view.runs] };
 }
 
 export function planDemoAction(
@@ -129,6 +165,10 @@ export function planDemoAction(
       steps: base.steps.map((step, i) => ({ ...step, command: cmds[i] ?? step.command })),
       expiresAt,
     };
+    if (input.runbookId === 'power-schedule') {
+      if (!readPowerWindow(plan.params)) plan.blockers = ['Invalid schedule'];
+      else if (s.schedules.some((row) => row.hostId === input.hostId)) plan.blockers = ['Already has a schedule'];
+    }
   }
   s.plans.set(plan.id, plan);
   return plan;

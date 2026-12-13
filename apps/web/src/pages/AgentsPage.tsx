@@ -1,287 +1,303 @@
-import type { AgentRun, AgentsView, SecretMeta } from '@keepwatch/shared';
+import type { AgentRun, AgentsView, Bot } from '@keepwatch/shared';
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAgents } from '../api/queries';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { PageState } from '../components/PageState';
-import { Ring, StatusIcon } from '../components/Ring';
+import { StatusIcon } from '../components/Ring';
+import { SecretMatrix } from '../components/SecretMatrix';
+import { Sheet } from '../components/Sheet';
 import { Shell } from '../components/Shell';
-import { formatDuration, type IconName } from '../lib/format';
+import { useAppContext } from '../context/AppContext';
+import { formatDuration } from '../lib/format';
+import { runTimeline } from '../lib/runTimeline';
 
-const RUN_TONE: Record<AgentRun['status'], 'sky' | 'ok' | 'crit'> = { running: 'sky', done: 'ok', failed: 'crit' };
-const STORE_ICON: Record<SecretMeta['store'], IconName> = {
-  'env file': 'file',
-  keychain: 'lock',
-  file: 'folder',
-  vault: 'shield',
-  other: 'key',
-};
-const FLAG: Record<SecretMeta['flags'][number], { icon: IconName; label: string }> = {
-  old: { icon: 'clock', label: 'Old' },
-  unused: { icon: 'pause', label: 'Unused' },
-  wide: { icon: 'eye', label: 'Wide' },
-};
+const tone = (run: AgentRun) => (run.status === 'failed' ? 'crit' : run.status === 'running' ? 'sky' : 'ok');
+const tools = (r: AgentRun) => (r.toolCalls == null ? '—' : `${r.toolCalls} tool${r.toolCalls === 1 ? '' : 's'}`);
+const time = (ms: number) =>
+  Number.isFinite(ms)
+    ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    : '—';
+const title = (r: AgentRun) => [r.agent, r.model].filter(Boolean).join(' · ');
 
-const clock = (iso: string) => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-};
-
-function ActivityBars({ values }: { values: (number | null)[] }) {
-  const W = 700;
-  const H = 176;
-  const max = Math.max(1, ...values.map((v) => v ?? 0));
-  const bw = W / Math.max(values.length, 1);
+function ConcurrentRuns({ runs, select }: { runs: AgentRun[]; select: (run: AgentRun) => void }) {
+  const { mode } = useAppContext();
+  const chart = runTimeline(runs, mode === 'demo' ? undefined : Date.now());
+  if (!chart) return null;
+  const { rows, start, end, span } = chart;
   return (
-    <svg className="abars" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-      {values.map((v, i) => {
-        const h = Math.max(4, ((v ?? 0) / max) * (H - 6));
-        return (
-          <rect
-            // biome-ignore lint/suspicious/noArrayIndexKey: hourly buckets are positional
-            key={i}
-            className={i === values.length - 1 ? 'now' : ''}
-            x={(i * bw + 4).toFixed(1)}
-            y={(H - h).toFixed(1)}
-            width={Math.max(1, bw - 8).toFixed(1)}
-            height={h.toFixed(1)}
-            rx={Math.min(7, (bw - 8) / 2).toFixed(1)}
-          />
-        );
-      })}
-    </svg>
-  );
-}
-
-function RunTile({ run }: { run: AgentRun }) {
-  const tone = RUN_TONE[run.status];
-  return (
-    <div className={`tile run t-${tone}`} title={`${run.trigger} · ${run.status}`}>
-      <span className="rg">
-        {run.status === 'running' && <Ring size={40} stroke={3.5} frac={0.3} tone="sky" />}
-        <Icon name="bot" size={18} />
-      </span>
-      <b>{run.agent}</b>
-      <span className="rmeta">
-        {run.model && <span className={`chip m-${run.model.toLowerCase()}`}>{run.model}</span>}
-        <small>{formatDuration(run.durationSeconds)}</small>
-      </span>
-      <span className="rmeta">
-        <small>
-          {clock(run.startedAt)}
-          {run.toolCalls != null && ` · ${run.toolCalls} tools`}
-        </small>
-      </span>
-      <span className="rmeta">
-        <small>
-          {run.project ?? '—'} · {run.trigger}
-        </small>
-      </span>
-      {run.status !== 'running' && <StatusIcon tone={run.status === 'done' ? 'ok' : 'crit'} size={10} />}
-    </div>
-  );
-}
-
-function Activity({ view, onSecrets }: { view: AgentsView; onSecrets: () => void }) {
-  const running = view.runs.filter((r) => r.status === 'running').length;
-  const failed = view.runs.filter((r) => r.status === 'failed').length;
-  const today = view.activity.values.reduce<number>((n, v) => n + (v ?? 0), 0);
-  return (
-    <div className="aggrid">
-      <div className="col">
-        <div className="tile achart">
-          <div className="anums">
-            <span>
-              <b>{running}</b>
-              <small>
-                <i className="dotp" />
-                running
-              </small>
-            </span>
-            <span>
-              <b>{today}</b>
-              <small>24 h</small>
-            </span>
-            <span className={failed > 0 ? 't-crit' : ''}>
-              <b>{failed}</b>
-              <small>
-                <Icon name="x" size={11} />
-                failed
-              </small>
-            </span>
-          </div>
-          <ActivityBars values={view.activity.values} />
-          <div className="ticks">
-            <span>-24 h</span>
-            <span>-18</span>
-            <span>-12</span>
-            <span>-6</span>
-            <span>now</span>
-          </div>
-        </div>
-        {view.runs.length === 0 ? (
-          <div className="tile kwempty">
-            <Hoot mood="sleepy" size={56} />
-            <b>No runs yet</b>
-          </div>
-        ) : (
-          <div className="runs">
-            {view.runs.map((r) => (
-              <RunTile key={r.id} run={r} />
-            ))}
-          </div>
-        )}
+    <section className="kw-panel kw-concurrent">
+      <div className="kw-heading">
+        <h2>Concurrent runs</h2>
+        <span className="kw-note t-ok">{rows.filter((s) => s.run.status === 'running').length} active</span>
       </div>
-      <section className="col side">
-        <h3 className="sec">
-          <Icon name="clock" size={15} />
-          Bots
-        </h3>
-        {view.bots.map((b) => (
-          <div className={`tile bot t-${b.last === 'failed' ? 'crit' : b.last === 'ok' ? 'ok' : 'off'}`} key={b.name}>
-            <span className="hg">
-              <Icon name="bot" size={18} />
-            </span>
-            <span className="hn">
-              <b>{b.name}</b>
-              <small>
-                {b.every}
-                {b.next && ` · next ${b.next}`}
-              </small>
-            </span>
-            <StatusIcon tone={b.last === 'failed' ? 'crit' : b.last === 'ok' ? 'ok' : 'off'} size={11} />
-          </div>
-        ))}
-        <button type="button" className="tile keys hover" onClick={onSecrets}>
-          <span className="sg">
-            <Icon name="key" size={20} />
-          </span>
-          <span className="hn">
-            <b>{view.secrets.length} secrets</b>
-            <small>names only</small>
-          </span>
-          <Icon name="chev" size={16} className="chev" />
-        </button>
-      </section>
-    </div>
-  );
-}
-
-/** Secrets: names and metadata only. There is no value field in the contract and none is ever rendered. */
-function Secrets({ secrets }: { secrets: SecretMeta[] }) {
-  const count = (flag: SecretMeta['flags'][number]) => secrets.filter((s) => s.flags.includes(flag)).length;
-  const stats: [IconName, number, string, string][] = [
-    ['key', secrets.length, 'Secrets', ''],
-    ['clock', count('old'), 'Old', 't-warn'],
-    ['pause', count('unused'), 'Unused', 't-warn'],
-    ['eye', count('wide'), 'Wide', 't-warn'],
-  ];
-  return (
-    <>
-      <div className="sectop">
-        {stats.map(([icon, n, label, tone]) => (
-          <div className={`tile sstat ${n > 0 ? tone : ''}`} key={label}>
-            <span className="sg">
-              <Icon name={icon} size={20} />
-            </span>
-            <b>{n}</b>
-            <span>{label}</span>
-          </div>
-        ))}
-      </div>
-      {secrets.length === 0 ? (
-        <div className="tile kwempty">
-          <Hoot mood="idle" size={56} />
-          <b>No secrets found</b>
-          <code>collectors.agents.secret_dirs</code>
-        </div>
-      ) : (
-        <div className="tile secrows">
-          {secrets.map((s) => (
-            <div
-              className={`secrow${s.flags.length > 0 ? ' t-warn' : ''}`}
-              key={`${s.store}:${s.scope ?? ''}:${s.name}`}
-            >
-              <span className="kg">
-                <Icon name="key" size={15} />
-              </span>
-              <span className="hn">
-                <b className="kn">{s.name}</b>
-                {s.scope && <small>{s.scope}</small>}
-              </span>
-              <span className="chip">
-                <Icon name={STORE_ICON[s.store]} size={12} />
-                {s.store}
-              </span>
-              <span className="used" title={s.usedBy.join(', ') || 'nobody'}>
-                {s.usedBy.slice(0, 3).map((u) => (
-                  <i key={u}>
-                    <Icon name="bot" size={11} />
-                  </i>
-                ))}
-                <small>{s.usedBy.length}</small>
-              </span>
-              <span className={`chip${s.flags.includes('old') ? ' t-warn' : ''}`}>
-                {s.ageDays != null ? `${s.ageDays} d` : '—'}
-              </span>
-              <small className="lu">
-                <Icon name="clock" size={12} />
-                {s.lastUsed ?? '—'}
-              </small>
-              <span className="pchips">
-                {s.flags.map((f) => (
-                  <span className="chip flag t-warn" key={f}>
-                    <Icon name={FLAG[f].icon} size={11} />
-                    {FLAG[f].label}
-                  </span>
-                ))}
-              </span>
-            </div>
+      <div className="kw-session kw-session-head">
+        <span>Session</span>
+        <span className="kw-meta">
+          {[0, 1, 2, 3].map((i) => (
+            <span key={i}>{time(start + (span * i) / 3)}</span>
           ))}
-        </div>
-      )}
-    </>
+        </span>
+        <span>Time</span>
+      </div>
+      {rows.map(({ run, start, end, left, width }) => (
+        <button
+          type="button"
+          className="kw-session"
+          key={run.id}
+          onClick={() => select(run)}
+          title={`${time(start)} · ${run.status}`}
+        >
+          <span>
+            <b>{run.agent}</b>
+            <small className="kw-muted">{[run.project, run.model].filter(Boolean).join(' · ')}</small>
+          </span>
+          <span className="kw-window" role="img" data-state={run.status} aria-label={run.status}>
+            <i style={{ left: `${left}%`, width: width == null ? '2px' : `${width}%` }} />
+          </span>
+          <span>
+            <b>{formatDuration(end == null ? undefined : (end - start) / 1000)}</b>
+            <small className="kw-muted">{tools(run)}</small>
+          </span>
+          <StatusIcon tone={tone(run)} />
+        </button>
+      ))}
+      <div className="kw-meta kw-key">
+        <span className="kw-inline">
+          <i />
+          Running
+          <i />
+          Finished
+        </span>
+        <span>
+          {formatDuration(span / 1000)} · ends {time(end)}
+        </span>
+      </div>
+    </section>
   );
 }
-
-function CollectorOff() {
+function Hourly({ values }: { values: (number | null)[] }) {
+  const max = Math.max(1, ...values.map((v) => v ?? 0));
+  const total = values.reduce<number>((acc, v) => acc + (v ?? 0), 0);
   return (
-    <div className="tile kwempty">
-      <Hoot mood="sleepy" size={84} />
-      <b>Agents collector is off</b>
-      <code>collectors.agents.enabled: true</code>
+    <section className="kw-panel">
+      <div className="kw-heading">
+        <h2>Activity</h2>
+      </div>
+      <strong className="kw-reading">{values.some((n) => n != null) ? total : '—'}</strong> runs in 24 h
+      <div className="kw-hours">
+        {values.map((n, i) => (
+          <span
+            // biome-ignore lint/suspicious/noArrayIndexKey: each bucket is a fixed hour on the axis
+            key={i}
+            title={`${values.length - i} h ago · ${n == null ? 'No sample' : `${n} runs`}`}
+            data-missing={n == null}
+            style={{ height: `${((n ?? 0) / max) * 100}%` }}
+          />
+        ))}
+      </div>
+      <div className="kw-meta kw-key">
+        <span>24 hours ago</span>
+        <span>12 hours</span>
+        <span>Now</span>
+      </div>
+    </section>
+  );
+}
+function Bots({ bots, runs, select }: { bots: Bot[]; runs: AgentRun[]; select: (run: AgentRun) => void }) {
+  const [name, setName] = useState<string>();
+  const current = bots.find((b) => b.name === name);
+  const close = () => setName(undefined);
+  const sessions = runs.filter((r) => r.agent === current?.name);
+  return (
+    <section className="kw-panel">
+      <div className="kw-heading">
+        <h2>Scheduled bots</h2>
+      </div>
+      {bots.map((b) => (
+        <button type="button" className="kw-list-row" key={b.name} onClick={() => setName(b.name)}>
+          <StatusIcon tone={b.last === 'ok' ? 'ok' : b.last === 'failed' ? 'crit' : 'off'} />
+          <span>
+            <b>{b.name}</b>
+            <small>{b.every}</small>
+          </span>
+          <small className="kw-muted">{b.next}</small>
+          <Icon name="chev" size={14} />
+        </button>
+      ))}
+      {!bots.length && <p>No scheduled bots reported.</p>}
+      <Sheet open={!!current} onClose={close} ariaLabel="Bot details" className="fit">
+        {current && (
+          <>
+            <div className="shead">
+              <h2>{current.name}</h2>
+              <button type="button" className="xbtn" aria-label="Close" onClick={close}>
+                <Icon name="x" />
+              </button>
+            </div>
+            <dl className="kw-facts">
+              <div>
+                <dt>Schedule</dt>
+                <dd>{current.every}</dd>
+              </div>
+              <div>
+                <dt>Next</dt>
+                <dd>{current.next ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>Last result</dt>
+                <dd>{current.last}</dd>
+              </div>
+            </dl>
+            <h3>Recent sessions</h3>
+            {sessions.length
+              ? sessions.map((r) => (
+                  <button
+                    className="kw-list-row"
+                    type="button"
+                    key={r.id}
+                    onClick={() => {
+                      close();
+                      select(r);
+                    }}
+                  >
+                    <StatusIcon tone={tone(r)} />
+                    <span>
+                      {title(r)}
+                      <small>{time(Date.parse(r.startedAt))}</small>
+                    </span>
+                    <Icon name="chev" />
+                  </button>
+                ))
+              : 'No recent sessions.'}
+          </>
+        )}
+      </Sheet>
+    </section>
+  );
+}
+function Runs({ view, bots, access }: { view: AgentsView; bots: boolean; access: () => void }) {
+  const [id, setId] = useState<string>();
+  const close = () => setId(undefined);
+  const run = view.runs.find((r) => r.id === id);
+  const select = (r: AgentRun) => setId(r.id);
+  const runs = bots
+    ? view.runs.filter((r) => r.trigger === 'schedule' || view.bots.some((b) => b.name === r.agent))
+    : view.runs;
+  const failed = runs.filter((r) => r.status === 'failed').length;
+  const schedules = <Bots bots={view.bots} runs={view.runs} select={select} />;
+  return (
+    <div className="kw-split kw-runs">
+      <div className="kw-stack">
+        {bots ? schedules : <ConcurrentRuns runs={runs} select={select} />}
+        <section className="kw-panel">
+          <div className="kw-heading">
+            <h2>{bots ? 'Scheduled runs' : 'Recent sessions'}</h2>
+            {!!failed && <span className="kw-note t-warn">{failed} failed</span>}
+          </div>
+          {!runs.length && <p>No runs reported.</p>}
+          {runs.map((r) => (
+            <button type="button" className="kw-list-row" key={r.id} onClick={() => select(r)}>
+              <StatusIcon tone={tone(r)} />
+              <span>
+                <b>{title(r)}</b>
+                <small>{[r.project, r.trigger, tools(r)].filter(Boolean).join(' · ')}</small>
+              </span>
+              <span>
+                <b>{formatDuration(r.durationSeconds)}</b>
+                <small>{time(Date.parse(r.startedAt))}</small>
+              </span>
+              <Icon name="chev" size={14} />
+            </button>
+          ))}
+        </section>
+      </div>
+      <div className="kw-stack">
+        <Hourly values={view.activity.values} />
+        {!bots && schedules}
+        <section className="kw-panel">
+          <h2>Access</h2>
+          <button type="button" className="kw-list-row" onClick={access}>
+            <Icon name="key" />
+            <span>
+              <b>
+                {view.secrets.length} secret {view.secrets.length === 1 ? 'name' : 'names'}
+              </b>
+              <small>Review access and age</small>
+            </span>
+            <Icon name="chev" />
+          </button>
+        </section>
+      </div>
+      <Sheet open={!!run} onClose={close} ariaLabel="Session details" className="fit">
+        {run && (
+          <>
+            <div className="shead">
+              <h2>{run.agent}</h2>
+              <button type="button" className="xbtn" aria-label="Close" onClick={close}>
+                <Icon name="x" />
+              </button>
+            </div>
+            <div className={`kw-note t-${tone(run)}`}>
+              <Icon name="bot" />
+              {run.status}
+            </div>
+            <dl className="kw-facts">
+              {Object.entries({
+                Model: run.model,
+                Project: run.project,
+                Trigger: run.trigger,
+                Started: Number.isFinite(Date.parse(run.startedAt))
+                  ? new Date(run.startedAt).toLocaleString()
+                  : run.startedAt,
+                Duration: formatDuration(run.durationSeconds),
+                'Tool calls': run.toolCalls,
+              }).map(([k, v]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v ?? '—'}</dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
+      </Sheet>
     </div>
   );
 }
-
 export function AgentsPage() {
   const { data, isLoading } = useAgents();
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'secrets' ? 'secrets' : 'activity';
-  // Older servers don't send `enabled`: fall back to "nothing collected".
+  const tab = params.get('tab');
+  const change = (v: string) => setParams(v === 'runs' ? {} : { tab: v }, { replace: true });
   const empty =
-    data?.enabled === false ||
-    (data &&
-      data.enabled === undefined &&
-      data.runs.length === 0 &&
-      data.bots.length === 0 &&
-      data.secrets.length === 0 &&
-      !data.activity.values.some(Boolean));
+    data &&
+    (data.enabled === false ||
+      (data.enabled === undefined &&
+        !data.bots.length &&
+        !data.runs.length &&
+        !data.secrets.length &&
+        !data.activity.values.some(Boolean)));
+  const views = [
+    ['runs', 'Runs'],
+    ['bots', 'Bots'],
+    ['secrets', 'Secrets'],
+  ] as const;
+  const active = views.find(([id]) => id === tab)?.[0] ?? 'runs';
   const tabs = (
     <nav className="seg" aria-label="Agents tabs">
-      <button type="button" className={tab === 'activity' ? 'on' : ''} onClick={() => setParams({}, { replace: true })}>
-        Activity
-      </button>
-      <button
-        type="button"
-        className={tab === 'secrets' ? 'on' : ''}
-        onClick={() => setParams({ tab: 'secrets' }, { replace: true })}
-      >
-        Secrets
-        {data && data.secrets.length > 0 && <i className="segn">{data.secrets.length}</i>}
-      </button>
+      {views.map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          className={id === active ? 'on' : ''}
+          aria-current={id === active ? 'page' : undefined}
+          onClick={() => change(id)}
+        >
+          {label}
+        </button>
+      ))}
     </nav>
   );
   return (
@@ -289,11 +305,15 @@ export function AgentsPage() {
       {!data ? (
         <PageState loading={isLoading} label="agents" />
       ) : empty ? (
-        <CollectorOff />
-      ) : tab === 'secrets' ? (
-        <Secrets secrets={data.secrets} />
+        <div className="tile empty">
+          <Hoot mood="sleepy" size={80} />
+          <b>Agents collector is off</b>
+          <small>Enable collectors.agents.enabled in the lab configuration to collect activity.</small>
+        </div>
+      ) : active === 'secrets' ? (
+        <SecretMatrix secrets={data.secrets} />
       ) : (
-        <Activity view={data} onSecrets={() => setParams({ tab: 'secrets' }, { replace: true })} />
+        <Runs view={data} bots={active === 'bots'} access={() => change('secrets')} />
       )}
     </Shell>
   );

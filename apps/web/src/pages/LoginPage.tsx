@@ -1,10 +1,20 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { ApiError, apiClient, basePath, isLoginPath } from '../api/client';
 import { Hoot } from '../components/Hoot';
+import { Icon } from '../components/Icon';
 
 export function LoginSurface({ children }: { children: ReactNode }) {
+  // This surface sits outside the authenticated provider.
+  useEffect(() => {
+    try {
+      document.documentElement.classList.toggle('dark', localStorage.getItem('keepwatch.dark') === 'true');
+      document.documentElement.classList.toggle('rm', localStorage.getItem('keepwatch.reduced') === 'true');
+    } catch {
+      /* Appearance preferences are optional. */
+    }
+  }, []);
   return (
-    <main className="gl login-screen" data-kw-scope>
+    <main className="gl orchard login-screen" data-kw-scope>
       {children}
     </main>
   );
@@ -25,7 +35,10 @@ export function LoginPage() {
 
   useEffect(() => {
     if (state !== 'success') return;
-    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 200 : 1000;
+    const delay =
+      document.documentElement.classList.contains('rm') || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 200
+        : 1000;
     const timer = window.setTimeout(() => window.location.replace(returnUrl()), delay);
     return () => window.clearTimeout(timer);
   }, [state]);
@@ -56,14 +69,16 @@ export function LoginPage() {
     <LoginSurface>
       <form className="tile login-card" onSubmit={submit}>
         <Hoot
-          size={96}
+          size={84}
           mood={state === 'success' ? 'proud' : state === 'incorrect' ? 'concerned' : 'sleepy'}
           celebrate={state === 'success'}
         />
         <h1>Keepwatch</h1>
-        <label htmlFor="owner-password">Password</label>
+        <small>Owner sign in</small>
         <input
           id="owner-password"
+          placeholder="Password"
+          aria-label="Password"
           type="password"
           name="password"
           autoComplete="current-password"
@@ -85,6 +100,7 @@ export function LoginPage() {
           </p>
         )}
         <button className="btn primary" type="submit" disabled={disabled}>
+          <Icon name={state === 'success' ? 'check' : 'lock'} size={16} />
           {state === 'waiting' ? 'Signing in…' : state === 'success' ? 'Signed in' : 'Sign in'}
         </button>
       </form>

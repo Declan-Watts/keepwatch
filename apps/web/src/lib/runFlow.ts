@@ -87,6 +87,14 @@ export function paramDefaults(runbook: Runbook, hostId?: string): ParamValues {
   return values;
 }
 
+/** The server includes the primary host in the plan. It must be one of the current selections. */
+export function planHost(runbook: Runbook, hostId: string, values: ParamValues): string | undefined {
+  const multi = runbook.params.find((p) => p.kind === 'hosts');
+  const ids = multi ? values[multi.key] : [hostId];
+  if (!Array.isArray(ids) || !ids.length || ids.some((id) => !runbook.targets.includes(id))) return undefined;
+  return ids[0];
+}
+
 /** First problem with the form, as a short line, or null when it can be planned. */
 export function paramError(params: RunbookParam[], values: ParamValues): string | null {
   for (const p of params) {

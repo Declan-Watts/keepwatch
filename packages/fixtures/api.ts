@@ -42,7 +42,8 @@ const kindOf = (k: string): HostKind =>
 
 const series = (values: number[], stepSeconds: number) => ({ stepSeconds, values });
 
-const hostSummary = (h: RawHost): HostSummary => {
+const hostSummary = (h: RawHost, lab: Lab): HostSummary => {
+  const hist = (lab.history as Record<string, { ram: number[]; disk: number[] }>)[h.id];
   const ram = h.ram as { used: number; total: number } | undefined;
   const disk = (h.disk as { used: number; total: number } | undefined) ?? undefined;
   const vol = h.vol as { used: number; total: number } | undefined;
@@ -69,12 +70,17 @@ const hostSummary = (h: RawHost): HostSummary => {
     cpuPct: typeof h.cpuNow === 'number' ? h.cpuNow : undefined,
     memory: ram ? { used: ram.used * GB, total: ram.total * GB } : undefined,
     disk: diskUsage,
+    memory30d: hist && series(hist.ram, DAY),
+    disk30d: hist && series(hist.disk, DAY),
+    serviceCount: lab.containers.filter((c) => c.host === h.id).length,
+    pendingCount: lab.pending.filter((p) => p.host === h.id).length,
     cpu24h: h.kind === 'iot' ? undefined : series(h.cpu as number[], 3600),
   };
 };
 
 export function hosts(set: DemoSet = 'typical'): HostSummary[] {
-  return (demoLab[set].hosts as RawHost[]).map(hostSummary);
+  const lab = demoLab[set];
+  return (lab.hosts as RawHost[]).map((host) => hostSummary(host, lab));
 }
 
 export function services(set: DemoSet = 'typical'): ServiceSummary[] {
@@ -96,10 +102,19 @@ export function hostDetail(id: string, set: DemoSet = 'typical'): HostDetail | u
   const L = demoLab[set];
   const raw = (L.hosts as RawHost[]).find((h) => h.id === id);
   if (!raw) return undefined;
-  const base = hostSummary(raw);
+  const base = hostSummary(raw, L);
   const hist = (L.history as Record<string, { cpu: number[]; ram: number[]; disk: number[] }>)[id];
   const disks = raw.disks as
-    | { bay: number; model?: string; status?: string; bad?: number; temp?: number; hours?: number; empty?: boolean }[]
+    | {
+        bay: number;
+        model?: string;
+        status?: string;
+        bad?: number;
+        badHistory?: number[];
+        temp?: number;
+        hours?: number;
+        empty?: boolean;
+      }[]
     | undefined;
   const vol = raw.vol as { used: number; total: number } | undefined;
   const pools = raw.pools as { name: string; type: string; used: number; total: number }[] | undefined;
@@ -121,6 +136,7 @@ export function hostDetail(id: string, set: DemoSet = 'typical'): HostDetail | u
       tempC: d.temp,
       powerOnHours: d.hours,
       badSectors: d.bad,
+      badSectorHistory: d.badHistory && series(d.badHistory, DAY),
       empty: d.empty,
     })),
     volumes: vol
@@ -290,9 +306,10 @@ export function findings(set: DemoSet = 'typical'): Finding[] {
     since: a.since,
     source: a.source === 'assistant' || a.source === 'probe' ? a.source : 'rule',
     basedOn: [a.basedOn],
+    driftId: a.id === 'a-disk2' ? 'd-disk2' : undefined,
     link:
       a.id === 'a-games-backup'
-        ? { page: 'backups' }
+        ? { page: 'backups', id: demoLab[set].backups.items.find((item) => item.name === 'games')?.id }
         : a.id === 'a-exposed'
           ? { page: 'network' }
           : { page: 'host', id: a.host },

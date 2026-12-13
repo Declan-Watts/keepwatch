@@ -1,16 +1,36 @@
-import type { AssistantView, McpCall, McpTool } from '@keepwatch/shared';
+import type { Approval, AssistantView, McpCall, McpTool } from '@keepwatch/shared';
 import { useSearchParams } from 'react-router-dom';
 import { actionErrorText } from '../api/actionsClient';
 import { useAssistant, useHosts, useSetTool } from '../api/queries';
-import { ApprovalCard } from '../components/actions/Approvals';
-import { Hoot } from '../components/Hoot';
+import { Grove } from '../components/Grove';
 import { Icon } from '../components/Icon';
 import { PageState } from '../components/PageState';
 import { Shell } from '../components/Shell';
+import {
+  Count,
+  clock,
+  Details,
+  dateTime,
+  Entry,
+  Facts,
+  ManagementTabs,
+  Panel,
+  Stamp,
+  Toggle,
+} from '../components/settings/Management';
+import { displaySummary } from '../components/settings/metadata';
+import { RequestDetails, requester, requestName } from '../components/settings/RequestDetails';
 import { useAppContext } from '../context/AppContext';
-import { formatTimeAgo, type IconName } from '../lib/format';
+import type { IconName } from '../lib/format';
 import { pendingApprovals } from '../lib/runFlow';
 
+const tabs = [
+  ['notes', 'Notes'],
+  ['tools', 'Tools'],
+  ['calls', 'Calls'],
+] as const;
+type Detail = 'approval' | 'note' | 'client' | 'call';
+type Open = (kind: Detail, id: string) => void;
 const RESULT: Record<McpCall['result'], { tone: string; icon: IconName }> = {
   ok: { tone: 'ok', icon: 'check' },
   error: { tone: 'crit', icon: 'x' },
@@ -18,256 +38,287 @@ const RESULT: Record<McpCall['result'], { tone: string; icon: IconName }> = {
   waiting: { tone: 'ai', icon: 'hand' },
 };
 
-/** A call in the last minute means the assistant is working right now. */
-function isThinking(calls: McpCall[], nowMs = Date.now()): boolean {
-  return calls.some((c) => nowMs - Date.parse(c.at) < 60_000);
+function CallStatus({ call }: { call: McpCall }) {
+  const r = RESULT[call.result];
+  return (
+    <span title={call.result} className={`sti t-${r.tone}`}>
+      <Icon name={r.icon} size={12} />
+    </span>
+  );
+}
+const duration = (c: McpCall) => (c.durationMs != null ? `${c.durationMs} ms` : '—');
+const countCalls = (n: number) => `${n} ${n === 1 ? 'call' : 'calls'}`;
+
+function Calls({ calls, open, all }: { calls: McpCall[]; open: Open; all?: () => void }) {
+  return (
+    <Panel
+      title="Recent calls"
+      action={
+        all ? (
+          <button type="button" className="kw-text" onClick={all}>
+            All calls
+            <Icon name="chev" size={15} />
+          </button>
+        ) : (
+          <Count>MCP</Count>
+        )
+      }
+    >
+      {!calls.length && <p className="kw-muted">No calls yet.</p>}
+      {(all ? calls.slice(0, 5) : calls).map((c) => (
+        <Entry
+          key={c.id}
+          title={c.tool}
+          lead={<CallStatus call={c} />}
+          sub={all ? c.client : [c.client, displaySummary(c.args)].filter(Boolean).join(' · ')}
+          end={
+            <>
+              {!all && <b>{duration(c)}</b>}
+              <small>{clock(c.at)}</small>
+            </>
+          }
+          open={() => open('call', c.id)}
+        />
+      ))}
+    </Panel>
+  );
 }
 
-function Overview({ view }: { view: AssistantView }) {
-  const { data: hosts = [] } = useHosts();
+function RequestRows({ list, open, title }: { list: Approval[]; open: Open; title: string }) {
+  if (!list.length) return null;
+  return (
+    <Panel title={title} action={<Count>{list.length}</Count>}>
+      {list.map((a) => (
+        <Entry
+          key={a.id}
+          title={requestName(a)}
+          sub={[requester(a), displaySummary(a.args) ?? a.plan?.hostId].filter(Boolean).join(' · ')}
+          lead={<Stamp icon={a.status === 'approved' ? 'check' : a.status === 'pending' ? 'hand' : 'ban'} accent />}
+          end={
+            <>
+              <b>{a.status}</b>
+              <small>{clock(a.decidedAt ?? a.requestedBy.at)}</small>
+            </>
+          }
+          open={() => open('approval', a.id)}
+        />
+      ))}
+    </Panel>
+  );
+}
+
+function Notes({ view, open, all }: { view: AssistantView; open: Open; all: () => void }) {
+  const { data: hosts } = useHosts();
   const pending = pendingApprovals(view.approvals);
   const decided = view.approvals.filter((a) => a.status !== 'pending');
-  const mood = pending.length > 0 ? 'asking' : isThinking(view.calls) ? 'thinking' : 'idle';
-  const watching = hosts.filter((h) => h.status !== 'down').length;
-
+  const first = pending[0];
+  const recent = view.calls.some((c) => {
+    const age = Date.now() - Date.parse(c.at);
+    return age >= 0 && age < 60000;
+  });
+  const watching = hosts?.filter((h) => h.status !== 'down').length;
+  const heading = first
+    ? pending.length === 1
+      ? 'One request'
+      : `${pending.length} requests`
+    : watching == null
+      ? 'No requests'
+      : `Watching ${watching} ${watching === 1 ? 'host' : 'hosts'}`;
   return (
-    <div className="asgrid">
-      <div className="col">
-        <div className="ashero">
-          <span className="asface">
-            <Hoot mood={mood} size={120} />
-          </span>
-          {pending[0] ? (
-            <ApprovalCard approval={pending[0]} />
-          ) : (
-            <div className="asline">
-              <b>Watching {watching} hosts</b>
-              <small>
-                <Icon name="plug" size={13} />
-                {view.clients.length} clients
-              </small>
-            </div>
-          )}
-        </div>
-        {pending.slice(1).map((a) => (
-          <ApprovalCard key={a.id} approval={a} />
-        ))}
-        <h3 className="sec">
-          <Icon name="spark" size={15} />
-          Notes
-        </h3>
-        {view.notes.length === 0 ? (
-          <div className="tile kwempty">
-            <Hoot mood="sleepy" size={56} />
-            <b>No notes yet</b>
+    <div className="kw-management-split">
+      <div className="kw-management-stack">
+        <section className="kw-priority">
+          <Grove mood={first ? 'asking' : recent ? 'thinking' : 'idle'} />
+          <div>
+            <small>Hoot · Assistant</small>
+            <h2>{heading}</h2>
+            <small>
+              {first
+                ? `${requester(first)} · ${first.requestedBy.by === 'schedule' ? 'Schedule' : 'MCP'}`
+                : `${view.clients.length} MCP ${view.clients.length === 1 ? 'client' : 'clients'}`}
+            </small>
+            <button type="button" className="btn primary" onClick={() => (first ? open('approval', first.id) : all())}>
+              <Icon name={first ? 'arrRight' : 'logs'} size={16} />
+              {first ? 'Review request' : 'Call history'}
+            </button>
           </div>
-        ) : (
-          <div className="finds">
-            {view.notes.map((n) => (
-              <div className="tile find" key={n.id}>
-                <span className="fg">
-                  <Icon name="spark" size={18} />
-                </span>
-                <b>{n.text}</b>
-                <small>{formatTimeAgo(n.at)}</small>
-                {n.basedOn[0] && (
-                  <span className="based">
-                    <Icon name="spark" size={11} />
-                    {n.basedOn[0]}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        </section>
+        {pending.length > 1 && <RequestRows list={pending} title="Waiting for you" open={open} />}
+        <Panel title="Notes">
+          {!view.notes.length && <p className="kw-muted">No notes yet.</p>}
+          {view.notes.map((n) => (
+            <Entry
+              key={n.id}
+              title={displaySummary(n.basedOn[0]) ?? n.client ?? 'Assistant'}
+              sub={displaySummary(n.text)}
+              lead={<Stamp icon="file" accent />}
+              end={<small>{clock(n.at)}</small>}
+              open={() => open('note', n.id)}
+            />
+          ))}
+        </Panel>
+        <RequestRows list={decided} title="Approval history" open={open} />
       </div>
-
-      <section className="col side">
-        <h3 className="sec">
-          <Icon name="plug" size={15} />
-          Clients
-        </h3>
-        <div className="clients">
-          {view.clients.length === 0 ? (
-            <div className="tile kwempty">
-              <Hoot mood="sleepy" size={48} />
-              <b>No clients yet</b>
-              <code>/mcp</code>
-            </div>
-          ) : (
-            view.clients.map((c) => (
-              <div className="tile client" key={c.name}>
-                <span className="hg">
-                  <Icon name={c.transport === 'http' ? 'globe' : 'term'} size={18} />
-                </span>
-                <span className="hn">
-                  <b>{c.name}</b>
-                  <small>
-                    {c.transport} · {formatTimeAgo(c.lastCallAt)}
-                  </small>
-                </span>
-                <span className="cn">
-                  <b>{c.calls24h}</b>
-                  <small>calls</small>
-                </span>
-              </div>
-            ))
-          )}
-        </div>
-
-        <h3 className="sec">
-          <Icon name="clock" size={15} />
-          Recent calls
-        </h3>
-        {view.calls.length === 0 ? (
-          <div className="tile kwempty">
-            <b>No calls yet</b>
-          </div>
-        ) : (
-          <div className="tile calls">
-            {view.calls.slice(0, 10).map((c) => {
-              const r = RESULT[c.result];
-              const write = view.tools.find((t) => t.name === c.tool)?.mode === 'write';
-              return (
-                <div className="call" key={c.id} title={`${c.client} · ${c.args}`}>
-                  <small>{formatTimeAgo(c.at).replace(' ago', '')}</small>
-                  <code className={`tool${write ? ' w' : ''}`}>{c.tool}</code>
-                  <small className="cargs">{c.args}</small>
-                  <small className="cdur">{c.durationMs != null ? `${c.durationMs} ms` : ''}</small>
-                  <span className={`cr t-${r.tone}`}>
-                    <Icon name={r.icon} size={12} />
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {decided.length > 0 && (
-          <>
-            <h3 className="sec">
-              <Icon name="hand" size={15} />
-              Approvals
-            </h3>
-            <div className="tile calls">
-              {decided.map((a) => (
-                <div className="call" key={a.id}>
-                  <small>{formatTimeAgo(a.decidedAt ?? a.requestedBy.at).replace(' ago', '')}</small>
-                  <code className="tool w">{a.tool ?? a.plan?.runbookId ?? a.kind}</code>
-                  <small className="cargs">{a.args ?? a.plan?.hostId ?? ''}</small>
-                  <span />
-                  <span className={`cr t-${a.status === 'approved' ? 'ok' : 'off'}`}>
-                    <Icon name={a.status === 'approved' ? 'check' : 'ban'} size={12} />
-                  </span>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-      </section>
+      <div className="kw-management-stack">
+        <Panel title="MCP clients">
+          {!view.clients.length && <p className="kw-muted">No clients yet.</p>}
+          {view.clients.map((c) => (
+            <Entry
+              key={c.name}
+              title={c.name}
+              lead={<Stamp icon="plug" />}
+              sub={[c.transport, c.connectedSince ? `since ${clock(c.connectedSince)}` : '']
+                .filter(Boolean)
+                .join(' · ')}
+              end={
+                <>
+                  <b>{countCalls(c.calls24h)}</b>
+                  <small>{clock(c.lastCallAt)}</small>
+                </>
+              }
+              open={() => open('client', c.name)}
+            />
+          ))}
+        </Panel>
+        <Calls calls={view.calls} open={open} all={all} />
+      </div>
     </div>
   );
 }
 
-function ToolTile({ tool }: { tool: McpTool }) {
+function Tool({ tool }: { tool: McpTool }) {
   const setTool = useSetTool();
   const { showToast } = useAppContext();
   const on = setTool.isPending ? Boolean(setTool.variables?.enabled) : tool.enabled;
   return (
-    <div className={`tile toolt${on ? '' : ' offt'}`}>
-      <span className={`tg ${tool.mode}`}>
-        <Icon name={tool.mode === 'read' ? 'eye' : 'hand'} size={17} />
-      </span>
-      <span className="hn">
-        <code>{tool.name}</code>
-        <small>
-          {tool.needsApproval ? (
-            <>
-              <Icon name="lock" size={11} />
-              needs approval
-            </>
-          ) : (
-            'read'
-          )}{' '}
-          · {tool.calls24h}
-        </small>
-      </span>
-      <button
-        type="button"
-        className={`sw${on ? ' on' : ''}`}
-        role="switch"
-        aria-checked={on}
-        aria-label={`Allow ${tool.name}`}
-        disabled={setTool.isPending}
-        onClick={() =>
-          setTool.mutate(
-            { name: tool.name, enabled: !tool.enabled },
-            { onError: (e) => showToast('alert', 'Could not switch', actionErrorText(e)) },
-          )
-        }
-      >
-        <i />
-      </button>
-    </div>
+    <Entry
+      title={tool.name}
+      sub={[countCalls(tool.calls24h), tool.needsApproval ? 'Approval required' : ''].filter(Boolean).join(' · ')}
+      lead={<Stamp icon={tool.mode === 'read' ? 'eye' : 'hand'} />}
+      end={
+        <Toggle
+          label={`Allow ${tool.name}`}
+          on={on}
+          disabled={setTool.isPending}
+          onChange={(enabled) =>
+            setTool.mutate(
+              { name: tool.name, enabled },
+              { onError: (e) => showToast('alert', 'Could not switch', displaySummary(actionErrorText(e))) },
+            )
+          }
+        />
+      }
+    />
   );
 }
 
 function Tools({ tools }: { tools: McpTool[] }) {
-  const read = tools.filter((t) => t.mode === 'read');
-  const write = tools.filter((t) => t.mode === 'write');
   return (
-    <>
-      <h3 className="sec">
-        <Icon name="eye" size={15} />
-        Read
-        <span className="count t-ok">{read.filter((t) => t.enabled).length}</span>
-      </h3>
-      <div className="tgrid4">
-        {read.map((t) => (
-          <ToolTile key={t.name} tool={t} />
-        ))}
-      </div>
-      <h3 className="sec">
-        <Icon name="hand" size={15} />
-        Write
-        <span className="count t-warn">{write.filter((t) => t.enabled).length}</span>
-      </h3>
-      <div className="tgrid4">
-        {write.map((t) => (
-          <ToolTile key={t.name} tool={t} />
-        ))}
-      </div>
-    </>
+    <div className="kw-management-grid">
+      {(['read', 'write'] as const).map((mode) => {
+        const list = tools.filter((t) => t.mode === mode);
+        return (
+          <Panel
+            key={mode}
+            title={mode === 'read' ? 'Read tools' : 'Write tools'}
+            action={
+              <Count>
+                {list.filter((t) => t.enabled).length} / {list.length} on
+              </Count>
+            }
+          >
+            {!list.length && <p className="kw-muted">No {mode} tools available.</p>}
+            {list.map((t) => (
+              <Tool key={t.name} tool={t} />
+            ))}
+          </Panel>
+        );
+      })}
+    </div>
   );
+}
+
+function AssistantDetail({
+  view,
+  params,
+  open,
+  close,
+}: {
+  view: AssistantView;
+  params: URLSearchParams;
+  open: Open;
+  close: () => void;
+}) {
+  const approval = view.approvals.find((a) => a.id === params.get('approval'));
+  if (approval) return <RequestDetails key={approval.id} request={approval} close={close} />;
+  const note = view.notes.find((n) => n.id === params.get('note'));
+  if (note)
+    return (
+      <Details title="Assistant note" close={close}>
+        <Entry title={note.client ?? 'Assistant'} sub={dateTime(note.at)} lead={<Stamp icon="file" accent />} />
+        <p className="kw-management-note">{displaySummary(note.text)}</p>
+        {!!note.basedOn.length && <Facts rows={[['Based on', note.basedOn.map(displaySummary).join(' · ')]]} />}
+      </Details>
+    );
+  const call = view.calls.find((c) => c.id === params.get('call'));
+  if (call) {
+    const tool = view.tools.find((t) => t.name === call.tool);
+    return (
+      <Details title={call.tool} close={close}>
+        <Entry title={call.client} sub={dateTime(call.at)} lead={<CallStatus call={call} />} />
+        <Facts
+          rows={[
+            ['Mode', tool?.mode],
+            ['Result', call.result],
+            ['Duration', duration(call)],
+            ['Arguments', displaySummary(call.args) || '—'],
+          ]}
+        />
+      </Details>
+    );
+  }
+  const client = view.clients.find((c) => c.name === params.get('client'));
+  if (client)
+    return (
+      <Details title={client.name} close={close}>
+        <Facts
+          rows={[
+            ['Transport', client.transport],
+            ['Connected', dateTime(client.connectedSince)],
+            ['Calls in 24 hours', client.calls24h],
+            ['Last call', dateTime(client.lastCallAt)],
+          ]}
+        />
+        <Calls calls={view.calls.filter((c) => c.client === client.name)} open={open} />
+      </Details>
+    );
+  return null;
 }
 
 export function AssistantPage() {
   const { data, isLoading } = useAssistant();
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'tools' ? 'tools' : 'overview';
-  const tabs = (
-    <nav className="seg" aria-label="Assistant tabs">
-      <button type="button" className={tab === 'overview' ? 'on' : ''} onClick={() => setParams({}, { replace: true })}>
-        Overview
-      </button>
-      <button
-        type="button"
-        className={tab === 'tools' ? 'on' : ''}
-        onClick={() => setParams({ tab: 'tools' }, { replace: true })}
-      >
-        Tools
-        {data && <i className="segn">{data.tools.length}</i>}
-      </button>
-    </nav>
-  );
+  const tab = tabs.find(([id]) => id === params.get('tab'))?.[0] ?? 'notes';
+  const select = (value: typeof tab) => setParams(value === 'notes' ? {} : { tab: value }, { replace: true });
+  const open: Open = (kind, id) => setParams({ tab, [kind]: id }, { replace: true });
   return (
-    <Shell title="Assistant" tabs={tabs}>
-      {!data ? (
-        <PageState loading={isLoading} label="the assistant" />
-      ) : tab === 'tools' ? (
-        <Tools tools={data.tools} />
+    <Shell
+      title="Assistant"
+      tabs={<ManagementTabs tabs={tabs} active={tab} onSelect={select} label="Assistant tabs" />}
+    >
+      {data ? (
+        <div className="kw-management">
+          {tab === 'tools' ? (
+            <Tools tools={data.tools} />
+          ) : tab === 'calls' ? (
+            <Calls calls={data.calls} open={open} />
+          ) : (
+            <Notes view={data} open={open} all={() => select('calls')} />
+          )}
+          <AssistantDetail view={data} params={params} open={open} close={() => select(tab)} />
+        </div>
       ) : (
-        <Overview view={data} />
+        <PageState loading={isLoading} label="the assistant" />
       )}
     </Shell>
   );

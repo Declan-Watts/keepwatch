@@ -1,5 +1,13 @@
-import type { Finding, RunbookId, Severity } from '@keepwatch/shared';
+import type { Drift, Finding, RunbookId, Severity } from '@keepwatch/shared';
 import type { IconName, Tone } from './format';
+
+export function findingDrift(f: Finding | null, drifts: Drift[] = []) {
+  if (!f?.hostId) return undefined;
+  const id =
+    f.driftId ??
+    (f.id === `${f.hostId}:drift:disk` || f.id === `${f.hostId}:disk:disk` ? `${f.hostId}:diskPct` : undefined);
+  return id ? drifts.find((d) => d.hostId === f.hostId && d.id === id) : undefined;
+}
 
 /** The one primary button a finding sheet offers. */
 export type NextStep =
@@ -49,17 +57,25 @@ export function findingNextStep(
       return { kind: 'runbook', runbookId: 'grow-disk', hostId, label: 'Grow disk' };
     }
   }
-  if (/never backed up/i.test(finding.title)) return { kind: 'page', to: '/backups', label: 'Open Backups' };
+  const id = link?.id ? encodeURIComponent(link.id) : undefined;
+  if (link?.page !== 'backups' && /never backed up/i.test(finding.title))
+    return { kind: 'page', to: '/backups', label: 'Open Backups' };
   switch (link?.page) {
     case 'backups':
-      return { kind: 'page', to: '/backups', label: 'Open Backups' };
+      return { kind: 'page', to: id ? `/backups?item=${id}` : '/backups', label: 'Open Backups' };
     case 'network':
-      return { kind: 'page', to: '/network?tab=exposure', label: 'Open Network' };
+      return {
+        kind: 'page',
+        to: id ? `/network?tab=exposure&forward=${id}` : '/network?tab=exposure',
+        label: 'Open Network',
+      };
     case 'monitors':
-      return { kind: 'page', to: '/monitors', label: 'Open Monitors' };
+      return { kind: 'page', to: id ? `/monitors?check=${id}` : '/monitors', label: 'Open Monitors' };
     case 'app':
-      return { kind: 'page', to: '/apps', label: 'Open Apps' };
+      return { kind: 'page', to: id ? `/apps?app=${id}` : '/apps', label: 'Open Apps' };
   }
   const target = link?.page === 'host' ? (link.id ?? hostId) : hostId;
-  return target ? { kind: 'page', to: `/hosts/${target}`, label: `Open ${hostName(target)}` } : null;
+  return target
+    ? { kind: 'page', to: `/hosts/${encodeURIComponent(target)}`, label: `Open ${hostName(target)}` }
+    : null;
 }

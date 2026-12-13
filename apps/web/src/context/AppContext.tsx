@@ -21,6 +21,10 @@ export interface ToastMessage {
 }
 
 interface AppContextValue {
+  dark: boolean;
+  setDark: (on: boolean) => void;
+  reduced: boolean;
+  setReduced: (on: boolean) => void;
   mode: RuntimeMode;
   /** Where demo data comes from (null in live mode). */
   demoSource: DemoSource | null;
@@ -33,7 +37,28 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+function useAppearance(key: 'dark' | 'reduced') {
+  const [active, setActive] = useState(() => {
+    try {
+      return localStorage.getItem(`keepwatch.${key}`) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    document.documentElement.classList.toggle(key === 'dark' ? 'dark' : 'rm', active);
+    try {
+      localStorage.setItem(`keepwatch.${key}`, String(active));
+    } catch {
+      /* Local preferences are optional. */
+    }
+  }, [active, key]);
+  return [active, setActive] as const;
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
+  const [dark, setDark] = useAppearance('dark');
+  const [reduced, setReduced] = useAppearance('reduced');
   const qc = useQueryClient();
   const [mode, setMode] = useState<RuntimeMode>(() => getRuntimeMode());
   const [demoSource, setDemoSource] = useState<DemoSource | null>(() => getDemoSource());
@@ -91,7 +116,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AppContext.Provider value={{ mode, demoSource, demoSet, toggleDemoSet, setDemoSet, toast, showToast }}>
+    <AppContext.Provider
+      value={{
+        dark,
+        setDark,
+        reduced,
+        setReduced,
+        mode,
+        demoSource,
+        demoSet,
+        toggleDemoSet,
+        setDemoSet,
+        toast,
+        showToast,
+      }}
+    >
       {children}
     </AppContext.Provider>
   );

@@ -1,0 +1,360 @@
+/* Owner sign-in, including the session gate before the app shell mounts. */
+.gl.orchard.login-screen {
+  background: var(--grove);
+  padding: 18px;
+}
+.orchard .login-card {
+  width: min(100%, 400px);
+  padding: clamp(26px, 8vw, 40px);
+  justify-items: center;
+  text-align: center;
+}
+.orchard .login-card h1 {
+  font-size: 26px;
+  letter-spacing: -0.04em;
+  margin: 12px 0;
+}
+.login-card small {
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+.orchard .login-card input {
+  min-height: 47px;
+  color: var(--ink);
+  background: var(--soft);
+  border-color: transparent;
+  text-align: center;
+}
+.orchard .login-card input::placeholder {
+  color: var(--muted);
+}
+.orchard .login-card input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.login-card .btn {
+  width: 100%;
+}
+.orchard .login-error {
+  color: var(--bad);
+}
+
+/* Settings and MCP use the same listing and detail layouts. */
+.kw-management {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kw-management-grid,
+.kw-management-split,
+.kw-management-stack {
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+}
+.kw-management-split {
+  grid-template-columns: minmax(0, 1.94fr) minmax(330px, 1fr);
+  align-items: start;
+}
+.kw-management-stack {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.kw-management-panel > .kw-heading {
+  margin-bottom: 12px;
+}
+.kw-management-panel small,
+.kw-management-detail small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.kw-management-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 25px;
+  font-size: 12px;
+  font-weight: 630;
+  padding: 3px 8px;
+  background: var(--soft);
+  color: var(--muted);
+  border-radius: 8px;
+}
+.kw-entry {
+  width: 100%;
+  min-height: 66px;
+  padding: 11px 4px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kw-entry + .kw-entry {
+  border-top: 1px solid var(--line);
+}
+button.kw-entry:hover {
+  background: var(--soft);
+}
+.kw-entry > .ic {
+  color: var(--muted);
+}
+.kw-entry-copy {
+  min-width: 0;
+  flex: 1;
+}
+.kw-entry-copy b {
+  font-weight: 675;
+}
+.kw-entry-end {
+  text-align: right;
+  max-width: 43%;
+  font-size: 13px;
+  min-width: 0;
+}
+.kw-entry-end b {
+  font-weight: 650;
+}
+.kw-entry-end > .kw-inline {
+  justify-content: flex-end;
+}
+.kw-management-icon {
+  width: 39px;
+  height: 39px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--wash);
+  border-radius: 11px;
+  flex: none;
+}
+.kw-management-icon[data-violet="true"] {
+  background: var(--violet-l);
+  color: var(--violet);
+}
+.kw-management-facts {
+  margin: 0;
+  min-width: 0;
+}
+.kw-management-facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 40px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.kw-management-facts dt {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  flex: none;
+  max-width: 48%;
+}
+.kw-management-facts dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 640;
+  overflow-wrap: anywhere;
+}
+.kw-management .kw-text {
+  min-height: 44px;
+}
+.kw-management .kw-heading .kw-text {
+  min-height: 28px;
+}
+.kw-source-meter,
+.kw-management-buttons {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.kw-source-meter {
+  gap: clamp(14px, 1.8vw, 28px);
+}
+.kw-source-meter > span {
+  display: grid;
+  place-items: center;
+}
+.kw-source-meter :where(svg, b) {
+  grid-area: 1 / 1;
+}
+.kw-source-meter > span > b {
+  font-size: 26px;
+  letter-spacing: -0.04em;
+}
+.kw-management-buttons,
+.kw-management-panel .settings-logout {
+  margin-top: 12px;
+}
+.kw-management-buttons .btn.primary {
+  flex: none;
+}
+.kw-management-buttons .btn {
+  padding-inline: 15px;
+}
+.kw-management .kw-schedule-track {
+  margin: 16px 0 0;
+}
+.kw-management-note {
+  display: grid;
+  gap: 5px;
+  border-radius: 15px;
+  background: var(--soft);
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.kw-management-error {
+  color: var(--bad);
+  font-size: 13px;
+  font-weight: 640;
+}
+.kw-toggle {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 44px;
+  height: 44px;
+}
+.kw-toggle::before,
+.kw-toggle i {
+  content: "";
+  position: absolute;
+  border-radius: 20px;
+}
+.kw-toggle::before {
+  width: 44px;
+  height: 26px;
+  background: color-mix(in srgb, var(--paper) 52%, var(--muted));
+}
+.kw-toggle i {
+  height: 20px;
+  width: 20px;
+  background: #fff;
+  box-shadow: 0 1px 2px #163d2e26;
+  transform: translateX(-9px);
+}
+.kw-toggle[aria-checked="true"]::before {
+  background: var(--green);
+}
+.kw-toggle[aria-checked="true"] i {
+  transform: translateX(9px);
+}
+.kw-toggle:disabled {
+  opacity: 0.5;
+}
+.orchard .sheet.kw-management-detail {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.kw-management-detail > .kw-heading {
+  margin: 0;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.kw-management-detail .kw-heading h2 {
+  font-size: 24px;
+}
+.kw-management-detail .kw-heading .xbtn {
+  flex: none;
+  min-height: 44px;
+  min-width: 44px;
+  background: transparent;
+}
+.orchard .sheet.kw-management-detail > .kw-management-body {
+  min-height: 0;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 24px;
+  gap: 17px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.kw-management-body > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.kw-management-body p {
+  margin: 0;
+  line-height: 1.6;
+}
+.kw-management-body :where(.kw-entry) {
+  padding-block: 4px;
+}
+.kw-management-detail > .sact {
+  padding: 14px 24px;
+  border-top: 1px solid var(--line);
+}
+.kw-management-detail > .sact .btn {
+  flex: 1;
+  min-height: 48px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kw-toggle i {
+    transition: transform 0.18s ease-out;
+  }
+  .kw-toggle::before {
+    transition: background-color 0.18s ease-out;
+  }
+}
+@media (max-width: 929px) {
+  .kw-management-split {
+    grid-template-columns: minmax(0, 1.3fr) minmax(300px, 1fr);
+  }
+}
+@media (max-width: 790px) {
+  .kw-management-split,
+  .kw-management-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 639px) {
+  .kw-management .kw-entry {
+    padding-inline: 2px;
+    gap: 8px;
+  }
+  .kw-management-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+  .kw-management .kw-entry-end {
+    max-width: 41%;
+  }
+  .kw-management .kw-entry-end small {
+    font-size: 12px;
+  }
+  .kw-management-detail .sheet-handle {
+    margin: 10px auto 0;
+  }
+  .kw-management-detail > .kw-heading {
+    padding: 4px 16px 9px;
+  }
+  .kw-management-detail .kw-heading h2 {
+    font-size: 21px;
+  }
+  .orchard .sheet.kw-management-detail > .kw-management-body {
+    padding: 16px;
+  }
+  .kw-management-detail > .sact {
+    padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .kw-management-detail > .sact .btn {
+    padding: 10px 7px;
+    gap: 6px;
+  }
+}
+@media (max-width: 420px) {
+  .orchard .kw-management-tabs button {
+    padding-inline: 9px;
+  }
+}

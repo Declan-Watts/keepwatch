@@ -1,0 +1,413 @@
+/* Orchard service inventory and log viewer */
+.svc-page,
+.orch-log {
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: minmax(0, 1fr);
+}
+.svc-page small,
+.svc-detail small,
+.orch-log small,
+.log-events small,
+.log-record small {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.svc-stats,
+.svc-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.svc-stats > div {
+  display: grid;
+  gap: 8px;
+}
+.svc-stats b {
+  font-size: clamp(20px, 2.1vw, 36px);
+  letter-spacing: -0.045em;
+}
+.svc-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.svc-grid h3 {
+  overflow-wrap: anywhere;
+}
+.svc-grid .kw-text {
+  margin-left: auto;
+  flex: none;
+}
+.svc-tools,
+.log-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.svc-tools .kw-input,
+.log-tools .kw-input {
+  color: var(--muted);
+  flex: 1;
+}
+.svc-tools .kw-input {
+  max-width: 360px;
+  margin-left: auto;
+}
+.svc-tools select,
+.log-tools select {
+  min-width: 130px;
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.svc-tools > small {
+  white-space: nowrap;
+}
+.svc-row {
+  display: flex;
+  align-items: center;
+  min-height: 66px;
+  width: 100%;
+  gap: 11px;
+  text-align: left;
+  padding-block: 11px;
+}
+.svc-row + .svc-row {
+  border-top: 1px solid var(--line);
+}
+button.svc-row:hover {
+  background: var(--soft);
+  box-shadow:
+    7px 0 var(--soft),
+    -7px 0 var(--soft);
+}
+.svc-row > .sti {
+  color: var(--tc);
+  background: var(--tl);
+  width: 20px;
+  height: 20px;
+}
+.svc-row > :where(.sti) svg {
+  stroke-width: 2.3;
+}
+.svc-row > svg {
+  color: var(--muted);
+  flex: none;
+}
+.svc-name {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1;
+}
+.svc-icon,
+.svc-chip,
+.log-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--muted);
+  background: var(--soft);
+  flex: none;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 660;
+  border-radius: 8px;
+}
+.svc-icon {
+  width: 39px;
+  height: 39px;
+  background: var(--wash);
+  color: var(--green);
+  border-radius: 12px;
+}
+.svc-ports {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  align-items: center;
+  gap: 4px;
+  max-width: 48%;
+}
+.svc-public {
+  color: var(--blue);
+  background: var(--sky-l);
+}
+.svc-down,
+.log-chip[data-level="error"] {
+  color: var(--bad);
+  background: var(--brick-l);
+}
+.svc-detail,
+.log-record {
+  overflow-wrap: anywhere;
+}
+.svc-detail .kw-heading,
+.log-record .kw-heading {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 16px;
+  margin-bottom: 0;
+}
+.svc-detail dl {
+  margin: 0;
+}
+.svc-detail dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--line);
+}
+.svc-detail dt {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.svc-detail dd {
+  font-weight: 680;
+  margin: 0;
+  text-align: right;
+}
+.svc-detail h3,
+.log-record h3 {
+  font-size: 18px;
+  margin-bottom: 10px;
+}
+.svc-detail > .svc-row {
+  padding: 0;
+  min-height: 42px;
+}
+.svc-detail .sact,
+.log-record .sact {
+  position: sticky;
+  bottom: -22px;
+  border-top: 1px solid var(--line);
+  padding: 16px 0 20px;
+  background: var(--paper);
+  margin-top: auto;
+}
+.svc-detail :where(.sact) button,
+.log-record :where(.sact) button {
+  flex: 1;
+}
+@media (max-width: 1130px) {
+  .svc-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .svc-tools select {
+    max-width: 160px;
+  }
+}
+@media (max-width: 819px) {
+  .svc-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .svc-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .svc-tools .kw-input {
+    max-width: none;
+    width: 100%;
+  }
+  .svc-tools select {
+    max-width: 115px;
+    min-width: 88px;
+    width: 100%;
+  }
+  .svc-tools > small {
+    text-align: right;
+    font-size: 12px;
+  }
+}
+@media (max-width: 680px) {
+  .svc-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .svc-icon {
+    width: 34px;
+    height: 34px;
+  }
+  .svc-detail .sact,
+  .log-record .sact {
+    bottom: -16px;
+  }
+}
+
+/* Log volume is stacked oldest first, with one interactive interval per column. */
+.log-tools .kw-input {
+  min-height: 48px;
+}
+.log-tools select {
+  min-width: 153px;
+}
+.log-tools button {
+  color: var(--accent);
+  min-width: 90px;
+}
+.olog-levels,
+.olog-empty,
+.olog-more,
+.olog-ticks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 11px;
+}
+.olog-empty,
+.olog-more {
+  justify-content: center;
+  padding: 18px 0;
+}
+.olog-ticks {
+  margin-top: 5px;
+  justify-content: space-between;
+}
+.olog-bars {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  height: clamp(120px, 9.7vw, 175px);
+  margin-top: 14px;
+}
+.olog-bars button {
+  display: flex;
+  flex-direction: column-reverse;
+  flex: 1;
+  min-width: 0;
+  border-radius: 5px;
+  gap: 1px;
+  background: var(--soft);
+}
+.olog-bars button:hover,
+.olog-bars button[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.olog-bars button[aria-pressed="true"] {
+  background: var(--wash);
+}
+.olog-bars i {
+  display: block;
+  min-height: 1px;
+  width: 100%;
+  background: var(--green);
+  border-radius: 3px;
+}
+.olog-bars i[data-level="warn"] {
+  background: var(--amber);
+}
+.olog-bars i[data-level="error"] {
+  background: var(--bad);
+}
+.olog-event {
+  display: grid;
+  grid-template-columns: minmax(74px, 0.55fr) minmax(54px, 0.48fr) minmax(115px, 1.3fr) minmax(0, 4.65fr);
+  align-items: center;
+  text-align: left;
+  min-height: 66px;
+  gap: 10px;
+  width: 100%;
+  padding-block: 12px;
+}
+.olog-event + .olog-event {
+  border-top: 1px solid var(--line);
+}
+.olog-event:hover,
+.log-record .svc-row[aria-current] {
+  background: var(--soft);
+  box-shadow:
+    7px 0 var(--soft),
+    -7px 0 var(--soft);
+}
+.olog-event .log-chip {
+  justify-self: start;
+}
+.log-chip[data-level="warn"] {
+  background: var(--amber-l);
+  color: var(--warn);
+}
+.olog-event code,
+.log-record code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 13px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  letter-spacing: 0;
+}
+.olog-event mark {
+  background: var(--sun);
+  color: #17372e;
+  border-radius: 3px;
+}
+.log-record code {
+  display: block;
+  background: var(--soft);
+  padding: 16px;
+  border-radius: 13px;
+}
+.log-record .svc-name small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 819px) {
+  .log-tools {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+    gap: 10px;
+  }
+  .log-tools .kw-input {
+    grid-column: 1 / -1;
+  }
+  .log-tools select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .olog-bars {
+    gap: 2px;
+  }
+  .olog-event {
+    grid-template-columns: 60px 52px minmax(0, 1fr);
+    gap: 9px 11px;
+  }
+  .olog-event code {
+    grid-column: 1 / -1;
+  }
+  .olog-levels {
+    gap: 6px;
+  }
+  .orch-log .olog-levels .btn {
+    padding-inline: 10px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 374px) {
+  .olog-ticks small {
+    font-size: 11px;
+  }
+  .olog-bars {
+    gap: 1px;
+  }
+  .orch-log .olog-levels .btn {
+    padding-inline: 7px;
+  }
+}
+
+.svc-grid {
+  align-items: start;
+}
+.svc-grid > :only-child {
+  grid-column: 1 / -1;
+}
+.svc-grid > :only-child .svc-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 315px), 1fr));
+  column-gap: 24px;
+}

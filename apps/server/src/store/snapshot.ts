@@ -125,6 +125,7 @@ function summarize(detail: HostDetail): HostSummary {
     history: _history,
     backups: _backups,
     snapshots: _snapshots,
+    agentReport: _agentReport,
     ...summary
   } = detail;
   return summary;
@@ -607,8 +608,9 @@ export class Keepwatch {
     const agentFor = new Map(agentHosts.map((h) => [canonicalHost(h.id), h]));
     const sources = [
       ...known.map((h) => {
-        const disks = agentFor.get(h.id)?.disks;
-        return disks?.length ? { ...h, disks } : h;
+        const agent = agentFor.get(h.id);
+        if (!agent) return h;
+        return { ...h, agentReport: agent.agentReport, disks: agent.disks?.length ? agent.disks : h.disks };
       }),
       ...agentHosts.filter((a) => !known.some((h) => h.id === canonicalHost(a.id))),
     ];
@@ -656,15 +658,28 @@ export class Keepwatch {
     const details = sources.map((host): HostDetail => {
       const series = (metric: string, step: typeof HOUR | typeof DAY, length: number) =>
         nonEmpty(this.liveSeries(host.id, metricIds.get(host.id), metric, step, length, at));
+      const hostServices = services.filter(({ hostId }) => host.id === hostId);
+      const memory30d = series('memoryPct', DAY, 30);
+      const disk30d = series('diskPct', DAY, 30);
       return {
         ...host,
-        services: services.filter(({ hostId }) => host.id === hostId),
+        memory30d,
+        disk30d,
+        services: hostServices,
+        serviceCount: hostServices.length,
+        pendingCount: host.pending?.length,
+        agentStatus: host.agentReport ? (host.agentReport.fresh ? 'ok' : 'unknown') : undefined,
         backups: backups.items.filter(({ hostId }) => host.id === hostId),
         cpu24h: series('cpu', HOUR, 24),
+        disks: host.disks?.map((disk) =>
+          disk.empty || disk.badSectors === undefined
+            ? disk
+            : { ...disk, badSectorHistory: series(`badSectors:${disk.id}`, DAY, 30) },
+        ),
         history: {
           cpu: series('cpu', DAY, 30),
-          memoryPct: series('memoryPct', DAY, 30),
-          diskPct: series('diskPct', DAY, 30),
+          memoryPct: memory30d,
+          diskPct: disk30d,
         },
       };
     });

@@ -141,6 +141,13 @@ test('mapping: services, host firewall, logs, SMART disks and edges from known p
   expect(part.logs?.[0]?.id).toStartWith('agent:web-01:');
 
   expect(part.hosts?.[0]).toMatchObject({ id: 'web-01', name: 'web-01.example.test', status: 'ok' });
+  expect(part.hosts?.[0]?.agentReport).toMatchObject({
+    fresh: true,
+    receivedAt: new Date(now).toISOString(),
+    disks: 2,
+    containers: report.containers?.length,
+  });
+  expect(part.hosts?.[0]?.agentReport).not.toHaveProperty('journal');
   expect(part.hosts?.[0]?.disks).toEqual([
     {
       id: 'sda',
@@ -150,6 +157,7 @@ test('mapping: services, host firewall, logs, SMART disks and edges from known p
       tempC: 38,
       powerOnHours: 21_000,
       badSectors: 10,
+      pendingSectors: 2,
     },
     {
       id: 'nvme0',
@@ -174,6 +182,7 @@ test('stale agents turn unknown and are named in the warning; failed SMART healt
   };
   const part = mapAgentReports([{ report, receivedAt: now - 10 * 60_000 }], [], now);
   expect(part.hosts?.[0]).toMatchObject({ status: 'unknown', disks: [{ id: 'sdb', status: 'crit' }] });
+  expect(part.hosts?.[0]?.agentReport?.fresh).toBe(false);
   expect(part.warning).toBe('No recent report from nas-01');
 });
 

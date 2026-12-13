@@ -75,11 +75,11 @@ systemctl --user restart keepwatch
 Release builds publish the image at `ghcr.io/declan-watts/keepwatch` (`latest` and one tag per version). To build
 it yourself instead, use `docker compose build` or `docker build -t keepwatch .`.
 
-With no config the image runs the demo on loopback and keeps its data inside the container. On Linux, with host
-networking:
+With no config the image runs the demo on loopback. The published 0.1.0 server image is for Linux x86-64.
+Give the non-root user a writable temporary directory for the demo database. Stopping the container discards it.
 
 ```sh
-docker run --rm --network host ghcr.io/declan-watts/keepwatch:latest
+docker run --rm --network host --tmpfs /app/data:uid=1000,gid=1000 ghcr.io/declan-watts/keepwatch:latest
 ```
 
 `compose.yaml` runs the demo. Inside a container the server must bind every interface, and Keepwatch only does that

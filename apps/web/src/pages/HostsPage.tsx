@@ -1,202 +1,158 @@
 import type { HostSummary } from '@keepwatch/shared';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useHosts } from '../api/queries';
-import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
-import { MiniRing, type RingTone, StatusIcon } from '../components/Ring';
+import { StatusIcon } from '../components/Ring';
 import { Shell } from '../components/Shell';
-import { formatUsageParts, hostDisplayName, hostGlyph, hostKindLabel, pct, statusToTone } from '../lib/format';
+import { Trend } from '../components/Trend';
+import { formatDuration, hostDisplayName, hostGlyph, hostKindLabel, statusToTone } from '../lib/format';
+import { historyWindow } from '../lib/historyWindow';
+import {
+  compareGroups,
+  type HostOrder,
+  type Metric,
+  metrics,
+  online,
+  reading,
+  usageLabel,
+} from '../lib/hostComparison';
 
-function hostRingMetric(h: HostSummary): { frac: number; num: number; label: string; tone: RingTone } | null {
-  if (h.status === 'down') return { frac: 0, num: 0, label: 'cpu', tone: 'crit' };
-  if (h.disk && pct(h.disk.used, h.disk.total) >= 85) {
-    const p = pct(h.disk.used, h.disk.total);
-    return { frac: p / 100, num: p, label: 'disk', tone: p >= 95 ? 'crit' : 'warn' };
-  }
-  if (h.kind === 'nas' && h.disk) {
-    const p = pct(h.disk.used, h.disk.total);
-    return { frac: p / 100, num: p, label: 'vol', tone: 'sky' };
-  }
-  if (h.cpuPct != null) {
-    const c = Math.round(h.cpuPct);
-    return { frac: c / 100, num: c, label: 'cpu', tone: 'sky' };
-  }
-  return null;
+function Sample({ h, metric }: { h: HostSummary; metric: Metric }) {
+  const value = reading(h, metric);
+  const history = historyWindow(metric === 'CPU' ? h.cpu24h : metric === 'RAM' ? h.memory30d : h.disk30d);
+  const tone = metric === 'CPU' ? 'ok' : metric === 'RAM' ? 'sky' : 'warn';
+  const span = history?.label ?? 'No history';
+  return (
+    <span className="kw-sample" title={`${metric} · ${span}`}>
+      <small className="kw-muted">{metric}</small>
+      {history?.values?.length ? (
+        <Trend min={0} max={100} values={history.values} tone={tone} width={145} height={34} dot={false} />
+      ) : (
+        <span />
+      )}
+      <b className={metric === 'Disk' && value != null && value >= 85 ? 'kw-pressure' : ''}>
+        {value == null ? '—' : `${Math.round(value)}%`}
+      </b>
+    </span>
+  );
+}
+
+function HostRow({ h }: { h: HostSummary }) {
+  const go = useNavigate();
+  const meta = [hostKindLabel(h.kind), h.vmid].filter((v) => v != null).join(' ');
+  return (
+    <button type="button" className="kw-comparison-row" onClick={() => go(`/hosts/${encodeURIComponent(h.id)}`)}>
+      <span className="kw-inline">
+        <span className={`kw-stamp t-${statusToTone(h.status)}`}>
+          <Icon name={hostGlyph(h)} size={18} />
+        </span>
+        <span>
+          <b>{hostDisplayName(h)}</b>
+          <small className="kw-muted">
+            {meta} ·{' '}
+            {online(h)
+              ? h.uptimeSeconds != null
+                ? formatDuration(h.uptimeSeconds)
+                : 'Online'
+              : h.status === 'down'
+                ? 'Offline'
+                : 'Unknown'}
+          </small>
+        </span>
+      </span>
+      {metrics.map((metric) => (
+        <Sample key={metric} h={h} metric={metric} />
+      ))}
+      <span>
+        <b>{h.ip ?? '—'}</b>
+        {h.pendingCount ? (
+          <small className="kw-muted kw-pressure">Changes pending</small>
+        ) : (
+          <small className="kw-muted">
+            {h.serviceCount != null ? `${h.serviceCount} container${h.serviceCount === 1 ? '' : 's'}` : h.reason}
+          </small>
+        )}
+      </span>
+      <StatusIcon tone={statusToTone(h.status)} />
+    </button>
+  );
 }
 
 export function HostsPage() {
-  const navigate = useNavigate();
-  const { data: hosts = [], isLoading } = useHosts();
-
-  if (isLoading) {
-    return (
-      <Shell title="Hosts">
-        <div className="tile empty">
-          <Hoot mood="thinking" size={56} />
-          <b>Loading hosts…</b>
-        </div>
-      </Shell>
-    );
-  }
-
-  const total = hosts.length;
-  const up = hosts.filter((h) => h.status !== 'down' && h.status !== 'unknown').length;
-  const hypervisor = hosts.find((h) => h.kind === 'hypervisor');
-  const guests = hypervisor
-    ? hosts.filter((h) => h.parentId === hypervisor.id)
-    : hosts.filter((h) => h.kind === 'vm' || h.kind === 'lxc');
-  const storageHosts = hosts.filter((h) => h.kind === 'nas');
-  const networkHosts = hosts.filter((h) => h.kind === 'router' || h.kind === 'device');
-  const otherHosts = hosts.filter(
-    (h) =>
-      h.id !== hypervisor?.id &&
-      !guests.some((g) => g.id === h.id) &&
-      !storageHosts.some((s) => s.id === h.id) &&
-      !networkHosts.some((n) => n.id === h.id),
-  );
-
-  const hvRam = hypervisor?.memory ? formatUsageParts(hypervisor.memory.used, hypervisor.memory.total) : null;
-
-  const renderTile = (h: HostSummary) => {
-    const m = hostRingMetric(h);
-    const tone = h.status === 'down' ? 'down' : statusToTone(h.status);
-    const badgeTone = tone === 'down' ? 'crit' : tone;
-    return (
-      <button key={h.id} type="button" className={`stile t-${tone} hover`} onClick={() => navigate(`/hosts/${h.id}`)}>
-        <span className="stop">
-          <span className="hg">
-            <Icon name={hostGlyph(h)} size={21} />
-            {tone === 'down' && (
-              <i className="hx">
-                <Icon name="x" size={11} />
-              </i>
-            )}
-          </span>
-          {m ? (
-            <span className="sm">
-              <MiniRing frac={m.frac} tone={m.tone} label={m.num} size={50} />
-              <small>{m.label}</small>
-            </span>
-          ) : (
-            <span className={`sm big t-${h.kind === 'device' ? 'ok' : badgeTone}`}>
-              <Icon name={h.kind === 'device' ? 'shield' : 'check'} size={20} />
-            </span>
-          )}
-        </span>
-        <span className="sname">
-          <b>{hostDisplayName(h)}</b>
-          <StatusIcon tone={badgeTone} size={10} />
-        </span>
-        <span className="skind">
-          {hostKindLabel(h.kind)}
-          {h.vmid != null ? ` ${h.vmid}` : ''}
-        </span>
-      </button>
-    );
-  };
-
-  const computeGroup = hypervisor ? [hypervisor, ...guests] : guests;
-
+  const { data: hosts = [], isLoading, isError } = useHosts();
+  const [cards, setCards] = useState(false);
+  const [order, setOrder] = useState<HostOrder>('By host');
+  const up = hosts.filter(online).length;
+  const nodes = hosts.filter((h) => h.kind === 'hypervisor');
+  const base = nodes.length === 1 ? nodes[0] : undefined;
+  const cpu = base && reading(base, 'CPU');
+  const stats = [
+    ['Online', `${up} / ${hosts.length}`],
+    ['Guests', hosts.filter((h) => h.kind === 'vm' || h.kind === 'lxc').length],
+    ...(base
+      ? [
+          [`${base.name} CPU`, cpu == null ? '—' : `${Math.round(cpu)}%`],
+          [`${base.name} RAM`, online(base) ? usageLabel(base.memory) : '—'],
+        ]
+      : [
+          ['Hypervisors', nodes.length],
+          ['Storage', hosts.filter((h) => h.kind === 'nas').length],
+        ]),
+  ];
+  const sorts: HostOrder[] = ['By host', ...metrics];
   return (
-    <Shell title="Hosts">
-      {/* Top strip */}
-      <div className="hstrip">
-        <div className="tile hstat">
-          <MiniRing frac={total ? up / total : 0} tone={up < total ? 'crit' : 'ok'} size={46} />
-          <div>
-            <b>
-              {up}
-              <small>/{total}</small>
-            </b>
-            <span>Up</span>
+    <Shell
+      title="Hosts"
+      tabs={
+        <div className="kw-meta">
+          <small className="kw-muted">Home lab · {up} online</small>
+          <div className="kw-mode">
+            {['Cards', 'Comparison'].map((v, i) => (
+              <button key={v} type="button" aria-pressed={cards === (i === 0)} onClick={() => setCards(i === 0)}>
+                {v}
+              </button>
+            ))}
           </div>
         </div>
-
-        <div className="tile hstat">
-          <span className="hsg">
-            <Icon name="cube" size={20} />
-          </span>
-          <div>
-            <b>{guests.length}</b>
-            <span>Guests</span>
-          </div>
+      }
+    >
+      {!hosts.length ? (
+        <div className="tile empty">
+          {isLoading ? 'Loading hosts…' : isError ? 'Could not load hosts.' : 'Waiting for the first host report.'}
         </div>
-
-        <div className="tile hstat">
-          <MiniRing frac={(hypervisor?.cpuPct ?? 0) / 100} tone="sky" size={46} />
-          <div>
-            <b>
-              {hypervisor?.cpuPct != null ? Math.round(hypervisor.cpuPct) : '—'}
-              <small>%</small>
-            </b>
-            <span>{hypervisor ? `${hostDisplayName(hypervisor)} cpu` : 'CPU'}</span>
-          </div>
-        </div>
-
-        <div className="tile hstat">
-          <MiniRing
-            frac={hypervisor?.memory ? hypervisor.memory.used / hypervisor.memory.total : 0}
-            tone="sky"
-            size={46}
-          />
-          <div>
-            <b>
-              {hvRam ? hvRam.used : '—'}
-              {hvRam && (
-                <small>
-                  /{hvRam.total} {hvRam.unit}
-                </small>
-              )}
-            </b>
-            <span>{hypervisor ? `${hostDisplayName(hypervisor)} ram` : 'RAM'}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Compute room */}
-      {computeGroup.length > 0 && (
-        <div className="tray">
-          <div className="trayhead">
-            <Icon name="server" size={16} />
-            <b>{hypervisor ? hostDisplayName(hypervisor) : 'compute'}</b>
-            <span className="mini">{computeGroup.length}</span>
-          </div>
-          <div className="sgrid c4">{computeGroup.map(renderTile)}</div>
-        </div>
-      )}
-
-      {/* Storage + Network row */}
-      {(storageHosts.length > 0 || networkHosts.length > 0) && (
-        <div className="tray-row">
-          {storageHosts.length > 0 && (
-            <div className="tray">
-              <div className="trayhead">
-                <Icon name="nas" size={16} />
-                <b>storage</b>
+      ) : (
+        <div className="kw-stack">
+          <div className="kw-panel kw-host-stats">
+            {stats.map(([label, value]) => (
+              <div key={label}>
+                <b>{value}</b>
+                <span className="kw-muted">{label}</span>
               </div>
-              <div className={`sgrid ${storageHosts.length === 1 ? 'c1' : 'c2'}`}>{storageHosts.map(renderTile)}</div>
+            ))}
+            <div className="kw-mode">
+              {sorts.map((key) => (
+                <button type="button" key={key} aria-pressed={order === key} onClick={() => setOrder(key)}>
+                  {key}
+                  {key !== 'By host' && <Icon name="arrDown" size={13} />}
+                </button>
+              ))}
             </div>
-          )}
-          {networkHosts.length > 0 && (
-            <div className="tray">
-              <div className="trayhead">
-                <Icon name="router" size={16} />
-                <b>network</b>
-              </div>
-              <div className={`sgrid ${networkHosts.length === 1 ? 'c1' : 'c2'}`}>{networkHosts.map(renderTile)}</div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {otherHosts.length > 0 && (
-        <div className="tray" style={{ marginTop: 20 }}>
-          <div className="trayhead">
-            <Icon name="server" size={16} />
-            <b>other</b>
-            <span className="mini">{otherHosts.length}</span>
           </div>
-          <div className="sgrid c4">{otherHosts.map(renderTile)}</div>
+          {compareGroups(hosts, order).map((group) => (
+            <section key={group.name} className={`kw-panel kw-compare${cards ? ' kw-host-cards' : ''}`}>
+              <div className="kw-comparison-row kw-compare-head">
+                <h2>{group.name}</h2>
+                <span>CPU · up to 24 h</span>
+                <span>RAM · up to 30 d</span>
+                <span>Disk · up to 30 d</span>
+                <span>Address</span>
+              </div>
+              {group.rows.map((h) => (
+                <HostRow key={h.id} h={h} />
+              ))}
+            </section>
+          ))}
         </div>
       )}
     </Shell>

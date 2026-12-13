@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { network as demoNetwork } from '@keepwatch/fixtures/network';
 import type { NetworkView, PortForward, TopologyNode } from '@keepwatch/shared';
-import { HOUSE_MIN_H, houseLayout, houseShellPath } from './exposure';
+import { HOUSE_MIN_H, houseLayout, houseShellPath, siteDirectories } from './exposure';
 
 function liveNetwork(hostCount: number, forwardCount: number): NetworkView {
   const nodes: TopologyNode[] = [
@@ -67,4 +67,28 @@ describe('houseLayout', () => {
     expect(layout.hosts).toHaveLength(1);
     expect(layout.height).toBe(HOUSE_MIN_H);
   });
+});
+
+it('shares matching site lists across protocols without hiding different routes or access', () => {
+  const sites = [
+    { host: 'photos.test', upstream: 'web:443', login: true },
+    { host: 'books.test', upstream: 'web:445', login: false },
+  ];
+  const tcp: PortForward = {
+    id: 'one',
+    externalPort: 443,
+    protocol: 'tcp',
+    targetHostId: 'proxy',
+    targetPort: 443,
+    source: 'router',
+    risk: 'ok',
+    vhosts: sites,
+  };
+  const udp: PortForward = { ...tcp, id: 'two', protocol: 'udp', vhosts: sites.slice().reverse() };
+  const dirs = siteDirectories([udp, tcp]);
+  expect(dirs).toHaveLength(1);
+  expect(dirs[0]?.forward).toBe(tcp);
+  expect(dirs[0]?.protocols.size).toBe(2);
+  expect(siteDirectories([tcp, { ...udp, targetHostId: 'other' }])).toHaveLength(2);
+  expect(siteDirectories([tcp, { ...udp, vhosts: sites.map((s) => ({ ...s, login: false })) }])).toHaveLength(2);
 });

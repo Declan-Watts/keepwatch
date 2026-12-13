@@ -1,5 +1,7 @@
 <p align="center">
-  <img src="docs/images/hero.png" alt="Keepwatch: a control room for your home lab, on desktop and phone">
+  <a href="https://declan-watts.github.io/keepwatch/">
+    <img src="docs/images/hero.png" alt="Keepwatch on desktop and phone. Open the interactive demo.">
+  </a>
 </p>
 
 <p align="center">
@@ -9,66 +11,71 @@
   <a href="https://github.com/Declan-Watts/keepwatch/pkgs/container/keepwatch"><img src="https://img.shields.io/badge/image-ghcr.io-2496ED?logo=docker&logoColor=white" alt="Container image"></a>
 </p>
 
-<p align="center"><b><a href="https://declan-watts.github.io/keepwatch/">Try the live demo</a></b> · runs in your browser on a made-up lab, nothing to install</p>
+<p align="center">
+  <b><a href="https://declan-watts.github.io/keepwatch/">Try the interactive demo</a></b>
+  · <a href="docs/install.md#your-own-lab-in-docker">Connect your lab</a>
+  · <a href="docs/collectors.md">Supported sources</a>
+</p>
 
 # Keepwatch
 
-Keepwatch is an open-source control room for a home lab. It puts your hosts, VMs, containers, apps, backups, network
-exposure, logs and AI agents on one screen, and tells you what needs you. It reads your lab and never changes it on
-its own: any change is a plan you approve. An MCP server lets an AI assistant watch the lab with you.
+Keepwatch is an open-source dashboard for your home lab. Spot a failing NAS disk, find a VM with no backup
+or trace an open port back to a service. It brings together Proxmox, Synology, Beszel and other tools you
+already run. Collectors are read-only. Optional actions show you a plan before you approve it.
 
-Most home labs grow one tool at a time. You end up with a hypervisor UI, a metrics dashboard, a NAS page, a router
-page and a list of bookmarks, and nothing that says "this disk is full in nine days". Keepwatch reads all of them and
-gives you one answer.
+## Try it in a minute
 
-<p align="center"><img src="docs/images/tour.gif" alt="Tour: a disk is filling up, open the host, plan a disk grow, approve it and watch it run" width="860"></p>
+Open the [browser demo](https://declan-watts.github.io/keepwatch/). Everything runs on sample data in your
+browser. You don't need an account or access to a lab.
 
-## Try it in 1 minute
+1. Open **Review finding** in the briefing to see why Hoot flagged disk 2.
+2. Choose **Simulate incident**, or **More → Simulate incident** on a phone. The media VM goes offline and the NAS drive starts failing.
+3. Open **Backups** to see which shares and VMs have a second copy. Look for the game server with no backup.
 
-Demo mode runs on a made-up lab and touches nothing real.
+<p align="center">
+  <a href="https://declan-watts.github.io/keepwatch/">
+    <img src="docs/images/tour.gif" alt="The Keepwatch briefing, an incident in the sample lab and backup coverage" width="960">
+  </a>
+</p>
 
-```sh
-docker run --rm --network host ghcr.io/declan-watts/keepwatch:latest
-```
-
-Open <http://127.0.0.1:8762>. The demo keeps its data inside the container and is gone when you stop it. This needs Linux
-(host networking). On macOS or Windows, use
-[Docker Compose](docs/install.md#docker) or [Bun](#bare-metal-with-bun).
-
-Or try it in your browser, no install: [live demo](https://declan-watts.github.io/keepwatch/).
+To run it locally, follow the [Docker instructions](#docker) or [install with Bun](#bare-metal-with-bun).
+The [browser demo](https://declan-watts.github.io/keepwatch/) tracks the main branch and may include changes
+that haven't reached the latest release image yet.
 
 ## Tour
 
-### Overview: what needs you
+### Overview
 
-Hosts, off-site coverage and open ports at a glance. Findings come with the evidence they are based on. Drift spots
-slow trouble early: a disk that is full in nine days, memory that keeps creeping, a certificate about to expire.
+The briefing highlights one finding and the evidence behind it. **Needs you** gathers the remaining findings
+and approvals. Switch to **Timeline** for recent events, or follow a trend under **Slow drift**.
 
-![Overview: hosts up, off-site coverage, open ports, findings and drift](docs/screenshots/overview.png)
+![The briefing highlights a deteriorating NAS drive and shows machines, backup coverage and trends](docs/screenshots/overview.png)
 
-When things go wrong, the same page shows it. This is the demo's incident set:
-
-![Overview during an incident: a VM is down and a NAS disk is failing](docs/screenshots/incident-overview.png)
+| Simulated incident | Dark mode |
+| --- | --- |
+| ![The media VM is offline and a NAS drive is failing](docs/screenshots/incident-overview.png) | ![Overview with Hoot under the moon](docs/screenshots/overview-dark.png) |
 
 ### Apps launcher
 
-Every app in the lab with its URL and how it is reached (LAN, Tailnet, public). Keepwatch finds new apps in your
-nginx configs and asks before adding them.
+Find an app by name or port, open its shortcut, or inspect its host, container and addresses.
+Keepwatch can suggest new shortcuts from your nginx configuration.
 
-![Apps launcher grouped by area, with new apps found in nginx](docs/screenshots/apps.png)
+![The app shelf groups shortcuts by purpose](docs/screenshots/apps.png)
 
 ### Hosts
 
-Every host and guest, with CPU, memory, disk, containers, logs, backups and connections on one page.
+Compare machines by usage, then select one to inspect its history, containers, storage and backups.
+On a NAS, select a bay to see what the disk has reported.
 
-| Hosts | Host detail |
+| Compare hosts | Inspect a drive |
 | --- | --- |
-| ![Hosts list with usage rings](docs/screenshots/hosts.png) | ![Host detail: CPU, RAM, disk and disk trend](docs/screenshots/host-detail.png) |
+| ![Sortable host comparison](docs/screenshots/hosts.png) | ![NAS drive bays with disk 2 selected](docs/screenshots/host-detail.png) |
 
 ### Network and the outside probe
 
-A map from the internet through your router to every host and port. Exposure shows each open door and whether it
-needs a login. The outside probe checks which ports really answer from the internet.
+Select a host or port on the [network map](https://declan-watts.github.io/keepwatch/network/) to highlight
+its connections. **Exposure** shows the forwarded services and their login requirements. The optional
+outside probe checks which ports answer from the internet.
 
 | Map | Exposure |
 | --- | --- |
@@ -76,20 +83,19 @@ needs a login. The outside probe checks which ports really answer from the inter
 
 ### Backups and cloud backup
 
-Coverage per share and VM, local and off-site. Flip a switch to copy an item to the cloud with rclone. Keepwatch
-shows a dry run first and only writes inside its own remote folder.
+Compare backup history across shares and VMs, night by night. Filter for gaps or open an item to check
+where its copies live. Optional cloud backups use rclone and show a dry run before you approve a transfer.
 
-![Cloud backup switch: dry run preview before anything is copied](docs/screenshots/backups-cloud.png)
+![Backup coverage with nightly history and local and off-site copies](docs/screenshots/backups.png)
 
-### Actions with approval
+### Actions and schedules
 
-Runbooks for common chores: apply pending changes, grow a disk end to end, free up space, update or restart
-containers, run a command on many hosts. Each one shows a plan with the exact commands. You approve it, then watch it
-run. A failed step rolls back.
+Review pending requests and inspect the commands in a plan before approving a run. The weekly view
+shows guest power schedules in the lab's time zone.
 
-| Plan | Run |
+| Actions | Schedules |
 | --- | --- |
-| ![Grow a disk: plan with each step and command](docs/screenshots/actions-plan.png) | ![Grow a disk: run in progress](docs/screenshots/actions-run.png) |
+| ![Actions and pending approvals](docs/screenshots/actions.png) | ![Weekly guest power schedules](docs/screenshots/schedules.png) |
 
 ### Logs
 
@@ -106,10 +112,10 @@ changes. Those requests wait for you under Needs you.
 
 ### Agents
 
-Activity from AI coding agents and scheduled jobs on the Keepwatch host. For secret files it lists variable names and
-ages, never values.
+See when coding sessions overlap and inspect scheduled jobs on the Keepwatch host. The access matrix
+shows secret names and ages without revealing their values.
 
-![Agents: runs per day, bots and recent sessions](docs/screenshots/agents.png)
+![Concurrent agent runs and recent sessions](docs/screenshots/agents.png)
 
 ### Settings
 
@@ -121,7 +127,7 @@ Every collector with its status and last run.
 
 The whole app works on a phone, including the network map.
 
-![Phone: overview, network map, actions and assistant](docs/screenshots/phone-set.png)
+![Phone views of Overview, Network, Backups and Assistant](docs/screenshots/phone-set.png)
 
 ## Safe by design
 
@@ -156,12 +162,16 @@ Setup for each one is in [docs/collectors.md](docs/collectors.md).
 
 ### Docker
 
+For a temporary demo on Linux with host networking, open <http://127.0.0.1:8762> after starting the
+container. The published 0.1.0 server image targets x86-64.
+
 ```sh
-docker run --rm --network host ghcr.io/declan-watts/keepwatch:latest
+docker run --rm --network host --tmpfs /app/data:uid=1000,gid=1000 ghcr.io/declan-watts/keepwatch:latest
 ```
 
-For your own lab, mount a config at `/config/keepwatch.yaml` and a volume at `/data`. See
-[docs/install.md](docs/install.md#docker).
+The demo data disappears when the container stops. See [Docker Compose](docs/install.md#docker) for a
+local checkout and [your own lab in Docker](docs/install.md#your-own-lab-in-docker) for persistent storage
+and a live configuration.
 
 ### Bare metal with Bun
 

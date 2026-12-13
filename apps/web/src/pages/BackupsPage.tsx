@@ -1,447 +1,509 @@
-import type { BackupDestination, BackupItem, BackupJob } from '@keepwatch/shared';
-import { useMemo, useState } from 'react';
+import type { BackupDestination, BackupItem, BackupJob, BackupsView, HostDetail } from '@keepwatch/shared';
+import { useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useBackups, useHostDetail, useHosts } from '../api/queries';
-import { type CloudBackupControls, CloudSwitch, SyncNow, useCloudBackup } from '../components/actions/CloudBackup';
-import { Hoot } from '../components/Hoot';
+import { type CloudBackupControls, CloudSwitch, useCloudBackup } from '../components/actions/CloudBackup';
+import { cloudSwitchState } from '../components/actions/cloudSwitch';
+import { BackupRow, lastGood, locations, NightStrip } from '../components/BackupRow';
 import { Icon } from '../components/Icon';
-import { Ring, StatusIcon } from '../components/Ring';
+import { PageState } from '../components/PageState';
+import { StatusIcon } from '../components/Ring';
 import { Sheet } from '../components/Sheet';
 import { Shell } from '../components/Shell';
-import { formatBytes, formatDuration, formatUsageParts, type IconName } from '../lib/format';
+import {
+  type BackupSort,
+  cloudTarget,
+  coverageGroups,
+  itemLabel,
+  nightOffsets,
+  storedAt,
+  uncovered,
+} from '../lib/backupCoverage';
+import { formatBytes, formatDuration, formatUsageParts, pct } from '../lib/format';
 
-type BackupsTab = 'items' | 'jobs' | 'destinations';
+const tabs = [
+  ['coverage', 'Coverage'],
+  ['jobs', 'Jobs'],
+  ['destinations', 'Destinations'],
+] as const;
+type OpenItem = (item: BackupItem) => void;
 
-function destIcon(kind: BackupDestination['kind']): IconName {
-  if (kind === 'cloud') return 'cloud';
-  if (kind === 'nas') return 'nas';
-  return 'db';
-}
-
-function destIconByName(name: string): IconName {
-  const low = name.toLowerCase();
-  if (low.includes('drive') || low.includes('cloud') || low.includes('s3') || low.includes('b2')) return 'cloud';
-  if (low.includes('nas')) return 'nas';
-  return 'db';
-}
-
-function BackupCard({ item, cloud }: { item: BackupItem; cloud: CloudBackupControls }) {
-  const local = item.localCopies.length > 0;
-  const tone = item.status === 'ok' ? 'ok' : item.status === 'unknown' ? 'off' : 'warn';
+function Usage({ destination }: { destination: BackupDestination }) {
+  const { used, total } = destination.usage;
+  if (total <= 0) return <>Unreported</>;
+  const value = formatUsageParts(used, total);
   return (
-    <div className={`btile t-${tone}`} title={item.note}>
-      <div className="btop">
-        <span className="hg">
-          <Icon name={item.group === 'NAS shares' ? 'folder' : 'cube'} size={19} />
-        </span>
-        <span className="hn">
-          <b>{item.name === 'homeassistant' ? 'home' : item.name}</b>
+    <>
+      {value.used} / {value.total} {value.unit}
+    </>
+  );
+}
+
+function Coverage({ data, cloud, open }: { data: BackupsView; cloud: CloudBackupControls; open: OpenItem }) {
+  const [gapsOnly, setGapsOnly] = useState(false);
+  const [sort, setSort] = useState<BackupSort>('source');
+  const { items, destinations } = data;
+  const groups = coverageGroups(items, gapsOnly, sort);
+  const gapCount = items.filter(uncovered).length;
+  const destination = cloudTarget(destinations);
+  const multiple = destinations.filter((d) => d.kind === 'cloud').length > 1;
+  return (
+    <>
+      <section className="tile kw-coverage">
+        <div className="kw-coverage-top">
+          <div>
+            <strong>
+              {items.filter((v) => v.cloud).length} / {items.length}
+            </strong>
+            <small>Off-site</small>
+          </div>
+          <div>
+            <strong>
+              {items.filter((v) => v.localCopies.length > 0).length} / {items.length}
+            </strong>
+            <small>Local</small>
+          </div>
+          {destination ? (
+            <div>
+              <strong>
+                <Usage destination={destination} />
+              </strong>
+              <small>{destination.name}</small>
+            </div>
+          ) : (
+            <div>
+              <strong>{destinations.length}</strong>
+              <small>Destinations</small>
+            </div>
+          )}
+          <div className="kw-coverage-filters">
+            <button type="button" aria-pressed={!gapsOnly} onClick={() => setGapsOnly(false)}>
+              All items
+            </button>
+            <button
+              type="button"
+              title="No local or off-site copy reported, including unknown coverage"
+              aria-pressed={gapsOnly}
+              onClick={() => setGapsOnly(true)}
+            >
+              No copy · {gapCount}
+            </button>
+          </div>
+        </div>
+        <div className="kw-coverage-foot">
+          <label>
+            Sort
+            <select
+              aria-label="Sort backup items"
+              value={sort}
+              onChange={(event) => setSort(event.target.value as BackupSort)}
+            >
+              <option value="source">By source</option>
+              <option value="name">Name</option>
+              <option value="size">Largest first</option>
+              <option value="gaps">Gaps first</option>
+            </select>
+          </label>
+          <small>{multiple ? 'All cloud destinations · ' : ''}14 nights → today</small>
+        </div>
+      </section>
+      <section className="tile kw-coverage-list">
+        {groups.length ? (
+          <div className="kw-coverage-head" aria-hidden="true">
+            <div>
+              <span>Item</span>
+              <span>Last good · local plan</span>
+              <span className="kw-night-axis">
+                {nightOffsets.map((n) => (
+                  <span key={n}>{n}</span>
+                ))}
+              </span>
+              <span>Coverage</span>
+            </div>
+            <span>Cloud</span>
+          </div>
+        ) : (
+          <p>{items.length ? 'Every item has coverage.' : 'No backup items reported yet.'}</p>
+        )}
+        {groups.map(([group, list]) => (
+          <section key={group} className="kw-source">
+            <div className="kw-source-heading">
+              <h3>{group}</h3>
+              <span>
+                {list.length} {list.length === 1 ? 'item' : 'items'}
+              </span>
+            </div>
+            {list.map((item) => (
+              <BackupRow key={item.id} item={item} cloud={cloud} open={open} />
+            ))}
+          </section>
+        ))}
+      </section>
+    </>
+  );
+}
+
+function ItemSheet({
+  item,
+  cloud,
+  close,
+  target,
+}: {
+  item: BackupItem;
+  cloud: CloudBackupControls;
+  close: () => void;
+  target?: BackupDestination;
+}) {
+  const control: CloudBackupControls = {
+    ...cloud,
+    open: (selected, mode) => {
+      close();
+      cloud.open(selected, mode);
+    },
+  };
+  const state = cloudSwitchState(item, cloud.runner);
+
+  return (
+    <Sheet open onClose={close} ariaLabel={itemLabel(item)} className="kw-backup-detail">
+      <header className="kw-act-heading">
+        <h2>{itemLabel(item)}</h2>
+        <CloseButton close={close} />
+      </header>
+      <div className="kw-copy-route">
+        <span>
+          <Icon name={item.vmid != null ? 'server' : 'folder'} />
+          <b>{item.name}</b>
           <small>{formatBytes(item.sizeBytes)}</small>
         </span>
-        <CloudSwitch item={item} cloud={cloud} />
-      </div>
-      <div className="bbot">
-        <span className={`pip${local ? ' on' : ''}`} title="Local copy">
-          <Icon name="disk" size={15} />
-          <i />
+        <Icon name="arrRight" size={16} />
+        <span>
+          <Icon name="disk" />
+          <b>Local</b>
+          <small>{locations(item)}</small>
         </span>
-        <span className={`pip${item.cloud ? ' on' : ''}`} title="Cloud copy">
-          <Icon name="cloud" size={15} />
-          <i />
-        </span>
-        <SyncNow item={item} cloud={cloud} />
-        <span className="nights" title="Last 14 nights">
-          {[...item.nights].map((n, idx) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: 14 sequential nights
-            <i key={idx} className={n === '1' ? 'y' : ''} />
-          ))}
+        <Icon name="arrRight" size={16} />
+        <span>
+          <Icon name="cloud" />
+          <b>{target?.name ?? 'Off-site'}</b>
+          <small>{item.cloud ? 'On' : 'Off'}</small>
         </span>
       </div>
+      <div className="kw-act-heading">
+        <b>{item.group}</b>
+        <CloudSwitch item={item} cloud={control} />
+      </div>
+      <dl className="kw-copy-facts">
+        <div>
+          <dt>Local</dt>
+          <dd>{locations(item)}</dd>
+        </div>
+        <div>
+          <dt>Off-site</dt>
+          <dd>{item.cloud ? 'On' : 'Off'}</dd>
+        </div>
+        <div>
+          <dt>Reported status</dt>
+          <dd>{item.status}</dd>
+        </div>
+        <div>
+          <dt>Last good</dt>
+          <dd title={item.lastGood}>{lastGood(item)}</dd>
+        </div>
+        {item.schedule && (
+          <div>
+            <dt>Schedule</dt>
+            <dd>{item.schedule}</dd>
+          </div>
+        )}
+      </dl>
+      <NightStrip item={item} />
+      <small>14 nights → today{item.note && ` · ${item.note}`}</small>
+      {!state.usable && <p>{state.title}</p>}
+      {state.usable && (
+        <div className="sact">
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => control.open(item, item.cloud ? 'run-now' : 'enable')}
+          >
+            <Icon name={item.cloud ? 'sync' : 'cloudUp'} size={17} />
+            {item.cloud ? 'Sync now' : 'Cloud backup'}
+          </button>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+function CloseButton({ close }: { close: () => void }) {
+  return (
+    <button className="xbtn" type="button" aria-label="Close" onClick={close}>
+      <Icon name="x" size={17} />
+    </button>
+  );
+}
+
+function Jobs({ data, open }: { data: BackupsView; open: OpenItem }) {
+  const { jobs, items } = data;
+  const [active, setActive] = useState<string | null>(null);
+  const job = jobs.find((j) => j.id === active);
+  const close = () => setActive(null);
+  const jobStatus = (job: BackupJob) =>
+    job.status === 'ok' ? 'Completed' : job.status === 'running' ? 'Running' : 'Failed';
+  const jobTime = (job: BackupJob) =>
+    Number.isFinite(Date.parse(job.time)) ? new Date(job.time).toLocaleString() : job.time;
+  return (
+    <div className="kw-backup-jobs">
+      <section className="tile">
+        <div className="kw-act-heading">
+          <h3>Recent jobs</h3>
+          {jobs.length > 0 && (
+            <span className="kw-cover-good">
+              {jobs.filter((j) => j.status === 'ok').length} / {jobs.length} OK
+            </span>
+          )}
+        </div>
+        {!jobs.length && <small>No recent backup jobs</small>}
+        {jobs.map((j) => (
+          <button key={j.id} className="kw-job-row" type="button" onClick={() => setActive(j.id)}>
+            <StatusIcon tone={j.status === 'ok' ? 'ok' : j.status === 'running' ? 'sky' : 'crit'} size={13} />
+            <span>
+              <b>
+                {j.item} → {j.destination}
+              </b>
+              <small>{jobTime(j)}</small>
+            </span>
+            <span>
+              {j.status !== 'ok'
+                ? jobStatus(j)
+                : [
+                    j.sizeBytes != null ? formatBytes(j.sizeBytes) : '',
+                    j.durationSeconds != null ? formatDuration(j.durationSeconds) : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || jobStatus(j)}
+            </span>
+            <Icon name="chev" size={14} />
+          </button>
+        ))}
+      </section>
+      <section className="tile">
+        <h3>14 nights</h3>
+        {items.map((item) => (
+          <button className="kw-night-row" type="button" key={item.id} onClick={() => open(item)}>
+            <b>{itemLabel(item)}</b>
+            <NightStrip item={item} />
+          </button>
+        ))}
+      </section>
+      {job && (
+        <Sheet open onClose={close} ariaLabel="Backup job" className="kw-backup-detail">
+          <header className="kw-act-heading">
+            <h2>Backup job</h2>
+            <CloseButton close={close} />
+          </header>
+          <h3>
+            {job.item} → {job.destination}
+          </h3>
+          <dl className="kw-copy-facts">
+            <div>
+              <dt>Status</dt>
+              <dd>{jobStatus(job)}</dd>
+            </div>
+            <div>
+              <dt>Time</dt>
+              <dd>{jobTime(job)}</dd>
+            </div>
+            <div>
+              <dt>Size</dt>
+              <dd>{formatBytes(job.sizeBytes)}</dd>
+            </div>
+            <div>
+              <dt>Duration</dt>
+              <dd>{formatDuration(job.durationSeconds)}</dd>
+            </div>
+          </dl>
+          {job.note && <p>{job.note}</p>}
+        </Sheet>
+      )}
     </div>
   );
 }
 
-function JobRow({ job }: { job: BackupJob }) {
-  const ok = job.status === 'ok';
-  const running = job.status === 'running';
+function Destinations({ data, open }: { data: BackupsView; open: OpenItem }) {
+  if (!data.destinations.length)
+    return <section className="tile kw-backup-empty">No destinations reported yet.</section>;
   return (
-    <div className={`jrow t-${ok ? 'ok' : running ? 'sky' : 'crit'}`} title={job.note}>
-      <StatusIcon tone={ok ? 'ok' : running ? 'sky' : 'crit'} size={11} />
-      <small className="jt">{job.time}</small>
-      <span className="jw">
-        <Icon name="folder" size={14} />
-        <b>{job.item === 'homeassistant' ? 'home' : job.item}</b>
-        <i>
-          <Icon name="arrRight" size={12} />
-        </i>
-        <Icon name={destIconByName(job.destination)} size={14} />
-        <span>{job.destination === 'Google Drive' ? 'Drive' : job.destination}</span>
-      </span>
-      <span className="jmeta">
-        {job.sizeBytes != null && <code>{formatBytes(job.sizeBytes)}</code>}
-        {job.durationSeconds != null && <small>{formatDuration(job.durationSeconds)}</small>}
-        {job.note && !job.sizeBytes && <small>{job.note}</small>}
-      </span>
+    <div className="kw-destinations">
+      {data.destinations.map((dest) => {
+        const items = data.items.filter((item) => storedAt(item, dest, data.destinations));
+        return (
+          <section key={dest.id} className="tile">
+            <h3>{dest.name}</h3>
+            <small>
+              {dest.kind === 'cloud'
+                ? 'Off-site'
+                : dest.kind === 'nas'
+                  ? 'NAS'
+                  : dest.kind === 'pve-storage'
+                    ? 'Hypervisor storage'
+                    : 'Local'}
+            </small>
+            <strong>
+              <Usage destination={dest} />
+            </strong>
+            {dest.usage.total > 0 && (
+              <div className="kw-usage">
+                <i style={{ width: `${pct(dest.usage.used, dest.usage.total)}%` }} />
+              </div>
+            )}
+            {dest.note && <small>{dest.note}</small>}
+            {items.map((item) => (
+              <button className="kw-job-row" type="button" key={item.id} onClick={() => open(item)}>
+                <span className="kw-backup-icon">
+                  <Icon name={item.vmid != null ? 'server' : 'file'} size={16} />
+                </span>
+                <span>
+                  <b>{itemLabel(item)}</b>
+                  <small>{lastGood(item)}</small>
+                </span>
+                <span>{formatBytes(item.sizeBytes)}</span>
+                <Icon name="chev" size={14} />
+              </button>
+            ))}
+          </section>
+        );
+      })}
     </div>
+  );
+}
+
+function RedundancyWarning({ nas, items }: { nas?: HostDetail; items: BackupItem[] }) {
+  const [opened, setOpened] = useState(false);
+  const navigate = useNavigate();
+  const volume = nas?.volumes?.find((v) => v.redundancy === false);
+  if (!volume && !items.some((i) => i.noRedundancy)) return null;
+  const disks = nas?.disks?.filter((d) => !d.empty) ?? [];
+  const worst =
+    disks.find((d) => d.status === 'crit') ?? disks.find((d) => d.status === 'warn') ?? disks.find((d) => d.badSectors);
+  const detail = [
+    volume?.usage.used != null ? formatBytes(volume.usage.used) : volume?.name,
+    disks.length ? `${disks.length} disks` : nas?.name,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const title = volume?.layout ? `${volume.layout} · No redundancy` : 'No redundancy';
+  const close = () => setOpened(false);
+  return (
+    <>
+      <button
+        className="kw-storage-warning"
+        type="button"
+        onClick={() => setOpened(true)}
+        data-critical={worst?.status === 'crit'}
+      >
+        <Icon name="alert" size={17} />
+        <span>
+          <b>{title}</b>
+          {detail && <small>{detail}</small>}
+        </span>
+        {worst && (
+          <span>
+            {worst.slot ?? worst.model} · {worst.badSectors ? `${worst.badSectors} bad` : worst.status}
+          </span>
+        )}
+        <Icon name="chev" size={15} />
+      </button>
+      <Sheet open={opened} onClose={close} ariaLabel={title} className="kw-backup-detail">
+        <header className="kw-act-heading">
+          <h2>{volume?.layout ?? 'Storage risk'}</h2>
+          <CloseButton close={close} />
+        </header>
+        <div className="kw-storage-warning">
+          <Icon name="alert" size={18} />
+          <span>
+            <b>No redundancy</b>
+            <small>
+              A drive failure can lose {volume ? formatBytes(volume.usage.used) : 'the data'} on this volume.
+            </small>
+          </span>
+        </div>
+        {disks.map((d) => (
+          <div className="kw-drive-row" key={d.id}>
+            <Icon name="disk" size={19} />
+            <span>
+              <b>{d.slot ?? d.id}</b>
+              <small>{[d.model, d.tempC != null ? `${d.tempC} °C` : ''].filter(Boolean).join(' · ')}</small>
+            </span>
+            <span className={d.badSectors ? 'kw-cover-gap' : 'kw-cover-muted'}>
+              {d.badSectors != null ? `${d.badSectors} bad` : d.status}
+            </span>
+          </div>
+        ))}
+        <div className="sact">
+          {nas && (
+            <button type="button" className="btn soft" onClick={() => navigate(`/hosts/${encodeURIComponent(nas.id)}`)}>
+              Drive bays
+            </button>
+          )}
+          <button type="button" className="btn primary" onClick={close}>
+            Got it
+          </button>
+        </div>
+      </Sheet>
+    </>
   );
 }
 
 export function BackupsPage() {
   const { data, isLoading } = useBackups();
   const { data: hosts = [] } = useHosts();
-  const nasHost = hosts.find((h) => h.kind === 'nas');
-  const { data: nasDetail } = useHostDetail(nasHost?.id);
-  const [tab, setTab] = useState<BackupsTab>('items');
-  const [raidOpen, setRaidOpen] = useState(false);
+  const affected = data?.items.find((item) => item.noRedundancy && item.hostId)?.hostId;
+  const nas = hosts.find((h) => h.kind === 'nas' && h.id === affected) ?? hosts.find((h) => h.kind === 'nas');
+  const { data: nasDetail } = useHostDetail(nas?.id);
+  const [params, setParams] = useSearchParams();
+  const tab = tabs.find(([id]) => id === params.get('tab'))?.[0] ?? 'coverage';
+  const item = data?.items.find((i) => i.id === params.get('item'));
+  const show = (item?: BackupItem) => {
+    const next = new URLSearchParams(params);
+    if (item) next.set('item', item.id);
+    else next.delete('item');
+    setParams(next, { replace: true });
+  };
   const cloud = useCloudBackup();
-
-  const items = data?.items ?? [];
-  const jobs = data?.jobs ?? [];
-  const destinations = data?.destinations ?? [];
-
-  const groupedItems = useMemo(() => {
-    const map = new Map<string, BackupItem[]>();
-    for (const item of items) {
-      const list = map.get(item.group) ?? [];
-      list.push(item);
-      map.set(item.group, list);
-    }
-    return [...map.entries()];
-  }, [items]);
-
-  const tabsNode = (
-    <nav className="seg" aria-label="Backups tabs">
-      {(['items', 'jobs', 'destinations'] as const).map((k) => (
-        <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
-          {k === 'items' ? 'Items' : k === 'jobs' ? 'Jobs' : 'Destinations'}
+  const navigation = (
+    <nav className="seg" aria-label="Backup views">
+      {tabs.map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          className={id === tab ? 'on' : ''}
+          aria-pressed={id === tab}
+          onClick={() => setParams(id === 'coverage' ? {} : { tab: id }, { replace: true })}
+        >
+          {label}
         </button>
       ))}
     </nav>
   );
-
-  const cloudDest = destinations.find((d) => d.kind === 'cloud') ?? destinations[0];
-  const cloudUsage = cloudDest ? formatUsageParts(cloudDest.usage.used, cloudDest.usage.total) : null;
-
-  const nonRedundantVol = nasDetail?.volumes?.find((v) => !v.redundancy);
-  const hasNoRedundancy = Boolean(nonRedundantVol || items.some((i) => i.noRedundancy));
-  const nasDisks = nasDetail?.disks?.filter((d) => !d.empty) ?? [];
-  const worstDisk = nasDisks.find((d) => d.status === 'crit') ?? nasDisks.find((d) => d.status === 'warn');
-  const raidTone = worstDisk?.status === 'crit' ? 'crit' : 'warn';
-  const nasVolUsed = nonRedundantVol
-    ? formatBytes(nonRedundantVol.usage.used)
-    : nasHost?.disk
-      ? formatBytes(nasHost.disk.used)
-      : '—';
-
-  const offsiteCount = items.filter((b) => b.cloud).length;
-  const localCount = items.filter((b) => b.localCopies.length > 0).length;
-
-  const okJobs = jobs.filter((j) => j.status === 'ok').length;
-  const coveredItems = items.filter((b) => b.cloud || b.localCopies.length > 0);
-
   return (
-    <Shell title="Backups" tabs={tabsNode}>
-      {isLoading || !data ? (
-        <div className="tile empty">
-          <Hoot mood="thinking" size={56} />
-          <b>Loading backups…</b>
-        </div>
-      ) : tab === 'items' ? (
-        <>
-          <div className="bk-top">
-            {/* Cloud destination ring */}
-            <div className="tile drive">
-              <div className="rwell">
-                <Ring
-                  size={150}
-                  stroke={13}
-                  frac={cloudDest && cloudDest.usage.total > 0 ? cloudDest.usage.used / cloudDest.usage.total : 0}
-                  tone="sky"
-                />
-                <div className="rnum">
-                  <b>{cloudUsage?.used ?? '0'}</b>
-                  <small>
-                    /{cloudUsage?.total ?? '0'} {cloudUsage?.unit ?? 'TB'}
-                  </small>
-                </div>
-              </div>
-              <div className="irows">
-                <h3>
-                  <Icon name="cloud" size={18} />
-                  {cloudDest?.name === 'Google Drive' ? 'Drive' : (cloudDest?.name ?? 'Off-site')}
-                </h3>
-                <span>
-                  <Icon name="moon" size={16} />
-                  <b>Nightly</b>
-                </span>
-                <span>
-                  <Icon name="lock" size={16} />
-                  <small>Read-only</small>
-                </span>
-              </div>
-            </div>
-
-            {/* RAID 0 / No redundancy tile (always visible when applicable) */}
-            {hasNoRedundancy && (
-              <button type="button" className={`tile raid t-${raidTone} hover`} onClick={() => setRaidOpen(true)}>
-                <span className={`badge t-${raidTone}`}>
-                  <Icon name="alert" size={14} />
-                  {nonRedundantVol?.layout || 'RAID 0'}
-                </span>
-                {nasDisks.length > 0 && (
-                  <div className="rdisks">
-                    {nasDisks.slice(0, 2).map((d, idx) => {
-                      const dt = d.status === 'crit' ? 'crit' : d.status === 'warn' ? 'warn' : 'ok';
-                      return (
-                        <span key={d.id} className={`rdisk t-${dt}`}>
-                          <i className="led" />
-                          <Icon name="disk" size={22} />
-                          <small>{idx + 1}</small>
-                          {d.badSectors != null && d.badSectors > 0 && <em>{d.badSectors}</em>}
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
-                <b className="rbig">No redundancy</b>
-                <small className="rsub">
-                  {nasVolUsed}
-                  {nasDisks.length > 0 ? ` · ${nasDisks.length} disks` : ''}
-                </small>
-              </button>
-            )}
-
-            {/* Coverage tile */}
-            <div className="tile cover">
-              <div className="cbig">
-                <b>{offsiteCount}</b>
-                <small>/{items.length} off-site</small>
-              </div>
-              <div className="track">
-                <span>
-                  <Icon name="disk" size={15} />
-                  Local
-                </span>
-                <div>
-                  {items.map((b) => (
-                    <i key={`loc-${b.id}`} className={b.localCopies.length > 0 ? 'y' : ''} />
-                  ))}
-                </div>
-                <b>{localCount}</b>
-              </div>
-              <div className="track">
-                <span>
-                  <Icon name="cloud" size={15} />
-                  Off-site
-                </span>
-                <div>
-                  {items.map((b) => (
-                    <i key={`off-${b.id}`} className={b.cloud ? 'y' : ''} />
-                  ))}
-                </div>
-                <b>{offsiteCount}</b>
-              </div>
-            </div>
-          </div>
-
-          {/* Grouped items */}
-          {groupedItems.map(([group, list]) => {
-            const isShares = group.toLowerCase().includes('share');
-            return (
-              <div key={group}>
-                <h3 className="sec">
-                  <Icon name={isShares ? 'folder' : 'cube'} size={15} />
-                  {group === 'NAS shares' ? 'Shares' : group}
-                </h3>
-                <div className={`bgrid ${list.length >= 5 ? 'c5' : 'c4'}`}>
-                  {list.map((b) => (
-                    <BackupCard key={b.id} item={b} cloud={cloud} />
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-        </>
-      ) : tab === 'jobs' ? (
-        <div className="jgrid">
-          <div className="col">
-            <div className="tile jsum">
-              <div className="rwell">
-                <Ring
-                  size={150}
-                  stroke={13}
-                  frac={jobs.length > 0 ? okJobs / jobs.length : 1}
-                  tone={okJobs < jobs.length ? 'warn' : 'ok'}
-                />
-                <div className="rnum">
-                  <b>{okJobs}</b>
-                  <small>/{jobs.length}</small>
-                </div>
-              </div>
-              <span className="rlab">
-                <Icon name="check" size={15} />
-                Runs OK
-              </span>
-            </div>
-
-            <div className="tile jnights">
-              <span className="sl">
-                <Icon name="moon" size={14} />
-                14 nights
-              </span>
-              {coveredItems.map((b) => (
-                <div key={b.id} className="nrow">
-                  <b>{b.name === 'homeassistant' ? 'home' : b.name}</b>
-                  <span className="nights big">
-                    {[...b.nights].map((n, idx) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: 14 sequential nights
-                      <i key={idx} className={n === '1' ? 'y' : ''} />
-                    ))}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="tile jrows">
-            {jobs.length === 0 ? (
-              <div className="empty">
-                <Icon name="clock" size={28} />
-                <b>No recent backup jobs</b>
-              </div>
-            ) : (
-              jobs.map((job) => <JobRow key={job.id} job={job} />)
-            )}
-          </div>
+    <Shell title="Backups" tabs={navigation}>
+      {data ? (
+        <div className="kw-backups">
+          <RedundancyWarning nas={nasDetail} items={data.items} />
+          {tab === 'jobs' ? (
+            <Jobs data={data} open={show} />
+          ) : tab === 'destinations' ? (
+            <Destinations data={data} open={show} />
+          ) : (
+            <Coverage data={data} cloud={cloud} open={show} />
+          )}
+          {item && <ItemSheet item={item} close={() => show()} cloud={cloud} target={cloudTarget(data.destinations)} />}
+          {cloud.sheet}
         </div>
       ) : (
-        <div className="dgrid">
-          {destinations.map((dest) => {
-            const parts = formatUsageParts(dest.usage.used, dest.usage.total);
-            const destItems = items.filter((item) => {
-              if (dest.kind === 'cloud') return item.cloud;
-              return item.localCopies.some((copy) =>
-                copy.toLowerCase().includes(dest.name.toLowerCase().split('/')[0] ?? ''),
-              );
-            });
-            const isWarn = dest.kind !== 'cloud';
-            return (
-              <div key={dest.id} className="tile dest">
-                <span className="dhead">
-                  <span className="sg">
-                    <Icon name={destIcon(dest.kind)} size={20} />
-                  </span>
-                  <b>{dest.name}</b>
-                </span>
-
-                <div className="rwell big">
-                  <Ring
-                    size={210}
-                    stroke={16}
-                    frac={dest.usage.total > 0 ? dest.usage.used / dest.usage.total : 0}
-                    tone="sky"
-                  />
-                  <div className="rnum">
-                    <b>{parts.used}</b>
-                    <small>
-                      /{parts.total} {parts.unit}
-                    </small>
-                  </div>
-                </div>
-
-                <span className="dfoot">
-                  {dest.kind === 'cloud' ? (
-                    <span className="chip t-ok">
-                      <Icon name="check" size={12} />
-                      Off-site
-                    </span>
-                  ) : (
-                    <span className={`chip${isWarn ? ' t-warn' : ''}`}>
-                      <Icon name="alert" size={12} />
-                      {dest.note || (dest.kind === 'nas' ? 'RAID 0' : 'Same host')}
-                    </span>
-                  )}
-                </span>
-
-                {destItems.length > 0 && (
-                  <div className="ditems">
-                    {destItems.map((b) => (
-                      <span key={b.id}>
-                        <Icon name={b.group === 'NAS shares' ? 'folder' : 'cube'} size={15} />
-                        <b>{b.name === 'homeassistant' ? 'home' : b.name}</b>
-                        <small>{formatBytes(b.sizeBytes)}</small>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <PageState loading={isLoading} label="backups" />
       )}
-
-      {cloud.sheet}
-
-      {/* Read-only RAID 0 explanation sheet */}
-      <Sheet open={raidOpen} onClose={() => setRaidOpen(false)} ariaLabel="RAID 0 details">
-        <header className="shead">
-          <span className={`sg t-${raidTone}`}>
-            <Icon name="alert" size={22} />
-          </span>
-          <div>
-            <h2>{nonRedundantVol?.layout || 'RAID 0'}</h2>
-            <small>No redundancy</small>
-          </div>
-          <button type="button" className="xbtn" onClick={() => setRaidOpen(false)} aria-label="Close">
-            <Icon name="x" size={16} />
-          </button>
-        </header>
-
-        <div className="eq">
-          <span className="eqd t-ok">
-            <Icon name="disk" size={22} />
-            <small>1</small>
-          </span>
-          <i className="op">+</i>
-          <span className={`eqd t-${raidTone}`}>
-            <Icon name="disk" size={22} />
-            <small>2</small>
-            {worstDisk?.badSectors != null && worstDisk.badSectors > 0 && <em>{worstDisk.badSectors}</em>}
-          </span>
-          <i className="op">=</i>
-          <span className="eqv">
-            <Icon name="nas" size={22} />
-            <b>{nasVolUsed}</b>
-          </span>
-        </div>
-
-        <div className="eq lost">
-          <span className="eqd gone">
-            <Icon name="disk" size={22} />
-            <small>2</small>
-            <i className="gx">
-              <Icon name="x" size={12} />
-            </i>
-          </span>
-          <i className="op">
-            <Icon name="arrRight" size={18} />
-          </i>
-          <span className="eqv gone">
-            <Icon name="nas" size={22} />
-            <b>all {nasVolUsed} lost</b>
-          </span>
-        </div>
-
-        <span className="chip">
-          <Icon name="clock" size={13} />
-          Cloud backup not set up
-        </span>
-
-        <div className="sact">
-          <button type="button" className="btn primary" onClick={() => setRaidOpen(false)}>
-            Got it
-          </button>
-        </div>
-      </Sheet>
     </Shell>
   );
 }

@@ -1,174 +1,353 @@
 import type { CollectorStatus } from '@keepwatch/shared';
 import { useMutation } from '@tanstack/react-query';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiClient, redirectToLogin } from '../api/client';
-import { useCollectors, useHealth, useSession } from '../api/queries';
-import { Hoot } from '../components/Hoot';
+import { useCollectors, useHealth, useHosts, useSession } from '../api/queries';
 import { Icon } from '../components/Icon';
+import { PageState } from '../components/PageState';
 import { Ring, StatusIcon } from '../components/Ring';
 import { Shell } from '../components/Shell';
-import { NotifyCard } from '../components/settings/NotifyCard';
+import {
+  Count,
+  Details,
+  dateTime,
+  Entry,
+  Facts,
+  ManagementTabs,
+  Panel,
+  Stamp,
+  Toggle,
+} from '../components/settings/Management';
+import { displaySummary, intervalLabel, targetLabel } from '../components/settings/metadata';
+import { NotifyCard, useNotifyView } from '../components/settings/NotifyCard';
 import { useAppContext } from '../context/AppContext';
-import { formatInterval, formatTimeAgo, type IconName, statusToTone } from '../lib/format';
+import { formatTimeAgo, hostDisplayName, hostGlyph, hostKindLabel, statusToTone } from '../lib/format';
 
-function collectorIcon(c: CollectorStatus): IconName {
-  const key = `${c.id} ${c.name} ${c.kind}`.toLowerCase();
-  if (key.includes('proxmox') || key.includes('pve')) return 'server';
-  if (key.includes('synology') || key.includes('nas')) return 'nas';
-  if (key.includes('router') || key.includes('upnp')) return 'router';
-  if (key.includes('agent') || key.includes('beszel')) return 'cube';
-  if (key.includes('probe')) return 'radar';
-  if (key.includes('rclone') || key.includes('backup')) return 'sync';
-  if (key.includes('check') || key.includes('uptime')) return 'pulse';
-  if (key.includes('log')) return 'logs';
-  if (key.includes('home')) return 'home';
-  if (key.includes('nginx')) return 'route';
-  return 'plug';
+const tabs = [
+  ['collectors', 'Collectors'],
+  ['notifications', 'Notifications'],
+  ['sources', 'Host agents'],
+  ['lab', 'Lab'],
+] as const;
+type SettingsTab = (typeof tabs)[number][0];
+
+function useModeLabel() {
+  const { demoSource, mode } = useAppContext();
+  return demoSource === 'browser' ? 'Browser demo' : mode === 'demo' ? 'Server demo' : 'Live';
 }
 
-export function SettingsPage() {
-  const { mode, demoSource, demoSet, setDemoSet, showToast } = useAppContext();
-  const { data: collectors = [], isLoading } = useCollectors();
-  const { data: health } = useHealth();
-  const modeLabel = demoSource === 'browser' ? 'Browser demo' : mode === 'demo' ? 'Server demo' : 'Live';
+function Lab() {
+  const { mode, demoSource, demoSet, setDemoSet, showToast, dark, setDark, reduced, setReduced } = useAppContext();
+  const { data: health, isError } = useHealth();
+  const modeLabel = useModeLabel();
   const { data: session } = useSession();
   const logout = useMutation({
     mutationFn: apiClient.logout,
     onSuccess: () => redirectToLogin(false),
     onError: () => showToast('alert', 'Could not sign out'),
   });
-
-  const okCount = collectors.filter((c) => c.status === 'ok').length;
-
   return (
-    <Shell title="Settings">
-      {isLoading ? (
-        <div className="tile empty">
-          <Hoot mood="thinking" size={56} />
-          <b>Loading collectors…</b>
-        </div>
-      ) : (
-        <div className="stgrid">
-          <div className="colls">
-            {collectors.map((c) => {
-              const tone = statusToTone(c.status);
-              const lastLabel = c.lastRunAt ? formatTimeAgo(c.lastRunAt) : formatInterval(c.intervalSeconds);
-              return (
-                <div key={c.id} className={`tile coll t-${tone}`}>
-                  <span className="ctop">
-                    <span className="hg">
-                      <Icon name={collectorIcon(c)} size={19} />
-                    </span>
-                    <StatusIcon tone={tone} size={11} />
-                  </span>
-                  <div>
-                    <b>{c.name}</b>
-                    {c.items && <div className="coll-sub">{c.items}</div>}
-                  </div>
-                  {c.error && <div className="coll-err">{c.error}</div>}
-                  <span className="cmeta">
-                    <span className="chip">{c.kind}</span>
-                    <small title={`Interval: ${formatInterval(c.intervalSeconds)}`}>
-                      <Icon name="clock" size={12} />
-                      {lastLabel}
-                      {c.lastDurationMs != null ? ` · ${c.lastDurationMs} ms` : ''}
-                    </small>
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <section className="col side">
-            {session?.configured && (
+    <div className="kw-management-grid">
+      <Panel title="Lab mode">
+        <Facts
+          rows={[
+            ['Server', modeLabel],
+            [
+              mode === 'demo' ? 'Dataset' : 'Owner login',
+              mode === 'demo'
+                ? demoSet === 'typical'
+                  ? 'Typical'
+                  : 'Incident'
+                : session?.configured
+                  ? 'Configured'
+                  : 'Not configured',
+            ],
+            ['Version', health?.version ?? (isError ? 'Unavailable' : 'Checking…')],
+          ]}
+        />
+        {mode === 'demo' && (
+          <nav className="kw-management-buttons" aria-label="Demo scenario">
+            {(['typical', 'incident'] as const).map((id) => (
               <button
-                className="btn soft settings-logout"
                 type="button"
-                disabled={logout.isPending}
-                onClick={() => logout.mutate()}
+                key={id}
+                className={`btn ${id === demoSet ? 'primary' : 'soft'}`}
+                aria-pressed={id === demoSet}
+                onClick={() => setDemoSet(id)}
               >
-                {logout.isPending ? 'Signing out…' : 'Sign out'}
+                {id === 'typical' ? 'Typical' : 'Incident'}
               </button>
-            )}
-            <div className="tile healthy">
-              <div className="rwell">
-                <Ring
-                  size={150}
-                  stroke={13}
-                  segs={collectors.map((c) =>
-                    c.status === 'ok' ? 'ok' : c.status === 'error' ? 'crit' : c.status === 'warn' ? 'warn' : null,
-                  )}
-                />
-                <div className="rnum">
-                  <b>{okCount}</b>
-                  <small>/{collectors.length}</small>
-                </div>
-              </div>
-              <span className="rlab">
-                <Icon name="plug" size={15} />
-                Collecting
-              </span>
-            </div>
+            ))}
+          </nav>
+        )}
+        {demoSource === 'browser' && <small>Changes stay in this browser session.</small>}
+      </Panel>
+      <Panel title="Appearance">
+        <Entry title="Dark mode" end={<Toggle label="Dark mode" on={dark} onChange={setDark} />} />
+        <Entry title="Reduce motion" end={<Toggle label="Reduce motion" on={reduced} onChange={setReduced} />} />
+        {session?.configured && (
+          <button
+            className="btn soft settings-logout"
+            type="button"
+            disabled={logout.isPending}
+            onClick={() => logout.mutate()}
+          >
+            <Icon name="lock" size={16} />
+            {logout.isPending ? 'Signing out…' : 'Sign out'}
+          </button>
+        )}
+      </Panel>
+    </div>
+  );
+}
 
-            <div className={`tile srvmode m-${mode}`}>
-              <span className="sg">
-                <Icon name={mode === 'live' ? 'pulse' : 'spark'} size={18} />
-              </span>
-              <div>
-                <b>{modeLabel}</b>
+function Configuration({ close }: { close: () => void }) {
+  const modeLabel = useModeLabel();
+  return (
+    <Details
+      title="keepwatch.yaml"
+      close={close}
+      footer={
+        <button className="btn primary" type="button" onClick={close}>
+          Done
+        </button>
+      }
+    >
+      <Entry title="Server configuration" sub={modeLabel} lead={<Stamp icon="file" />} />
+      <p>
+        Keepwatch reads <code>keepwatch.yaml</code> at startup. Use <code>keepwatch.example.yaml</code> for the
+        available options.
+      </p>
+      <Facts
+        rows={[
+          ['Collectors', 'collectors'],
+          ['Host agents', 'collectors.keepwatch_agent'],
+          ['Notifications', 'notify'],
+          ['Time zone', 'lab.timezone'],
+        ]}
+      />
+      <p>
+        Add a source under <code>collectors</code>, set its connection details and interval, then enable it. Store
+        credentials in a separate file or environment variable.
+      </p>
+      <p>Restart Keepwatch to load changes.</p>
+    </Details>
+  );
+}
+
+const statusLabel: Record<CollectorStatus['status'], string> = {
+  ok: 'Healthy',
+  warn: 'Warning',
+  error: 'Error',
+  disabled: 'Disabled',
+};
+function CollectorSheet({
+  source,
+  close,
+  configure,
+}: {
+  source: CollectorStatus;
+  close: () => void;
+  configure: () => void;
+}) {
+  return (
+    <Details
+      title={source.name}
+      close={close}
+      footer={
+        <button type="button" className="btn primary" onClick={configure}>
+          <Icon name="file" size={16} />
+          Configuration
+        </button>
+      }
+    >
+      <Entry
+        lead={<StatusIcon tone={statusToTone(source.status)} size={13} />}
+        title={source.kind}
+        sub={displaySummary(source.items)}
+      />
+      <Facts
+        rows={[
+          ['Status', statusLabel[source.status]],
+          ['Target', targetLabel(source.target)],
+          ['Interval', intervalLabel(source)],
+          ['Last run', dateTime(source.lastRunAt)],
+          ['Duration', source.lastDurationMs != null ? `${source.lastDurationMs} ms` : undefined],
+          ['Error', displaySummary(source.error) ?? 'None'],
+        ]}
+      />
+    </Details>
+  );
+}
+
+function CollectorList({
+  sources,
+  open,
+  select,
+  configure,
+}: {
+  sources: CollectorStatus[];
+  open: (id: string) => void;
+  select: (tab: SettingsTab) => void;
+  configure: () => void;
+}) {
+  const modeLabel = useModeLabel();
+  const ok = sources.filter((c) => c.status === 'ok').length;
+  const { data: notify } = useNotifyView();
+  const { data: hosts = [] } = useHosts();
+  const reports = hosts.filter((h) => h.agentStatus).length;
+  return (
+    <div className="kw-management-split">
+      <Panel
+        title="Collectors"
+        action={
+          <Count>
+            {sources.length} {sources.length === 1 ? 'source' : 'sources'}
+          </Count>
+        }
+      >
+        {!sources.length && <p className="kw-muted">No collectors reported yet.</p>}
+        {sources.map((c) => (
+          <Entry
+            key={c.id}
+            title={c.name}
+            sub={displaySummary(c.error ?? c.items)}
+            lead={<StatusIcon tone={statusToTone(c.status)} size={12} />}
+            end={
+              <>
+                <b>{c.lastRunAt && c.status === 'ok' ? formatTimeAgo(c.lastRunAt) : statusLabel[c.status]}</b>
                 <small>
-                  {demoSource === 'browser' ? 'No server answering' : health ? `Server ${health.version}` : 'Checking…'}
+                  {c.kind} · {intervalLabel(c)}
                 </small>
-              </div>
-              <span className="chip">{mode}</span>
+              </>
+            }
+            open={() => open(c.id)}
+          />
+        ))}
+      </Panel>
+      <div className="kw-management-stack">
+        <Panel title="Reporting">
+          <div className="kw-source-meter">
+            <span>
+              <Ring
+                size={96}
+                stroke={8}
+                segs={sources.map((c) =>
+                  c.status === 'ok' ? 'ok' : c.status === 'error' ? 'crit' : c.status === 'warn' ? 'warn' : null,
+                )}
+              />
+              <b>
+                {ok}/{sources.length}
+              </b>
+            </span>
+            <div>
+              <b>{!sources.length ? 'No sources' : ok === sources.length ? 'Sources healthy' : 'Check sources'}</b>
+              <small>{modeLabel}</small>
             </div>
+          </div>
+        </Panel>
+        <Panel title="Configuration">
+          <Entry title="keepwatch.yaml" sub="Add a collector" lead={<Stamp icon="file" />} open={configure} />
+          <Entry
+            title="Host agents"
+            sub={`${reports} ${reports === 1 ? 'report' : 'reports'}`}
+            lead={<Stamp icon="server" />}
+            open={() => select('sources')}
+          />
+          <Entry
+            title="Notifications"
+            sub={
+              notify
+                ? `${notify.channels.length} ${notify.channels.length === 1 ? 'channel' : 'channels'}`
+                : 'Delivery rules'
+            }
+            lead={<Stamp icon="bell" />}
+            open={() => select('notifications')}
+          />
+          <Entry title="Lab settings" sub="Mode and session" lead={<Stamp icon="gear" />} open={() => select('lab')} />
+        </Panel>
+      </div>
+    </div>
+  );
+}
 
-            <NotifyCard />
+function HostAgents({ configure }: { configure: () => void }) {
+  const { data: hosts, isLoading } = useHosts();
+  const { data: sources = [] } = useCollectors();
+  const navigate = useNavigate();
+  const collector = sources.find(
+    (c) => c.kind === 'agent' && (c.id === 'agent' || c.name.toLowerCase().includes('keepwatch')),
+  );
+  if (!hosts) return <PageState loading={isLoading} label="host reports" />;
+  const reporting = hosts.filter((h) => h.agentStatus);
+  return (
+    <div className="kw-management-split">
+      <Panel title="Reporting hosts" action={<Count>{reporting.length}</Count>}>
+        {!reporting.length && <p className="kw-muted">No host reports available.</p>}
+        {reporting.map((h) => (
+          <Entry
+            key={h.id}
+            title={hostDisplayName(h)}
+            sub={[hostKindLabel(h.kind), h.vmid ?? h.id].join(' · ')}
+            lead={<Stamp icon={hostGlyph(h)} />}
+            end={<Count>{h.agentStatus === 'ok' ? 'Reporting' : 'Stale'}</Count>}
+            open={() => navigate(`/hosts/${encodeURIComponent(h.id)}?tab=agent`)}
+          />
+        ))}
+      </Panel>
+      <Panel title="keepwatch-agent">
+        <Facts
+          rows={[
+            ['Mode', 'Read only'],
+            ['Collector', collector ? statusLabel[collector.status] : 'Not reported'],
+            ['Collection interval', collector && intervalLabel(collector)],
+            ['Last run', dateTime(collector?.lastRunAt)],
+            ['Inventory', displaySummary(collector?.items)],
+          ]}
+        />
+        {collector?.error && <p className="kw-management-error">{displaySummary(collector.error)}</p>}
+        <button type="button" className="kw-text" onClick={configure}>
+          Configuration
+          <Icon name="chev" size={15} />
+        </button>
+      </Panel>
+    </div>
+  );
+}
 
-            {mode === 'demo' && (
-              <div className="tile yaml">
-                <span className="sl">
-                  <Icon name="spark" size={14} />
-                  {demoSource === 'server' ? 'Server dataset' : 'Demo dataset'}
-                </span>
-                <nav className="seg" aria-label="Demo scenario">
-                  <button
-                    type="button"
-                    className={demoSet === 'typical' ? 'on' : ''}
-                    onClick={() => setDemoSet('typical')}
-                    style={{ flex: 1, justifyContent: 'center' }}
-                  >
-                    Typical
-                  </button>
-                  <button
-                    type="button"
-                    className={demoSet === 'incident' ? 'on' : ''}
-                    onClick={() => setDemoSet('incident')}
-                    style={{ flex: 1, justifyContent: 'center' }}
-                  >
-                    Incident
-                  </button>
-                </nav>
-              </div>
-            )}
-
-            <div className="tile yaml">
-              <span className="sl">
-                <Icon name="file" size={14} />
-                keepwatch.yaml
-              </span>
-              <pre>
-                <b>mode:</b> {mode}
-                {'\n'}
-                <b>collectors:</b>
-                {'\n  - kind: proxmox\n    token: '}
-                <i>env:PROXMOX_TOKEN</i>
-                {'\n  - kind: beszel\n  - kind: nginx\n  '}
-                <em># config-driven, read-only</em>
-              </pre>
-            </div>
-          </section>
-        </div>
-      )}
+export function SettingsPage() {
+  const [params, setParams] = useSearchParams();
+  const tab = tabs.find(([id]) => id === params.get('tab'))?.[0] ?? 'collectors';
+  const { data: sources, isLoading } = useCollectors();
+  const collector = sources?.find((c) => c.id === params.get('collector'));
+  const select = (value: SettingsTab) => setParams(value === 'collectors' ? {} : { tab: value }, { replace: true });
+  const close = () => select(tab);
+  const configure = () => setParams({ tab, config: '1' }, { replace: true });
+  return (
+    <Shell title="Settings" tabs={<ManagementTabs tabs={tabs} active={tab} onSelect={select} label="Settings tabs" />}>
+      <div className="kw-management">
+        {tab === 'lab' ? (
+          <Lab />
+        ) : tab === 'notifications' ? (
+          <NotifyCard configure={configure} />
+        ) : tab === 'sources' ? (
+          <HostAgents configure={configure} />
+        ) : sources ? (
+          <CollectorList
+            sources={sources}
+            open={(id) => setParams({ collector: id }, { replace: true })}
+            configure={configure}
+            select={select}
+          />
+        ) : (
+          <PageState loading={isLoading} label="collectors" />
+        )}
+        {params.get('config') === '1' ? (
+          <Configuration close={close} />
+        ) : (
+          collector && <CollectorSheet source={collector} close={close} configure={configure} />
+        )}
+      </div>
     </Shell>
   );
 }

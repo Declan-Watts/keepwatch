@@ -1,0 +1,270 @@
+.kw-app-tools {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.kw-app-tools .kw-input {
+  flex: 1 1 auto;
+  min-height: 48px;
+}
+.kw-app-tools .btn.primary {
+  flex: none;
+}
+.kw-app-tools .kw-utility {
+  color: var(--accent);
+}
+.kw-app-groups {
+  margin-block: var(--gap);
+  vertical-align: middle;
+}
+.kw-pinned {
+  border-radius: var(--radius);
+  padding: var(--pad);
+  background: var(--wash);
+  margin-bottom: var(--pad);
+}
+.kw-pinned h2,
+.kw-collections h2 {
+  font-size: clamp(18px, 1.28vw, 23px);
+}
+.kw-pinned > div + div,
+.kw-collections :where(section) > div + div,
+.kw-directory {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+  gap: 12px;
+}
+.kw-pinned > div + div {
+  grid-template-columns: repeat(auto-fill, minmax(min(158px, 100%), 1fr));
+}
+.kw-collections {
+  display: grid;
+  container: shelf / inline-size;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 22px;
+  align-items: start;
+}
+.kw-collections > section {
+  grid-column: span 2;
+  grid-row: span var(--shelf-rows, 1);
+  min-width: 0;
+}
+.kw-collections > section[data-single="true"] {
+  grid-column: span 1;
+}
+.kw-collections > section:only-child {
+  grid-column: 1 / -1;
+}
+.kw-collections :where(section:only-child) > div + div {
+  grid-template-columns: repeat(auto-fill, minmax(min(235px, 100%), 1fr));
+}
+@container shelf (max-width: 1010px) {
+  .kw-collections > section,
+  .kw-collections > section[data-single="true"] {
+    grid-column: span 2;
+    grid-row: auto;
+  }
+}
+@container shelf (max-width: 600px) {
+  .kw-collections > section,
+  .kw-collections > section[data-single="true"] {
+    grid-column: 1 / -1;
+  }
+}
+.kw-collections .kw-heading {
+  margin-bottom: 11px;
+}
+.kw-shortcut {
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  min-width: 0;
+  padding: 12px 13px 4px;
+}
+.kw-app-face {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 0 13px;
+}
+.kw-app-face > :where(span) + span {
+  min-width: 0;
+  flex: 1;
+}
+.kw-app-face b {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 14.5px;
+}
+.kw-app-face small,
+.kw-app-foot > span {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kw-app-face small {
+  margin-top: 4px;
+}
+.kw-app-mark {
+  position: relative;
+}
+.kw-app-mark .aic {
+  box-shadow: none;
+  color: color-mix(in srgb, var(--tint) 63%, var(--ink));
+  background: color-mix(in srgb, var(--tint) 15%, var(--paper));
+}
+.kw-app-mark .hx {
+  display: none;
+}
+.kw-app-mark .sti {
+  position: absolute;
+  right: -3px;
+  bottom: -4px;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.kw-app-foot {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  min-height: 44px;
+}
+.kw-app-foot > span {
+  flex: 1;
+}
+.kw-app-foot button {
+  display: grid;
+  place-items: center;
+  width: 39px;
+  height: 39px;
+  border-radius: 10px;
+  flex: none;
+}
+.kw-app-foot button:hover {
+  background: var(--wash);
+  color: var(--accent);
+}
+.kw-shortcut.pinned .kw-app-face {
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  padding-top: 9px;
+}
+.kw-shortcut.pinned .kw-app-foot {
+  justify-content: space-evenly;
+}
+.kw-directory {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 395px), 1fr));
+}
+.kw-directory .kw-list-row {
+  padding-top: 0;
+}
+.kw-directory .urow {
+  margin-top: 6px;
+}
+@media (max-width: 1030px) {
+  .kw-collections {
+    gap: 20px;
+  }
+  .kw-pinned > div + div {
+    grid-template-columns: repeat(auto-fill, minmax(min(144px, 100%), 1fr));
+  }
+}
+@media (max-width: 650px) {
+  .kw-app-tools {
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+  .kw-app-tools .kw-input {
+    min-width: 0;
+  }
+  .kw-app-tools:has(.kw-utility) .kw-input {
+    grid-column: 1 / -1;
+  }
+  .kw-pinned > div + div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .kw-pinned {
+    padding: 11px;
+  }
+  .kw-shortcut {
+    padding-inline: 10px;
+  }
+  .kw-app-foot button {
+    width: 44px;
+    height: 44px;
+  }
+  .kw-shortcut.pinned .kw-app-face {
+    gap: 9px;
+  }
+  .kw-app-face b {
+    font-size: 14px;
+  }
+}
+
+.orchard .sheet.appsheet {
+  overflow: hidden;
+  gap: 12px;
+}
+.appsheet .shead {
+  overflow-wrap: anywhere;
+}
+.orchard .appsheet > .kw-app-detail {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1 1 auto;
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding-block: 6px;
+  scrollbar-width: thin;
+}
+.appsheet .sact {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.appsheet .sact .btn {
+  flex: 1;
+}
+.urow.big {
+  min-height: 62px;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  padding: 10px 10px 10px 14px;
+  border-radius: 13px;
+}
+.urow.big code {
+  grid-area: 2 / 1;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.urow.big .uk {
+  grid-area: 1 / 1;
+  font-size: 14px;
+  color: var(--ink);
+}
+.urow.big .ub {
+  grid-row: 1 / 3;
+  width: 44px;
+  height: 44px;
+}
+.appsheet .asib .sl {
+  font-size: 15px;
+  color: var(--ink);
+}

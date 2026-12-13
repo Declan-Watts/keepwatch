@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { Finding } from '@keepwatch/shared';
-import { findingNextStep, groupBySeverity } from './findings';
+import { findingDrift, findingNextStep, groupBySeverity } from './findings';
 
 const finding = (over: Partial<Finding>): Finding => ({
   id: 'f',
@@ -16,6 +16,32 @@ const all = () => true;
 const none = () => false;
 
 describe('findingNextStep', () => {
+  it('opens the affected item, check, app or forwarded port', () => {
+    for (const [page, url] of [
+      ['monitors', '/monitors?check='],
+      ['backups', '/backups?item='],
+      ['network', '/network?tab=exposure&forward='],
+      ['app', '/apps?app='],
+    ] as const) {
+      const f = finding({ title: page === 'backups' ? 'Never backed up' : 'Alert', link: { page, id: 'a/b&c' } });
+      expect(findingNextStep(f, name, none)).toMatchObject({ to: `${url}a%2Fb%26c` });
+    }
+  });
+  it('only attaches a trend with matching host and metric', () => {
+    const disk = {
+      hostId: 'box',
+      id: 'box:diskPct',
+      metric: 'Disk used',
+      now: 42,
+      direction: 'worse' as const,
+      series: { values: [40, 41, 42], stepSeconds: 86400 },
+      unit: '%',
+      label: 'Increasing',
+    };
+    expect(findingDrift(finding({ id: 'box:pending', hostId: 'box' }), [disk])).toBeUndefined();
+    expect(findingDrift(finding({ id: 'box:disk:disk', hostId: 'box' }), [disk])).toEqual(disk);
+  });
+
   it('offers Apply for pending changes when the host can run it', () => {
     const f = finding({
       id: 'box:pending',

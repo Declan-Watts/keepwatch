@@ -8,6 +8,7 @@ import {
   liveLine,
   paramDefaults,
   paramError,
+  planHost,
   planParams,
   RUN_POLL_MAX,
   RUN_POLL_MS,
@@ -19,6 +20,11 @@ import {
   simulateRun,
 } from './runFlow';
 
+it('plans only for the selected hosts, even after deselecting the original target', () => {
+  expect(planHost(runCmd, 'devbox', { hosts: ['media'] })).toBe('media');
+  expect(planHost(runCmd, 'devbox', { hosts: [] })).toBeUndefined();
+  expect(planHost(runCmd, 'devbox', { hosts: ['media', 'unavailable'] })).toBeUndefined();
+});
 const NOW = Date.parse('2026-12-11T10:00:00Z');
 const inMs = (ms: number) => new Date(NOW + ms).toISOString();
 

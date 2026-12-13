@@ -1,7 +1,6 @@
 import type { Weekday } from '@keepwatch/shared';
-import { WEEKDAYS } from './ScheduleList';
+import { WEEKDAYS } from '../../lib/powerSchedule';
 
-const SHORT: Record<Weekday, string> = { mon: 'M', tue: 'T', wed: 'W', thu: 'T', fri: 'F', sat: 'S', sun: 'S' };
 const NAME: Record<Weekday, string> = {
   mon: 'Monday',
   tue: 'Tuesday',
@@ -31,7 +30,7 @@ export function ScheduleDays({ value, onChange }: { value: string[]; onChange: (
             title={NAME[day]}
             onClick={() => onChange(WEEKDAYS.filter((d) => (d === day ? !on : value.includes(d))))}
           >
-            {SHORT[day]}
+            {NAME[day].slice(0, 2)}
           </button>
         );
       })}

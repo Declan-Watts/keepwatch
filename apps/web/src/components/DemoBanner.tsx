@@ -28,23 +28,17 @@ export function DemoBanner() {
   };
 
   return (
-    <div
-      role="note"
-      className="relative z-40 ml-[var(--rail-w)] flex min-h-8 items-center justify-center gap-2 bg-ink px-10 py-1.5 text-center text-[13px] text-white/80"
-    >
-      <span>
-        Demo with a made-up lab ·{' '}
-        <a className="font-semibold text-white underline-offset-2 hover:underline" href={REPO_URL}>
-          Get Keepwatch
-        </a>
+    <div role="note" className="kw-demo-banner">
+      <span className="kw-demo-label">
+        <Icon name="spark" size={16} />
+        Keepwatch demo
       </span>
-      <button
-        type="button"
-        onClick={dismiss}
-        aria-label="Hide demo banner"
-        className="absolute right-2 grid size-7 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"
-      >
-        <Icon name="x" size={14} />
+      <span className="kw-demo-info">Sample data only. No real machines are connected.</span>
+      <a href={REPO_URL}>
+        Get Keepwatch <Icon name="ext" size={16} />
+      </a>
+      <button type="button" onClick={dismiss} aria-label="Hide demo banner">
+        <Icon name="x" size={16} />
       </button>
     </div>
   );

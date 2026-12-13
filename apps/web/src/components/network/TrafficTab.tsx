@@ -1,15 +1,14 @@
-import type { NetworkView, SecurityEvent } from '@keepwatch/shared';
-import { useMemo, useState } from 'react';
+import type { NetworkView, SecurityEvent, TrafficView } from '@keepwatch/shared';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { IconName } from '../../lib/format';
-import { formatCompactCount, nodeDisplayName, nodeGlyph } from '../../lib/network';
-import { Hoot } from '../Hoot';
+import { useAppContext } from '../../context/AppContext';
+import { formatBytes, type IconName } from '../../lib/format';
+import { formatLogTimeShort, nodeDisplayName } from '../../lib/network';
+import { trafficPair, wanChart } from '../../lib/networkTraffic';
 import { Icon } from '../Icon';
-import { Trend } from '../Trend';
+import { NetworkSheet } from './NetworkSheet';
 
-const GB = 1024 ** 3;
-
-const EVENT_ICON: Record<SecurityEvent['kind'], IconName> = {
+const eventIcon: Record<SecurityEvent['kind'], IconName> = {
   probe: 'radar',
   blocked: 'ban',
   upnp: 'door',
@@ -20,203 +19,217 @@ const EVENT_ICON: Record<SecurityEvent['kind'], IconName> = {
   other: 'alert',
 };
 
-const BLOCKED_ICONS: IconName[] = ['radar', 'globe', 'key', 'camera'];
-
-interface TrafficTabProps {
-  network: NetworkView;
+function WanPanel({ wan }: { wan: TrafficView['wan'] }) {
+  const { mode } = useAppContext();
+  const { bars, maximum, hasSamples } = wanChart(wan, mode === 'demo');
+  const [hour, setHour] = useState<number>();
+  const current = hour != null ? bars[hour] : undefined;
+  const value = (n: number | null | undefined) => (n == null ? '—' : formatBytes(n));
+  const name = current ? `${current.ago} h ago` : 'WAN · 24 hours';
+  const inbound = value(current ? current.inbound : wan.inBytes24h),
+    outbound = value(current ? current.outbound : wan.outBytes24h);
+  return (
+    <section className="tile nw-panel">
+      <div className="kw-heading">
+        <h3>WAN · 24 hours</h3>
+        <small>{current ? name : 'Router traffic'}</small>
+      </div>
+      <div className="nw-wan-totals">
+        <span className="nw-name">
+          <b>{inbound}</b>
+          <small>Inbound</small>
+        </span>
+        <span className="nw-name">
+          <b>{outbound}</b>
+          <small>Outbound</small>
+        </span>
+        {hasSamples && <small>±{formatBytes(maximum)} / h</small>}
+      </div>
+      {!hasSamples ? (
+        <small className="nw-empty">Waiting for hourly router counters</small>
+      ) : (
+        <>
+          <div className="nw-bars" onPointerLeave={() => setHour(undefined)}>
+            {bars.map(({ ago, inbound, outbound }, i) => (
+              <span key={ago} data-active={i === hour}>
+                <span>
+                  <i style={{ height: `${((inbound ?? 0) * 100) / maximum}%` }} />
+                </span>
+                <span>
+                  <i style={{ height: `${((outbound ?? 0) * 100) / maximum}%` }} />
+                </span>
+              </span>
+            ))}
+            <input
+              type="range"
+              min={0}
+              max={bars.length - 1}
+              value={hour ?? bars.length - 1}
+              aria-label="Inspect hourly WAN traffic"
+              aria-valuetext={`${name} · ${inbound} inbound · ${outbound} outbound`}
+              onChange={(e) => setHour(e.currentTarget.valueAsNumber)}
+              onFocus={(e) => setHour(e.currentTarget.valueAsNumber)}
+              onBlur={() => setHour(undefined)}
+              onPointerMove={(e) => {
+                if (e.pointerType === 'touch') return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                setHour(
+                  Math.min(
+                    bars.length - 1,
+                    Math.max(0, Math.floor(((e.clientX - rect.left) * bars.length) / rect.width)),
+                  ),
+                );
+              }}
+            />
+          </div>
+          <div className="nw-times">
+            {['24 h ago', '18 h', '12 h', '6 h', 'Now'].map((label) => (
+              <small key={label}>{label}</small>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
 }
 
-export function TrafficTab({ network }: TrafficTabProps) {
-  const navigate = useNavigate();
-  const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
-  const { wan, talkers, blocked, events } = network.traffic;
-  const nodeMap = useMemo(() => new Map(network.nodes.map((n) => [n.id, n])), [network.nodes]);
-
-  const inValues = wan.in?.values ?? [];
-  const outValues = wan.out?.values ?? [];
-  const numericAll = [...inValues, ...outValues].filter((v): v is number => v !== null && Number.isFinite(v));
-  const maxSeries = numericAll.length > 0 ? Math.max(...numericAll) : 10;
-  const hasWan = numericAll.length > 0 || wan.inBytes24h != null || wan.outBytes24h != null;
-
-  const inGb = wan.inBytes24h != null ? Math.round(wan.inBytes24h / GB) : 0;
-  const outGb = wan.outBytes24h != null ? Math.round(wan.outBytes24h / GB) : 0;
-
-  const maxTalker = useMemo(() => Math.max(1, ...talkers.map((t) => t.inBytes + t.outBytes)), [talkers]);
-
+function EventInfo({ event }: { event: SecurityEvent }) {
+  const tone = event.severity === 'crit' ? 'nw-bad' : event.severity === 'warn' ? 'nw-warn' : 'nw-neutral';
   return (
-    <div className="trgrid">
-      {/* In / Out area chart */}
-      <div className="tile traffic wide">
-        <div className="io">
-          <div>
-            <span className="iog in">
-              <Icon name="arrDown" size={16} />
-            </span>
-            <b>{inGb}</b>
-            <small>GB in</small>
-          </div>
-          <div>
-            <span className="iog out">
-              <Icon name="arrUp" size={16} />
-            </span>
-            <b>{outGb}</b>
-            <small>GB out</small>
-          </div>
-          <span className="sl">
-            <Icon name="clock" size={14} />
-            Today
-          </span>
-        </div>
+    <>
+      <span className={`nw-stamp ${tone}`}>
+        <Icon name={event.severity === 'info' ? eventIcon[event.kind] : 'alert'} size={17} />
+      </span>
+      <span className="nw-name">
+        <b>{event.title}</b>
+        <small>{event.verdict}</small>
+      </span>
+      <small title={event.time}>{formatLogTimeShort(event.time)}</small>
+    </>
+  );
+}
 
-        {!hasWan ? (
-          <div className="ioc-empty">
-            <Hoot mood="sleepy" size={44} tone="light" />
-            <small>Waiting for router counters</small>
+export function TrafficTab({ network }: { network: NetworkView }) {
+  const nav = useNavigate();
+  const [eventId, setEventId] = useState<string>();
+  const { wan, talkers, blocked, events } = network.traffic;
+  const event = events.find((e) => e.id === eventId);
+  const host = (id?: string) =>
+    id ? network.nodes.find((n) => n.id === id || n.hostId === id || n.label === id) : undefined;
+  const eventHost = host(event?.hostId);
+  const hostId = eventHost?.hostId ?? event?.hostId;
+  const largest = Math.max(1, ...talkers.flatMap((t) => [t.inBytes, t.outBytes]));
+  const blockPeak = Math.max(1, ...blocked.map((b) => b.count));
+  return (
+    <div className="nw-split">
+      <div className="nw-stack">
+        <WanPanel wan={wan} />
+        <section className="tile nw-panel">
+          <div className="kw-heading">
+            <h3>Top talkers</h3>
+            <small>Host traffic</small>
           </div>
-        ) : (
-          <>
-            <div className="ioc">
-              <Trend values={inValues} width={780} height={150} tone="sky" min={0} max={maxSeries} dot={false} />
-              <Trend
-                values={outValues}
-                width={780}
-                height={150}
-                tone="sky"
-                min={0}
-                max={maxSeries}
-                dot={false}
-                className="trend-out"
-              />
-            </div>
-            <div className="ticks">
-              <span>00</span>
-              <span>06</span>
-              <span>12</span>
-              <span>18</span>
-              <span>now</span>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Blocked counts 2x2 */}
-      <div className="blk4">
-        {blocked.length === 0 && (
-          <div className="tile bk1 zero bk-none">
-            <span className="sg">
-              <Icon name="shield" size={18} />
-            </span>
-            <b>0</b>
-            <span>blocked</span>
-          </div>
-        )}
-        {blocked.map((b, idx) => (
-          <div key={b.kind} className={`tile bk1${b.count === 0 ? ' zero' : ''}`}>
-            <span className="sg">
-              <Icon name={BLOCKED_ICONS[idx % BLOCKED_ICONS.length] ?? 'shield'} size={18} />
-            </span>
-            <b>{formatCompactCount(b.count)}</b>
-            <span>{b.kind}</span>
-          </div>
-        ))}
-      </div>
-
-      {/* Top talkers */}
-      <div className="tile talkers">
-        <span className="sl">
-          <Icon name="up" size={14} />
-          Top talkers
-        </span>
-        {talkers.length === 0 ? (
-          <div className="allgood">
-            <Icon name="up" size={15} />
-            <b>No host traffic yet</b>
-          </div>
-        ) : (
-          talkers.map((t) => {
-            const node = nodeMap.get(t.hostId);
-            const inFrac = (t.inBytes / maxTalker) * 100;
-            const outFrac = (t.outBytes / maxTalker) * 100;
-            const totalGb = Math.round((t.inBytes + t.outBytes) / GB);
+          {!talkers.length && <small>No host counters yet</small>}
+          {talkers.map((t) => {
+            const node = host(t.hostId);
+            const pair = trafficPair(t.inBytes, t.outBytes);
             return (
               <button
-                key={t.hostId}
                 type="button"
-                className="tk"
-                onClick={() => navigate(`/hosts/${t.hostId}?tab=connections`)}
+                key={t.hostId}
+                className="nw-row nw-talker"
+                onClick={() => nav(`/hosts/${encodeURIComponent(node?.hostId ?? t.hostId)}?tab=connections`)}
               >
-                <span className="who">
-                  <Icon name={node ? nodeGlyph(node) : 'server'} size={15} />
-                  {node ? nodeDisplayName(node) : t.hostId}
+                <span className="nw-name">
+                  <b>{node ? nodeDisplayName(node) : t.hostId}</b>
+                  <small>
+                    {pair.total} {pair.unit}
+                  </small>
                 </span>
-                <span className="tb">
-                  <i className="in" style={{ width: `${inFrac.toFixed(1)}%` }} />
-                  <i className="out" style={{ width: `${outFrac.toFixed(1)}%` }} />
+                <span className="nw-dual" aria-hidden="true">
+                  <i style={{ width: `${(t.inBytes * 45) / largest}%` }} />
+                  <i style={{ width: `${(t.outBytes * 45) / largest}%` }} />
                 </span>
-                <b>
-                  {totalGb}
-                  <small> GB</small>
-                </b>
+                <span className="nw-name">
+                  <b>
+                    <span>{pair.inbound}</span> / <span>{pair.outbound}</span>
+                  </b>
+                  <small>{pair.unit} in / out</small>
+                </span>
               </button>
             );
-          })
-        )}
+          })}
+        </section>
       </div>
-
-      {/* Security events (verdict on tap) */}
-      <div className="tile events">
-        <span className="sl">
-          <Icon name="shield" size={14} />
-          Events
-        </span>
-        {events.length === 0 ? (
-          <div className="allgood">
-            <Icon name="check" size={15} />
-            <b>Nothing unusual</b>
+      <div className="nw-stack">
+        <section className="tile nw-panel">
+          <div className="kw-heading">
+            <h3>Blocked</h3>
           </div>
-        ) : (
-          events.map((ev) => {
-            const open = expandedEventId === ev.id;
-            const sevTone = ev.severity === 'crit' ? 'crit' : ev.severity === 'warn' ? 'warn' : 'ok';
-            const hostId = ev.hostId === 'gateway' ? 'router' : ev.hostId;
-            return (
-              <div key={ev.id} className={`ev-wrap${open ? ' open' : ''}`}>
-                <button
-                  type="button"
-                  className={`ev t-${sevTone}${ev.kind === 'device' ? ' kwev' : ''}`}
-                  onClick={() => setExpandedEventId((prev) => (prev === ev.id ? null : ev.id))}
-                  aria-expanded={open}
-                  title={ev.verdict}
-                >
-                  <span className="eg">
-                    {ev.kind === 'device' ? (
-                      <Hoot mood="curious" size={22} tone="light" />
-                    ) : (
-                      <Icon name={EVENT_ICON[ev.kind] ?? 'alert'} size={15} />
-                    )}
-                  </span>
-                  <b>{ev.title}</b>
-                  <small>{ev.time}</small>
-                </button>
-                {open && (
-                  <div className="ev-verdict">
-                    <span className={`chip t-${sevTone}`}>
-                      <Icon name={sevTone === 'ok' ? 'check' : 'alert'} size={11} />
-                      {ev.verdict}
-                    </span>
-                    {hostId && (
-                      <button type="button" className="chip hover" onClick={() => navigate(`/hosts/${hostId}`)}>
-                        <Icon name="ext" size={11} />
-                        {ev.hostId}
-                      </button>
-                    )}
-                  </div>
-                )}
+          {!blocked.length && <small>No counters reported</small>}
+          <div className="nw-blocked">
+            {blocked.map((b) => (
+              <div className="nw-name" key={b.kind}>
+                <b>{b.count.toLocaleString()}</b>
+                <small>{b.kind}</small>
+                <span className="nw-meter">
+                  <i style={{ width: `${(b.count * 100) / blockPeak}%` }} />
+                </span>
               </div>
-            );
-          })
-        )}
+            ))}
+          </div>
+        </section>
+        <section className="tile nw-panel">
+          <div className="kw-heading">
+            <h3>Events</h3>
+            <button className="kw-text" type="button" onClick={() => nav('/logs')}>
+              Logs
+              <Icon name="chev" size={13} />
+            </button>
+          </div>
+          {!events.length && <small>No reported events</small>}
+          {events.map((e) => (
+            <button type="button" key={e.id} className="nw-row" onClick={() => setEventId(e.id)}>
+              <EventInfo event={e} />
+              <Icon name="chev" size={14} />
+            </button>
+          ))}
+        </section>
       </div>
+      {event && (
+        <NetworkSheet
+          title="Traffic event"
+          icon={eventIcon[event.kind]}
+          onClose={() => setEventId(undefined)}
+          summary={
+            <div className="nw-row">
+              <EventInfo event={event} />
+            </div>
+          }
+          fields={[
+            ['Host', eventHost ? nodeDisplayName(eventHost) : event.hostId],
+            ['Time', event.time],
+            ['Verdict', event.verdict],
+          ]}
+          actions={
+            <>
+              {hostId && (
+                <button type="button" className="btn soft" onClick={() => nav(`/hosts/${encodeURIComponent(hostId)}`)}>
+                  Open host
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => nav(hostId ? `/logs?host=${encodeURIComponent(hostId)}` : '/logs')}
+              >
+                <Icon name="arrRight" size={16} />
+                {hostId ? 'Host logs' : 'Logs'}
+              </button>
+            </>
+          }
+        />
+      )}
     </div>
   );
 }

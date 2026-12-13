@@ -329,7 +329,7 @@ body,
 }
 
 .demo-pill:hover {
-  background: #fff;
+  background: var(--paper);
   color: var(--ink);
 }
 
@@ -345,7 +345,7 @@ body,
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: #fff;
+  background: var(--paper);
   color: var(--ink2);
   box-shadow: var(--sh);
 }
@@ -394,7 +394,7 @@ body,
 }
 
 .seg button.on {
-  background: #fff;
+  background: var(--paper);
   color: var(--ink);
   font-weight: 600;
   box-shadow:
@@ -407,7 +407,7 @@ body,
   font-size: 11.5px;
   font-weight: 600;
   color: var(--mute);
-  background: #efeef3;
+  background: var(--soft);
   border-radius: 999px;
   padding: 1px 7px;
 }
@@ -428,7 +428,7 @@ body,
   font-weight: 600;
   white-space: nowrap;
   background: var(--tl);
-  color: color-mix(in srgb, var(--tc) 78%, #000);
+  color: var(--tc);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--tc) 22%, transparent),
     0 8px 20px -10px var(--tc);
@@ -511,7 +511,7 @@ body,
   display: inline-grid;
   place-items: center;
   background: var(--tl);
-  color: color-mix(in srgb, var(--tc) 80%, #000);
+  color: var(--tc);
 }
 
 .sec .more {
@@ -525,7 +525,7 @@ body,
 }
 
 .sec .more:hover {
-  background: #fff;
+  background: var(--paper);
 }
 
 .chip {
@@ -535,7 +535,7 @@ body,
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;
-  background: #f1f0f5;
+  background: var(--soft);
   color: var(--ink2);
   font-size: 12.5px;
   font-weight: 500;
@@ -547,12 +547,12 @@ body,
 .chip.t-ok,
 .chip.t-sky {
   background: var(--tl);
-  color: color-mix(in srgb, var(--tc) 80%, #000);
+  color: var(--tc);
 }
 
 .chip.ai {
-  background: #fff;
-  color: #5d45b8;
+  background: var(--paper);
+  color: var(--violet);
   box-shadow: inset 0 0 0 1px #e3dbfb;
 }
 
@@ -706,13 +706,13 @@ body,
   font-weight: 500;
   padding: 3px 7px;
   border-radius: 7px;
-  background: #f1f0f5;
+  background: var(--soft);
   color: var(--ink2);
 }
 
 .pchips code.pub {
   background: var(--tl);
-  color: color-mix(in srgb, var(--tc) 85%, #000);
+  color: var(--tc);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc) 25%, transparent);
 }
 
@@ -951,7 +951,7 @@ button.trayhead:hover {
   height: 78px;
   padding: 0 14px;
   border-radius: 20px;
-  background: #fff;
+  background: var(--paper);
   box-shadow:
     0 1px 1px rgba(35, 38, 49, 0.03),
     0 8px 18px -12px rgba(35, 38, 49, 0.2);
@@ -966,7 +966,7 @@ button.trayhead:hover {
   flex: none;
   display: grid;
   place-items: center;
-  background: var(--tl, #f1f0f4);
+  background: var(--tl, var(--soft));
   color: var(--tc, var(--ink2));
 }
 
@@ -1030,7 +1030,7 @@ button.trayhead:hover {
 
 .htile.t-warn small,
 .htile.t-crit small {
-  color: color-mix(in srgb, var(--tc) 85%, #000);
+  color: var(--tc);
   font-weight: 500;
 }
 
@@ -1067,7 +1067,7 @@ button.trayhead:hover {
   min-height: 70px;
   padding: 12px 14px;
   border-radius: 22px;
-  background: #fff;
+  background: var(--paper);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--tc) 26%, transparent),
     0 12px 26px -14px color-mix(in srgb, var(--tc) 75%, transparent);
@@ -1099,7 +1099,7 @@ button.trayhead:hover {
   display: grid;
   place-items: center;
   color: var(--mute);
-  background: #f3f2f6;
+  background: var(--soft);
 }
 
 .need .src.s-assistant {
@@ -1252,7 +1252,7 @@ button.trayhead:hover {
   gap: 9px;
   font-size: 13.5px;
   font-weight: 600;
-  color: #5d45b8;
+  color: var(--violet);
 }
 
 .aihead small {
@@ -1284,7 +1284,7 @@ button.trayhead:hover {
   font-size: 12px;
   font-weight: 500;
   color: #6d58c4;
-  background: #fff;
+  background: var(--paper);
   box-shadow: inset 0 0 0 1px #e6defc;
   max-width: 100%;
   overflow: hidden;
@@ -1314,7 +1314,7 @@ button.trayhead:hover {
   bottom: 14px;
   width: min(460px, calc(100vw - 28px));
   border-radius: 30px;
-  background: #fff;
+  background: var(--paper);
   padding: 22px 24px;
   overflow-y: auto;
   box-shadow:
@@ -1389,7 +1389,7 @@ button.trayhead:hover {
   border-radius: 16px;
   display: grid;
   place-items: center;
-  background: var(--tl, #f1f0f4);
+  background: var(--tl, var(--soft));
   color: var(--tc, var(--ink2));
 }
 
@@ -1413,13 +1413,13 @@ button.trayhead:hover {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: #f2f1f5;
+  background: var(--soft);
   color: var(--ink2);
   transition: background 0.2s;
 }
 
 .xbtn:hover {
-  background: #e8e7ed;
+  background: var(--soft);
 }
 
 .ftitle {
@@ -1434,7 +1434,7 @@ button.trayhead:hover {
   gap: 8px;
   padding: 16px 18px 12px;
   border-radius: 24px;
-  background: #fff;
+  background: var(--paper);
   box-shadow: var(--sh);
 }
 
@@ -1457,7 +1457,7 @@ button.trayhead:hover {
   align-items: center;
   gap: 6px;
   font-weight: 500;
-  color: color-mix(in srgb, var(--tc) 80%, #000);
+  color: var(--tc);
 }
 
 .sheet .dot {
@@ -1473,7 +1473,7 @@ button.trayhead:hover {
   margin: 0;
   padding: 6px 16px;
   border-radius: 22px;
-  background: #f6f5f9;
+  background: var(--soft);
 }
 
 .ffacts > div {
@@ -1514,7 +1514,7 @@ button.trayhead:hover {
 
 .hostchip {
   gap: 4px;
-  background: #fff;
+  background: var(--paper);
   box-shadow: inset 0 0 0 1px rgba(35, 38, 49, 0.08);
   color: var(--ink);
   cursor: pointer;
@@ -1609,12 +1609,12 @@ button.trayhead:hover {
 }
 
 .btn.soft {
-  background: #efeef3;
+  background: var(--soft);
   color: var(--ink);
 }
 
 .btn.soft:hover {
-  background: #e5e4ec;
+  background: var(--soft);
 }
 
 /* ---------- Toast ---------- */
@@ -1631,7 +1631,7 @@ button.trayhead:hover {
   padding: 0 20px 0 16px;
   border-radius: 999px;
   background: var(--ink);
-  color: #fff;
+  color: var(--paper);
   box-shadow: 0 18px 40px -16px rgba(35, 38, 49, 0.6);
   animation: toastIn 0.3s var(--ease) both;
   white-space: nowrap;
@@ -1644,7 +1644,8 @@ button.trayhead:hover {
 }
 .toast small {
   font-size: 13px;
-  color: #b9bbc5;
+  color: var(--paper);
+  opacity: 0.78;
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1672,7 +1673,7 @@ button.trayhead:hover {
   height: 62px;
   padding: 0 14px 0 22px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--paper);
   color: var(--mute);
   box-shadow:
     var(--sh),
@@ -1723,7 +1724,7 @@ button.trayhead:hover {
   border-radius: 9px;
   font: 600 13px / 1 var(--font-sans);
   color: var(--ink2);
-  background: #f2f1f5;
+  background: var(--soft);
   box-shadow: inset 0 -1.5px 0 #e1e0e7;
 }
 
@@ -1733,7 +1734,7 @@ button.trayhead:hover {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: #f2f1f5;
+  background: var(--soft);
   color: var(--ink2);
 }
 
@@ -1814,7 +1815,7 @@ button.trayhead:hover {
   font-size: 11px;
   font-weight: 600;
   color: var(--ink2);
-  background: #f2f1f5;
+  background: var(--soft);
   white-space: nowrap;
 }
 
@@ -1823,21 +1824,21 @@ button.trayhead:hover {
 }
 .uchip.u-tailnet {
   background: var(--violet-l);
-  color: #5d45b8;
+  color: var(--violet);
 }
 .uchip.u-tailnet .ic {
   color: var(--violet);
 }
 .uchip.u-public {
   background: var(--sky-l);
-  color: #3f5fb8;
+  color: var(--blue);
 }
 .uchip.u-public .ic {
   color: var(--sky);
 }
 .uchip.t-warn {
   background: var(--amber-l);
-  color: #8a5a18;
+  color: var(--warn);
 }
 .uchip.t-warn .ic {
   color: var(--amber);
@@ -1892,7 +1893,7 @@ button.trayhead:hover {
   gap: 10px;
   padding: 14px;
   border-radius: 24px;
-  background: #fff;
+  background: var(--paper);
   box-shadow: var(--sh);
 }
 
@@ -1909,7 +1910,7 @@ button.trayhead:hover {
   display: grid;
   place-items: center;
   color: var(--ink2);
-  background: #f2f1f5;
+  background: var(--soft);
   transition:
     background 0.2s,
     color 0.2s;
@@ -1944,7 +1945,7 @@ button.trayhead:hover {
   min-height: 66px;
   padding: 8px 12px;
   border-radius: 18px;
-  background: #fff;
+  background: var(--paper);
   box-shadow:
     0 1px 1px rgba(35, 38, 49, 0.03),
     0 8px 18px -12px rgba(35, 38, 49, 0.2);
@@ -2000,7 +2001,7 @@ button.trayhead:hover {
   border-radius: 14px;
   display: grid;
   place-items: center;
-  background: #fff;
+  background: var(--paper);
   box-shadow: var(--sh);
 }
 
@@ -2034,7 +2035,7 @@ button.trayhead:hover {
   gap: 4px;
   padding: 8px;
   border-radius: 18px;
-  background: #fff;
+  background: var(--paper);
   box-shadow:
     0 22px 50px -18px rgba(35, 38, 49, 0.4),
     0 0 0 1px rgba(35, 38, 49, 0.05);
@@ -2049,7 +2050,7 @@ button.trayhead:hover {
   min-height: 36px;
   padding: 2px 4px 2px 10px;
   border-radius: 11px;
-  background: #f7f6fa;
+  background: var(--soft);
 }
 
 .uk {
@@ -2078,7 +2079,7 @@ button.trayhead:hover {
 }
 .urow.t-warn .uk,
 .urow.t-warn .uk .ic {
-  color: #8a5a18;
+  color: var(--warn);
 }
 
 .ub {
@@ -2094,28 +2095,9 @@ button.trayhead:hover {
 }
 
 .ub:hover {
-  background: #fff;
+  background: var(--paper);
   color: var(--ink);
   box-shadow: 0 4px 10px -6px rgba(35, 38, 49, 0.4);
-}
-
-.urow.big {
-  min-height: 48px;
-  grid-template-columns: 88px minmax(0, 1fr) auto auto;
-  padding: 4px 6px 4px 12px;
-  border-radius: 14px;
-}
-
-.urow.big code {
-  font-size: 14px;
-}
-.urow.big .uk {
-  font-size: 13px;
-}
-.urow.big .ub {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
 }
 
 .anew {
@@ -2159,7 +2141,7 @@ button.trayhead:hover {
   max-width: 220px;
   padding: 0 11px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--paper);
   box-shadow: inset 0 0 0 1px var(--line);
   white-space: nowrap;
 }
@@ -2208,13 +2190,13 @@ button.trayhead:hover {
   padding: 0 14px;
   border-radius: 14px;
   border: 1px solid var(--line);
-  background: #f8f7fa;
+  background: var(--soft);
   color: var(--mute);
   flex: none;
 }
 
 .sgsearch:focus-within {
-  background: #fff;
+  background: var(--paper);
   border-color: var(--sky);
   box-shadow: 0 0 0 3px var(--sky-l);
 }
@@ -2280,7 +2262,7 @@ button.trayhead:hover {
   min-height: 44px;
   padding: 0 12px;
   border-radius: 12px;
-  background: #f7f6fa;
+  background: var(--soft);
   cursor: pointer;
 }
 
@@ -2308,7 +2290,7 @@ button.trayhead:hover {
   bottom: -22px;
   margin: auto -24px -22px;
   padding: 12px 24px 22px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85), #fff 30%);
+  background: var(--paper);
 }
 
 .sgfoot .btn {
@@ -2404,16 +2386,10 @@ button.trayhead:hover {
 }
 
 .gl mark {
-  background: #fbebc8;
+  background: var(--amber-l);
   color: inherit;
   border-radius: 4px;
   padding: 0 1px;
-}
-
-.astate {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .aflag {
@@ -2429,54 +2405,13 @@ button.trayhead:hover {
 }
 
 .aflag b {
-  color: #7a4f14;
+  color: var(--warn);
   font-size: 14.5px;
   margin-right: auto;
 }
 
 .aurls.big {
   display: grid;
-  gap: 8px;
-}
-
-.afacts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.af {
-  display: grid;
-  align-content: start;
-  gap: 4px;
-  padding: 12px 14px;
-  border-radius: 18px;
-  background: #f6f5f9;
-  min-height: 100px;
-  min-width: 0;
-}
-
-button.af:hover {
-  background: #efeef4;
-}
-
-.af b {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.af small {
-  font-size: 12.5px;
-  color: var(--mute);
-}
-
-.afc {
-  display: flex;
-  align-items: center;
   gap: 8px;
 }
 
@@ -2525,7 +2460,7 @@ button.af:hover {
   padding: 0 14px;
   border-radius: 14px;
   border: 1px solid var(--line);
-  background: #f8f7fa;
+  background: var(--soft);
   font: inherit;
   font-size: 15px;
   color: var(--ink);
@@ -2534,7 +2469,7 @@ button.af:hover {
 
 .field input:focus,
 .field select:focus {
-  background: #fff;
+  background: var(--paper);
   border-color: var(--sky);
   box-shadow: 0 0 0 3px var(--sky-l);
 }
@@ -2606,7 +2541,7 @@ button.af:hover {
   padding: 16px 16px 14px;
   min-height: 140px;
   border-radius: 22px;
-  background: #fff;
+  background: var(--paper);
   box-shadow:
     0 1px 1px rgba(35, 38, 49, 0.03),
     0 8px 18px -12px rgba(35, 38, 49, 0.2);
@@ -2751,7 +2686,7 @@ button.af:hover {
   gap: 10px;
   padding: 12px;
   border-radius: 24px;
-  background: #f6f5f9;
+  background: var(--soft);
   box-shadow: inset 0 1px 2px rgba(35, 38, 49, 0.05);
 }
 
@@ -2761,7 +2696,7 @@ button.af:hover {
   gap: 4px;
   padding: 10px 4px;
   border-radius: 18px;
-  background: #fff;
+  background: var(--paper);
   box-shadow: 0 8px 18px -12px rgba(35, 38, 49, 0.25);
 }
 
@@ -2791,7 +2726,7 @@ button.af:hover {
   font-style: normal;
   font-size: 16px;
   font-weight: 700;
-  color: color-mix(in srgb, var(--tc) 85%, #000);
+  color: var(--tc);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2847,7 +2782,7 @@ button.af:hover {
 .raidbadge small {
   font-size: 13px;
   font-weight: 600;
-  color: color-mix(in srgb, var(--tc) 85%, #000);
+  color: var(--tc);
 }
 .raidbadge > .chev {
   margin-left: auto;
@@ -2866,7 +2801,7 @@ button.af:hover {
   height: 58px;
   padding: 0 12px 0 9px;
   border-radius: 18px;
-  background: #f7f6fa;
+  background: var(--soft);
   min-width: 0;
 }
 
@@ -2884,7 +2819,7 @@ button.af:hover {
 }
 .gm.t-warn,
 .gm.t-crit {
-  background: #fff;
+  background: var(--paper);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--tc) 28%, transparent);
 }
 
@@ -2903,7 +2838,7 @@ button.af:hover {
   height: 38px;
   padding: 0 14px;
   border-radius: 999px;
-  background: #f5f4f8;
+  background: var(--soft);
   font-size: 14px;
   color: var(--ink2);
   font-variant-numeric: tabular-nums;
@@ -2926,7 +2861,7 @@ button.af:hover {
 }
 
 .pending-card .sl {
-  color: #8a5a18;
+  color: var(--warn);
   font-weight: 600;
 }
 
@@ -2954,7 +2889,7 @@ button.af:hover {
   align-items: center;
   padding: 16px;
   border-radius: 22px;
-  background: #fff;
+  background: var(--paper);
   box-shadow: var(--sh);
 }
 
@@ -3041,7 +2976,7 @@ button.af:hover {
 }
 
 .svtop .sstat.t-off .sg {
-  background: #f1f0f4;
+  background: var(--soft);
   color: var(--mute);
 }
 
@@ -3079,7 +3014,7 @@ button.af:hover {
   min-height: 40px;
   padding: 4px 10px 4px 14px;
   border-radius: 14px;
-  background: #fff;
+  background: var(--paper);
   box-shadow:
     0 1px 1px rgba(35, 38, 49, 0.03),
     0 6px 12px -10px rgba(35, 38, 49, 0.2);
@@ -3309,7 +3244,7 @@ button.af:hover {
   place-items: center;
   align-content: center;
   gap: 2px;
-  background: #fff;
+  background: var(--paper);
   color: var(--ink2);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--tc) 30%, transparent),
@@ -3442,7 +3377,7 @@ button.af:hover {
   gap: 20px;
   padding: 20px 18px 18px;
   border-radius: 22px;
-  background: #fff;
+  background: var(--paper);
   box-shadow: var(--sh);
 }
 
@@ -3468,7 +3403,7 @@ button.af:hover {
   color: var(--sage);
 }
 .btile.t-off .hg {
-  background: #f1f0f4;
+  background: var(--soft);
   color: var(--mute);
 }
 
@@ -3502,7 +3437,7 @@ button.af:hover {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--paper);
   box-shadow: 0 2px 6px rgba(35, 38, 49, 0.25);
 }
 
@@ -3532,7 +3467,7 @@ button.af:hover {
   width: 30px;
   height: 26px;
   border-radius: 9px;
-  background: #f3f2f6;
+  background: var(--soft);
   color: var(--faint);
 }
 
@@ -3592,7 +3527,7 @@ button.af:hover {
   gap: 12px;
   padding: 14px;
   border-radius: 22px;
-  background: #f6f5f9;
+  background: var(--soft);
 }
 
 .eq .op {
@@ -3613,7 +3548,7 @@ button.af:hover {
   place-items: center;
   align-content: center;
   gap: 2px;
-  background: #fff;
+  background: var(--paper);
   color: var(--ink2);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--tc, #ccc) 35%, transparent),
@@ -3651,7 +3586,7 @@ button.af:hover {
   height: 60px;
   padding: 0 16px;
   border-radius: 16px;
-  background: #fff;
+  background: var(--paper);
   box-shadow: 0 6px 14px -8px rgba(35, 38, 49, 0.3);
 }
 
@@ -3667,7 +3602,7 @@ button.af:hover {
   box-shadow: 0 10px 20px -10px rgba(35, 38, 49, 0.7);
 }
 .eq.lost {
-  background: #efeef3;
+  background: var(--soft);
 }
 
 .jgrid {
@@ -3719,7 +3654,7 @@ button.af:hover {
   min-height: 52px;
   padding: 8px 14px;
   border-radius: 16px;
-  background: #f8f7fa;
+  background: var(--soft);
 }
 
 .jrow.t-crit {
@@ -3762,7 +3697,7 @@ button.af:hover {
   font-size: 12.5px;
   padding: 3px 9px;
   border-radius: 8px;
-  background: #fff;
+  background: var(--paper);
   color: var(--ink2);
 }
 .jmeta small {
@@ -3821,7 +3756,7 @@ button.af:hover {
   height: 40px;
   padding: 0 14px;
   border-radius: 13px;
-  background: #f7f6fa;
+  background: var(--soft);
   color: var(--mute);
 }
 .ditems b {
@@ -3868,7 +3803,7 @@ button.af:hover {
 .coll .hg {
   width: 46px;
   height: 46px;
-  background: #f3f2f7;
+  background: var(--soft);
   color: var(--ink);
 }
 
@@ -3931,7 +3866,7 @@ button.af:hover {
   margin: 0;
   padding: 14px 16px;
   border-radius: 16px;
-  background: #f6f5f9;
+  background: var(--soft);
   font:
     12.5px / 1.65 ui-monospace,
     "SF Mono",
@@ -4002,7 +3937,7 @@ button.af:hover {
   min-height: 52px;
   padding: 0 14px;
   border-radius: 18px;
-  background: #f6f5f9;
+  background: var(--soft);
   color: var(--ink);
   font-size: 15px;
   font-weight: 600;
@@ -4328,10 +4263,6 @@ button.af:hover {
     display: none;
   }
 
-  .afacts {
-    grid-template-columns: 1fr;
-  }
-
   .hrings {
     padding: 16px 8px;
   }
@@ -4399,11 +4330,6 @@ button.af:hover {
   .ub {
     width: 40px;
     height: 40px;
-  }
-
-  .urow.big .ub {
-    width: 44px;
-    height: 44px;
   }
 
   .aopen,
@@ -4498,14 +4424,16 @@ button.af:hover {
 
 /* Reduced motion */
 html.rm .gl *,
-html.rm .gl *::before {
+html.rm .gl *::before,
+html.rm .gl *::after {
   animation: none !important;
   transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .gl *,
-  .gl *::before {
+  .gl *::before,
+  .gl *::after {
     animation: none !important;
     transition: none !important;
   }

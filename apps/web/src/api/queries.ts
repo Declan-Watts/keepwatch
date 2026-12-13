@@ -120,8 +120,9 @@ export function useCollectors() {
   });
 }
 
-export function useNetwork() {
+export function useNetwork(options?: { enabled?: boolean }) {
   return useQuery({
+    enabled: options?.enabled ?? true,
     queryKey: queryKeys.network,
     queryFn: () => networkApiClient.getNetwork(),
     staleTime: 15_000,

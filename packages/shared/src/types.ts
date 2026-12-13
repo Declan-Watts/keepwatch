@@ -44,6 +44,12 @@ export interface HostSummary {
   disk?: Usage;
   /** Last 24 h CPU, for sparklines. */
   cpu24h?: Series;
+  /** Daily utilization and counts for comparing hosts without fetching each detail. */
+  memory30d?: Series;
+  disk30d?: Series;
+  serviceCount?: number;
+  pendingCount?: number;
+  agentStatus?: 'ok' | 'unknown';
   tags?: string[];
 }
 
@@ -75,10 +81,26 @@ export interface Disk {
   powerOnHours?: number;
   /** SMART reallocated + pending sectors. */
   badSectors?: number;
+  /** Included in the total above when SMART reports a pending count. */
+  pendingSectors?: number;
+  badSectorHistory?: Series;
   empty?: boolean;
 }
 
 export interface HostDetail extends HostSummary {
+  /** Bounded metadata only. Never include raw agent payloads or log messages. */
+  agentReport?: {
+    receivedAt: string;
+    intervalSeconds: number;
+    version: string;
+    fresh: boolean;
+    containers?: number;
+    sockets?: number;
+    rules?: number;
+    disks?: number;
+    journalLines?: number;
+    skipped: string[];
+  };
   pools?: StoragePool[];
   disks?: Disk[];
   /** e.g. "RAID 0" with a status when it has no redundancy. */
@@ -253,6 +275,8 @@ export interface Finding {
   source: 'rule' | 'probe' | 'assistant';
   /** Evidence the finding is based on, short labels. */
   basedOn: string[];
+  /** A specific drift that supports this finding, when available. */
+  driftId?: string;
   /** Page + id the UI opens for it. */
   link?: { page: 'host' | 'app' | 'backups' | 'monitors' | 'network'; id?: string };
 }

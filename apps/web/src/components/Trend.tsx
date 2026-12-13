@@ -2,11 +2,11 @@ import { useId } from 'react';
 import type { RingTone } from './Ring';
 
 const TONE_COLOR: Record<RingTone, string> = {
-  ok: '#5C926D',
-  warn: '#D39947',
-  crit: '#C4584B',
-  sky: '#6C8EE6',
-  ai: '#8C70E6',
+  ok: 'var(--green)',
+  warn: 'var(--amber)',
+  crit: 'var(--bad)',
+  sky: 'var(--blue)',
+  ai: 'var(--violet)',
 };
 
 interface TrendProps {
@@ -34,12 +34,13 @@ export function Trend({
 }: TrendProps) {
   const uid = useId().replace(/:/g, '');
   const numeric = values.filter((v): v is number => v !== null && Number.isFinite(v));
-  if (numeric.length < 2) {
+  if (numeric.length === 0) {
     return (
       <svg
         className={`trend ${className}`.trim()}
         width={width}
         height={height}
+        preserveAspectRatio="none"
         viewBox={`0 0 ${width} ${height}`}
         aria-hidden="true"
       >
@@ -63,22 +64,32 @@ export function Trend({
   const count = values.length;
 
   const toX = (i: number) => pad + (i * (width - pad * 2)) / Math.max(count - 1, 1);
-  const toY = (v: number) => height - pad - ((v - lo) / span) * (height - pad * 2);
+  const toY = (v: number) => (hi === lo ? height / 2 : height - pad - ((v - lo) / span) * (height - pad * 2));
 
-  const pts: [number, number][] = [];
-  for (let i = 0; i < values.length; i += 1) {
-    const v = values[i];
-    if (v !== null && v !== undefined && Number.isFinite(v)) {
-      pts.push([toX(i), toY(v)]);
+  // A missing sample breaks the line. Do not connect readings across an outage.
+  const segments: { start: number; end: number; lastY: number; path: string }[] = [];
+  let segment: (typeof segments)[number] | undefined;
+  values.forEach((v, i) => {
+    if (v === null || !Number.isFinite(v)) {
+      segment = undefined;
+      return;
     }
-  }
-
-  const first = pts[0];
-  const last = pts[pts.length - 1];
-  if (!first || !last) return null;
-
-  const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-  const area = `${line} L${last[0].toFixed(1)} ${height} L${first[0].toFixed(1)} ${height} Z`;
+    const x = toX(i);
+    const y = toY(v);
+    const point = `${x.toFixed(1)} ${y.toFixed(1)}`;
+    if (!segment) {
+      segment = { start: x, end: x, lastY: y, path: `M${point}` };
+      segments.push(segment);
+    } else {
+      segment.path += ` L${point}`;
+      segment.end = x;
+      segment.lastY = y;
+    }
+  });
+  const last = segments.at(-1);
+  if (!last) return null;
+  const line = segments.map((s) => s.path).join(' ');
+  const area = segments.map((s) => `${s.path} L${s.end} ${height} L${s.start} ${height} Z`).join(' ');
   const col = TONE_COLOR[tone];
 
   return (
@@ -86,6 +97,7 @@ export function Trend({
       className={`trend ${className}`.trim()}
       width={width}
       height={height}
+      preserveAspectRatio="none"
       viewBox={`0 0 ${width} ${height}`}
       aria-hidden="true"
     >
@@ -97,8 +109,23 @@ export function Trend({
       </defs>
       {base !== null && <path className="base" d={`M${pad} ${toY(base).toFixed(1)} H${width - pad}`} />}
       <path className="fill" d={area} fill={`url(#${uid})`} />
-      <path className="line" d={line} stroke={col} />
-      {dot && <circle className="dot" cx={last[0]} cy={last[1]} r={4.2} fill="#fff" stroke={col} strokeWidth={2.5} />}
+      <path className="line" d={line} stroke={col} vectorEffect="non-scaling-stroke" />
+      {segments
+        .filter((s) => s.start === s.end)
+        .map((s) => (
+          <circle key={s.start} cx={s.start} cy={s.lastY} r={3} fill={col} />
+        ))}
+      {dot && (
+        <circle
+          className="dot"
+          cx={last.end}
+          cy={last.lastY}
+          r={4.2}
+          fill="var(--paper)"
+          stroke={col}
+          strokeWidth={2.5}
+        />
+      )}
     </svg>
   );
 }

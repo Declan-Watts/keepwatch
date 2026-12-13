@@ -1,283 +1,248 @@
-import type { LogLevel, LogLine } from '@keepwatch/shared';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { demoLab } from '@keepwatch/fixtures';
+import type { LogLevel, LogsQuery } from '@keepwatch/shared';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { networkApiClient } from '../api/networkClient';
 import { useHosts, useLogs } from '../api/queries';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { LogList } from '../components/logs/LogList';
+import { allLevels, logTimeline, mergeLogPages, toggleLevel } from '../components/logs/timeline';
 import { Shell } from '../components/Shell';
-import { hostDisplayName, type IconName } from '../lib/format';
+import { useAppContext } from '../context/AppContext';
+import { formatDuration, formatInterval, hostDisplayName } from '../lib/format';
 import { countLogLevels, filterLogLines, minLevelParam } from '../lib/network';
 
-const LEVELS: Array<{ key: LogLevel; label: string; tone: 'sky' | 'warn' | 'crit'; icon: IconName }> = [
-  { key: 'info', label: 'Info', tone: 'sky', icon: 'check' },
-  { key: 'warn', label: 'Warn', tone: 'warn', icon: 'alert' },
-  { key: 'error', label: 'Error', tone: 'crit', icon: 'x' },
-];
+const levelLabels = { info: 'Info', warn: 'Warn', error: 'Error' } as const;
+const keys = Object.keys(levelLabels) as LogLevel[];
+
+function Histogram({
+  timeline,
+  interval,
+  onSelect,
+}: {
+  timeline: ReturnType<typeof logTimeline>;
+  interval: number | null;
+  onSelect: (interval: number | null) => void;
+}) {
+  const { bars, peak } = timeline;
+  const ticks = [...new Set([0, 0.25, 0.5, 0.75].map((n) => Math.floor(bars.length * n)))];
+  const [index, setIndex] = useState(0);
+  return (
+    <>
+      <div className="olog-bars">
+        {bars.map((bar, i) => {
+          const label = `${bar.label} – ${bar.until} · ${bar.info} info, ${bar.warn} warn, ${bar.error} error`;
+          return (
+            <button
+              key={bar.time}
+              type="button"
+              title={label}
+              aria-label={label}
+              aria-pressed={interval === i}
+              tabIndex={i === Math.min(index, bars.length - 1) ? 0 : -1}
+              onClick={() => onSelect(i === interval ? null : i)}
+              onFocus={() => setIndex(i)}
+              onKeyDown={(e) => {
+                const target =
+                  e.key === 'ArrowLeft'
+                    ? i - 1
+                    : e.key === 'ArrowRight'
+                      ? i + 1
+                      : e.key === 'Home'
+                        ? 0
+                        : e.key === 'End'
+                          ? bars.length - 1
+                          : null;
+                if (e.key === 'Escape') onSelect(null);
+                if (target == null) return;
+                e.preventDefault();
+                e.currentTarget.parentElement?.querySelectorAll('button').item(target)?.focus();
+              }}
+            >
+              {keys.map(
+                (key) =>
+                  bar[key] > 0 && <i key={key} data-level={key} style={{ height: `${(bar[key] * 85) / peak}%` }} />,
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <div className="olog-ticks">
+        {ticks.map((i) => (
+          <small key={bars[i]?.time}>{bars[i]?.label}</small>
+        ))}
+        <small>Now</small>
+      </div>
+    </>
+  );
+}
 
 export function LogsPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [rawQuery, setRawQuery] = useState(() => searchParams.get('q') ?? '');
-  const [debouncedQuery, setDebouncedQuery] = useState(rawQuery);
-  const [selectedHost, setSelectedHost] = useState(() => searchParams.get('host') ?? '');
-  const [levels, setLevels] = useState<Record<LogLevel, boolean>>({
-    info: true,
-    warn: true,
-    error: true,
-  });
-  const [pagedState, setPagedState] = useState<{
-    key: string;
-    lines: LogLine[];
-    more: boolean | null;
-  }>({ key: '', lines: [], more: null });
-  const [loadingMore, setLoadingMore] = useState(false);
-
-  useEffect(() => {
-    const t = window.setTimeout(() => setDebouncedQuery(rawQuery), 220);
-    return () => window.clearTimeout(t);
-  }, [rawQuery]);
-
+  const { mode, demoSet } = useAppContext();
+  const [params, setParams] = useSearchParams();
+  const query = params.get('q') ?? '';
+  const selectedHost = params.get('host') ?? '';
+  const [debounced, setDebounced] = useState(query);
+  const [levels, setLevels] = useState(allLevels);
+  const [interval, setIntervalIndex] = useState<number | null>(null);
   const { data: hosts = [] } = useHosts();
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(query), 200);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
-  const serverQuery = useMemo(
-    () => ({
-      q: debouncedQuery.trim() || undefined,
-      host: selectedHost || undefined,
-      level: minLevelParam(levels),
-      limit: 200,
-    }),
-    [debouncedQuery, selectedHost, levels],
-  );
-
-  const filterKey = JSON.stringify(serverQuery);
-  const extraLines = pagedState.key === filterKey ? pagedState.lines : [];
-  const hasMoreOverride = pagedState.key === filterKey ? pagedState.more : null;
-
-  // Also fetch unfiltered counts for level badges when a text/host filter isn't hiding them
-  const { data: logsRes, isLoading } = useLogs(serverQuery);
-
-  const updateHost = useCallback(
-    (nextHost: string) => {
-      setSelectedHost(nextHost);
-      const nextParams = new URLSearchParams(searchParams);
-      if (nextHost) nextParams.set('host', nextHost);
-      else nextParams.delete('host');
-      setSearchParams(nextParams, { replace: true });
+  function update(key: 'q' | 'host', value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+    setIntervalIndex(null);
+  }
+  function clear() {
+    setParams({}, { replace: true });
+    setDebounced('');
+    setLevels(allLevels);
+    setIntervalIndex(null);
+  }
+  const alias = (host: string) => (mode === 'demo' && host === 'router' ? 'gateway' : host);
+  const host = alias(selectedHost);
+  const base: LogsQuery = { q: debounced.trim() || undefined, host: host || undefined, limit: 200 };
+  const minimum = minLevelParam(levels);
+  const request = { ...base, level: minimum };
+  // Narrow high-severity queries on the server so they also find older events.
+  // The API supports a minimum severity. The client handles exact combinations.
+  const broad = useLogs(base, { enabled: !!minimum });
+  const logs = useInfiniteQuery({
+    queryKey: ['logs', 'pages', mode, demoSet, request],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => networkApiClient.getLogs({ ...request, before: pageParam }),
+    getNextPageParam: (page, _pages, previous) => {
+      if (page.status !== 'ready' || !page.data.more) return;
+      const cursor = page.data.lines.at(-1)?.time;
+      return cursor && cursor !== previous ? cursor : undefined;
     },
-    [searchParams, setSearchParams],
+    staleTime: 10000,
+  });
+  const head = logs.data?.pages[0];
+  const view = head?.status === 'ready' ? head.data : null;
+  const merged = useMemo(
+    () => mergeLogPages(logs.data?.pages.map((p) => (p.status === 'ready' ? p.data.lines : [])) ?? []),
+    [logs.data],
   );
-
-  const toggleLevel = (lv: LogLevel) => {
-    setLevels((prev) => {
-      const next = { ...prev, [lv]: !prev[lv] };
-      // Keep at least one level selected so the view never goes blank by accident
-      if (!next.info && !next.warn && !next.error) {
-        return { info: true, warn: true, error: true };
-      }
-      return next;
-    });
-  };
-
-  const logsView = logsRes?.status === 'ready' ? logsRes.data : null;
-
-  const mergedLines = useMemo(() => {
-    if (!logsView) return [];
-    if (extraLines.length === 0) return logsView.lines;
-    const seen = new Set(logsView.lines.map((l) => l.id));
-    return [...logsView.lines, ...extraLines.filter((l) => !seen.has(l.id))];
-  }, [logsView, extraLines]);
-
-  const counts = useMemo(() => countLogLevels(mergedLines), [mergedLines]);
-
-  const visibleLines = useMemo(
-    () =>
-      filterLogLines(mergedLines, {
-        q: rawQuery,
-        levels,
-        host: selectedHost || undefined,
-      }),
-    [mergedLines, rawQuery, levels, selectedHost],
-  );
-
-  const hostOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const h of hosts) {
-      const key = h.id === 'router' ? 'gateway' : h.id;
-      map.set(key, hostDisplayName(h));
-    }
-    for (const l of mergedLines) {
-      if (!map.has(l.hostId)) map.set(l.hostId, l.hostId);
-    }
-    return [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  }, [hosts, mergedLines]);
-
-  const hasMore = hasMoreOverride ?? Boolean(logsView?.more);
-
-  const handleLoadMore = async () => {
-    if (loadingMore || mergedLines.length === 0) return;
-    const last = mergedLines[mergedLines.length - 1];
-    if (!last) return;
-    setLoadingMore(true);
-    try {
-      const nextRes = await networkApiClient.getLogs({
-        ...serverQuery,
-        before: last.time,
-      });
-      if (nextRes.status === 'ready') {
-        setPagedState((prev) => ({
-          key: filterKey,
-          lines: [...(prev.key === filterKey ? prev.lines : []), ...nextRes.data.lines],
-          more: nextRes.data.more,
-        }));
-      } else {
-        setPagedState((prev) => ({
-          key: filterKey,
-          lines: prev.key === filterKey ? prev.lines : [],
-          more: false,
-        }));
-      }
-    } finally {
-      setLoadingMore(false);
-    }
-  };
-
-  if (isLoading) {
-    return (
-      <Shell title="Logs">
-        <div className="tile empty">
-          <Hoot mood="thinking" size={56} />
-          <b>Loading logs…</b>
-        </div>
-      </Shell>
-    );
-  }
-
-  if (!logsView) {
-    return (
-      <Shell title="Logs">
-        <div className="soon-wrap">
-          <div className="tile soon-card">
-            <Hoot mood="sleepy" size={84} tone="light" />
-            <h2>Collecting logs</h2>
-            <p>Waiting for host log streams.</p>
-          </div>
-        </div>
-      </Shell>
-    );
-  }
-
-  const buckets = logsView.histogram.buckets;
-  const maxBucket = Math.max(1, ...buckets.map((b) => b.info + b.warn + b.error));
-  const histW = 1060;
-  const histH = 96;
-  const bw = buckets.length > 0 ? histW / buckets.length : histW;
-
+  const sample = Boolean(query.trim() || host);
+  const matches = filterLogLines(merged, { q: query, host, levels });
+  const overview = minimum && broad.data?.status === 'ready' ? mergeLogPages([broad.data.data.lines, merged]) : merged;
+  const counts = countLogLevels(overview);
+  const end = mode === 'demo' ? demoLab[demoSet].now.iso.slice(11, 19) : logs.dataUpdatedAt;
+  const timeline = view ? logTimeline(view.histogram, matches, end, sample, levels) : null;
+  const selected = interval != null ? timeline?.bars[interval] : undefined;
+  const options = new Map<string, string>();
+  for (const h of hosts) options.set(alias(h.id), hostDisplayName(h));
+  for (const l of overview) if (!options.has(l.hostId)) options.set(l.hostId, l.hostId);
+  if (host && !options.has(host)) options.set(host, host);
+  const all = levels.info && levels.warn && levels.error;
+  const seconds = (view?.histogram.stepSeconds ?? 0) * (timeline?.bars.length ?? 0);
   return (
     <Shell title="Logs">
-      {/* Toolbar: search pill, level chips, host filter, window */}
-      <div className="ltools">
-        <label className="search">
-          <Icon name="search" size={17} />
-          <input
-            type="search"
-            value={rawQuery}
-            onChange={(e) => setRawQuery(e.target.value)}
-            placeholder="Search"
-            aria-label="Search logs"
-          />
-          {rawQuery && (
-            <button type="button" className="lclear" onClick={() => setRawQuery('')} aria-label="Clear search">
-              <Icon name="x" size={14} />
-            </button>
-          )}
-        </label>
-
-        <div className="lchips">
-          {LEVELS.map((lv) => {
-            const on = levels[lv.key];
-            return (
-              <button
-                key={lv.key}
-                type="button"
-                className={`lchip t-${lv.tone}${on ? ' on' : ''}`}
-                onClick={() => toggleLevel(lv.key)}
-                aria-pressed={on}
-              >
-                <Icon name={lv.icon} size={13} />
-                {lv.label}
-                <i>{counts[lv.key]}</i>
-              </button>
-            );
-          })}
-
-          <label className={`lhost-select${selectedHost ? ' on' : ''}`}>
-            <Icon name="server" size={13} />
-            <select value={selectedHost} onChange={(e) => updateHost(e.target.value)} aria-label="Filter by host">
-              <option value="">All hosts</option>
-              {hostOptions.map(([id, name]) => (
+      <div className="orch-log">
+        <div className="log-tools">
+          <div className="kw-input">
+            <Icon name="search" size={17} />
+            <input
+              placeholder="Search logs or source"
+              type="search"
+              aria-label="Search logs"
+              value={query}
+              onChange={(e) => update('q', e.target.value)}
+            />
+          </div>
+          <select
+            className="kw-utility"
+            aria-label="Filter by host"
+            value={host}
+            onChange={(e) => update('host', e.target.value)}
+          >
+            <option value="">All hosts</option>
+            {[...options]
+              .sort((a, b) => a[1].localeCompare(b[1]))
+              .map(([id, label]) => (
                 <option key={id} value={id}>
-                  {name}
+                  {label}
                 </option>
               ))}
-            </select>
-          </label>
-
-          <span className="chip lwin">
-            <Icon name="clock" size={13} />
-            24 h
-          </span>
+          </select>
+          <button className="kw-utility" type="button" onClick={clear}>
+            <Icon name="x" size={14} />
+            Clear
+          </button>
         </div>
-      </div>
-
-      {/* Stacked histogram */}
-      {buckets.length > 0 && (
-        <div className="tile lhtile">
-          <svg
-            className="lhist"
-            width={histW}
-            height={histH}
-            viewBox={`0 0 ${histW} ${histH}`}
-            preserveAspectRatio="none"
-            role="img"
-            aria-label="Log volume over 24 hours"
-          >
-            {buckets.map((b, i) => {
-              const x = i * bw + 1.5;
-              const w = Math.max(2, bw - 3);
-              const sc = (v: number) => (v / maxBucket) * (histH - 4);
-              const inf = sc(b.info);
-              const wn = sc(b.warn);
-              const er = b.error > 0 ? Math.max(sc(b.error), 4) : 0;
-              return (
-                // biome-ignore lint/suspicious/noArrayIndexKey: sequential histogram time buckets
-                <g key={i}>
-                  <title>{`${b.info} info · ${b.warn} warn · ${b.error} error`}</title>
-                  <rect className="hi" x={x} y={histH - inf} width={w} height={inf} rx={3} />
-                  {b.warn > 0 && <rect className="hw" x={x} y={histH - inf - wn} width={w} height={wn} rx={2} />}
-                  {b.error > 0 && (
-                    <rect className="he" x={x} y={Math.max(0, histH - inf - wn - er)} width={w} height={er} rx={2} />
-                  )}
-                </g>
-              );
-            })}
-          </svg>
-          <div className="ticks">
-            <span>24 h ago</span>
-            <span>12:00</span>
-            <span>now</span>
+        {!view || !timeline ? (
+          <div className="tile empty">
+            <Hoot mood={logs.isLoading ? 'thinking' : 'sleepy'} size={56} />
+            <b>{logs.isLoading ? 'Loading logs…' : 'Collecting logs'}</b>
+            {!logs.isLoading && <small>Waiting for host log streams.</small>}
           </div>
-        </div>
-      )}
-
-      {/* Log rows */}
-      <LogList
-        lines={visibleLines}
-        more={hasMore}
-        loadingMore={loadingMore}
-        onLoadMore={() => void handleLoadMore()}
-        onFilterHost={(h) => updateHost(h)}
-      />
+        ) : (
+          <>
+            <section className="kw-panel">
+              <div className="kw-heading">
+                <h3>{seconds === 86400 ? '24 hours' : seconds ? formatDuration(seconds) : 'Events'}</h3>
+                <small>
+                  {selected
+                    ? `${selected.label} – ${selected.until}`
+                    : `${sample ? 'Sample' : 'All events'} · ${formatInterval(view.histogram.stepSeconds)}`}
+                </small>
+              </div>
+              <div className="olog-levels">
+                <button
+                  type="button"
+                  className={all ? 'btn primary' : 'btn soft'}
+                  aria-pressed={all}
+                  onClick={() => setLevels(allLevels)}
+                >
+                  All {overview.length}
+                </button>
+                {keys.map((key) => {
+                  const active = !all && levels[key];
+                  return (
+                    <button
+                      type="button"
+                      key={key}
+                      aria-pressed={active}
+                      className={active ? 'btn primary' : 'btn soft'}
+                      onClick={() => setLevels((prev) => toggleLevel(prev, key))}
+                    >
+                      {levelLabels[key]} {counts[key]}
+                    </button>
+                  );
+                })}
+                {selected && (
+                  <button className="btn soft" type="button" onClick={() => setIntervalIndex(null)}>
+                    <Icon name="x" size={14} />
+                    All hours
+                  </button>
+                )}
+              </div>
+              {timeline.bars.length > 0 && (
+                <Histogram timeline={timeline} interval={interval} onSelect={setIntervalIndex} />
+              )}
+            </section>
+            <LogList
+              lines={selected?.items ?? matches}
+              nearby={overview}
+              title={sample || selected || !all ? 'Matching events' : 'Sampled events'}
+              query={query}
+              onFilterHost={(id) => update('host', id)}
+              more={logs.hasNextPage}
+              loadingMore={logs.isFetchingNextPage}
+              onLoadMore={() => void logs.fetchNextPage()}
+              onReset={clear}
+            />
+          </>
+        )}
+      </div>
     </Shell>
   );
 }

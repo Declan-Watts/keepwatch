@@ -1,0 +1,845 @@
+@font-face {
+  font-family: "DM Sans";
+  src: url("/dm-sans.woff2") format("woff2");
+  font-display: swap;
+  font-weight: 100 1000;
+}
+:root {
+  --bg: #f3f5ef;
+  --paper: #fff;
+  --ink: #142f29;
+  --muted: #5d7069;
+  --line: #e2e9e2;
+  --soft: #f3f7f2;
+  --wash: #e1f0e6;
+  --green: #1d785d;
+  --accent: #125e4c;
+  --on: #fff;
+  --amber: #ce8421;
+  --warn: #94580a;
+  --bad: #b73e39;
+  --blue: #426fa9;
+  --violet: #76559e;
+  --grove: #e7f0d5;
+  --sun: #ffda89;
+  --far: #b5d5aa;
+  --middle: #78b598;
+  --near: #367d64;
+  --gap: 16px;
+  --pad: 21px;
+  --radius: 20px;
+  --shadow: 0 1px 2px #12332205, 0 5px 14px #12332203;
+  --pearl: var(--bg);
+  --tile: var(--paper);
+  --ink2: var(--muted);
+  --mute: var(--muted);
+  --faint: color-mix(in srgb, var(--ink) 48%, var(--paper));
+  --track: var(--line);
+  --sage: var(--green);
+  --sage-l: var(--wash);
+  --amber-l: color-mix(in srgb, var(--amber) 12%, var(--paper));
+  --brick: var(--bad);
+  --brick-l: color-mix(in srgb, var(--bad) 12%, var(--paper));
+  --sky: var(--blue);
+  --sky-l: color-mix(in srgb, var(--blue) 10%, var(--paper));
+  --violet-l: color-mix(in srgb, var(--violet) 11%, var(--paper));
+  --sh: var(--shadow);
+  --sh-up: 0 4px 12px #163d2e0c;
+  --r: var(--radius);
+  --rail-w: clamp(210px, 15vw, 260px);
+  --gutter: clamp(24px, 2.6vw, 54px);
+}
+:root.dark {
+  color-scheme: dark;
+  --bg: #101e1b;
+  --paper: #1a2b27;
+  --ink: #eff6ef;
+  --muted: #afc1b8;
+  --line: #30443d;
+  --soft: #223730;
+  --wash: #274c40;
+  --green: #73cba4;
+  --accent: #87dbb5;
+  --on: #0b3125;
+  --amber: #f4b657;
+  --warn: #f7c071;
+  --bad: #ff9384;
+  --blue: #91b9f0;
+  --violet: #c8a7ed;
+  --grove: #233f3f;
+  --sun: #ffe6a9;
+  --far: #3c6457;
+  --middle: #34715e;
+  --near: #235242;
+  --shadow: none;
+}
+.gl.orchard {
+  background: var(--bg);
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  overflow: clip;
+}
+.orchard :is(h1, h2, h3) {
+  font-weight: 720;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+.orchard :is(button, a, input, select, textarea):focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 1px;
+}
+.orchard button {
+  touch-action: manipulation;
+}
+.orchard button:where(:disabled) {
+  cursor: default;
+}
+.orchard button:where(:not(:disabled):active) {
+  transform: scale(0.985);
+}
+.orchard .tile,
+.kw-panel {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.kw-panel {
+  padding: var(--pad);
+  min-width: 0;
+}
+.kw-panel h2,
+.kw-panel h3 {
+  font-size: clamp(18px, 1.28vw, 23px);
+}
+.kw-heading,
+.kw-inline,
+.kw-meta,
+.kw-brand,
+.kw-nav,
+.kw-bar,
+.kw-utility,
+.kw-lab,
+.kw-title,
+.kw-result,
+.kw-input,
+.kw-text,
+.kw-mode {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.kw-heading,
+.kw-meta {
+  justify-content: space-between;
+}
+.kw-heading {
+  margin-bottom: 15px;
+  min-height: 26px;
+}
+.kw-heading > :first-child {
+  margin: 0;
+}
+.kw-text {
+  color: var(--accent);
+  font-weight: 660;
+  font-size: 13px;
+  gap: 4px;
+  min-height: 32px;
+}
+.kw-text:hover {
+  text-decoration: underline;
+}
+.kw-rail {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--rail-w);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  padding: 16px 14px;
+  gap: 3px;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  z-index: 10;
+}
+.kw-brand {
+  padding: 0 10px;
+  min-height: 56px;
+  margin-bottom: 15px;
+  letter-spacing: -0.055em;
+  font-size: 22px;
+  font-weight: 770;
+}
+.kw-rail > :where(div) > small {
+  display: block;
+  margin: 14px 13px 8px;
+  text-transform: uppercase;
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  font-size: 11px;
+  color: var(--muted);
+}
+.kw-nav {
+  width: 100%;
+  border-radius: 12px;
+  min-height: 44px;
+  padding: 0 13px;
+  color: var(--ink);
+  font-weight: 540;
+}
+.kw-nav > span {
+  flex: 1;
+}
+.kw-nav:hover,
+.kw-lab:where(:hover),
+.kw-result:where(:hover),
+.kw-result:where([data-active="true"]) {
+  background: var(--soft);
+}
+.kw-nav[aria-current] {
+  color: var(--accent);
+  background: var(--wash);
+  font-weight: 680;
+}
+.kw-count {
+  font-size: 12px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 7px;
+  border-radius: 8px;
+  color: var(--warn);
+  background: var(--amber-l);
+  font-weight: 680;
+}
+.kw-lab {
+  width: 100%;
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding: 10px;
+  line-height: 1.55;
+  font-weight: 680;
+  min-height: 58px;
+}
+.kw-lab > span {
+  flex: 1;
+}
+.kw-lab small,
+.kw-result small,
+.kw-muted {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.kw-workspace {
+  margin-left: var(--rail-w);
+}
+.kw-bar,
+.kw-tabs,
+.orchard .gl-main {
+  max-width: 1920px;
+  width: 100%;
+  padding-inline: var(--gutter);
+  margin-inline: auto;
+}
+.kw-bar {
+  min-height: 87px;
+  padding-block: 18px 13px;
+  gap: 10px;
+}
+.kw-title {
+  flex: 1;
+}
+.kw-title h1 {
+  margin: 0;
+  font-size: clamp(32px, 2.45vw, 44px);
+  letter-spacing: -0.05em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kw-utility,
+.kw-mode,
+.kw-input {
+  flex-shrink: 0;
+  background: var(--paper);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  min-height: 44px;
+}
+.kw-utility {
+  justify-content: center;
+  min-width: 44px;
+  padding: 0 11px;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 620;
+}
+.kw-utility:hover,
+.kw-more .kw-nav:where(:hover) {
+  background: var(--wash);
+}
+.kw-utility.kw-search {
+  width: clamp(210px, 18vw, 340px);
+  font-weight: 500;
+  color: var(--muted);
+}
+.kw-search kbd {
+  margin-left: auto;
+  border-radius: 5px;
+  background: var(--soft);
+  padding: 1px 7px;
+  font: inherit;
+}
+.kw-utility.kw-demo {
+  color: var(--accent);
+  background: var(--wash);
+  border-color: transparent;
+}
+.kw-utility.kw-demo:hover {
+  border-color: var(--accent);
+}
+.kw-demo-banner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-left: var(--rail-w);
+  padding-inline: var(--gutter) max(0px, var(--gutter) - 14px);
+  background: #144c40;
+  color: #fff;
+  font-size: 13px;
+}
+.kw-demo-banner :is(.kw-demo-label, a, button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+.kw-demo-label svg {
+  color: var(--sun);
+}
+.kw-demo-info {
+  color: #d4eade;
+}
+.kw-demo-banner a {
+  margin-left: auto;
+  min-height: 44px;
+}
+.kw-demo-banner a:hover {
+  text-decoration: underline;
+}
+.kw-demo-banner button {
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+.kw-demo-banner button:where(:hover) {
+  background: #ffffff18;
+}
+.kw-demo-banner :is(a, button):focus-visible {
+  outline: 2px solid var(--sun);
+  outline-offset: -3px;
+}
+@media (max-width: 900px) {
+  .kw-demo-banner {
+    gap: 6px;
+  }
+  .kw-demo-info {
+    display: none;
+  }
+}
+.kw-utility.kw-assistant {
+  padding-inline: 9px 14px;
+}
+.kw-mobile-logo,
+.kw-dock {
+  display: none;
+}
+.kw-tabs {
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.orchard .gl-main {
+  padding-top: 0;
+  padding-bottom: 44px;
+}
+.orchard .seg:not(circle),
+.kw-mode {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 12px;
+  padding: 0;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:where(.orchard) .seg button,
+.kw-mode button {
+  flex: none;
+  min-height: 44px;
+  font-weight: 600;
+  font-size: 13.5px;
+  padding: 8px 15px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.orchard .kw-mode {
+  display: inline-flex;
+  min-height: 42px;
+  padding: 3px;
+  background: var(--paper);
+  max-width: 100%;
+}
+.kw-mode button {
+  min-height: 36px;
+}
+:where(.orchard) .seg button:hover,
+.kw-mode button:hover {
+  background: var(--wash);
+}
+.orchard .seg button.on,
+.kw-mode button[aria-pressed="true"],
+.orchard .btn.primary {
+  background: var(--accent);
+  color: var(--on);
+  box-shadow: none;
+}
+
+.orchard .btn {
+  min-height: 44px;
+  font-size: 13.5px;
+  line-height: 1.25;
+  text-align: center;
+  font-weight: 660;
+  padding: 10px 16px;
+  border-radius: 12px;
+}
+.orchard .btn.primary:hover {
+  background: color-mix(in srgb, var(--accent), var(--ink) 15%);
+}
+.orchard .btn.soft,
+.orchard .xbtn,
+.kw-more .kw-nav {
+  background: var(--soft);
+  color: var(--accent);
+}
+.orchard .sheet {
+  background: var(--paper);
+  color: var(--ink);
+  width: min(510px, calc(100vw - 28px));
+  border-radius: 20px;
+  animation-duration: 0.26s;
+  overscroll-behavior: contain;
+  outline: 0;
+}
+.orchard .scrim {
+  background: rgba(8, 30, 26, 0.32);
+  backdrop-filter: none;
+}
+.orchard .sheet > * {
+  flex-shrink: 0;
+}
+.orchard .sheet .shead h2 {
+  font-size: 23px;
+}
+.kw-more {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.kw-input {
+  padding: 0 13px;
+}
+.kw-input input {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  background: none;
+  outline: 0;
+  min-height: 42px;
+}
+.kw-input:focus-within {
+  border-color: var(--accent);
+}
+.kw-result {
+  width: 100%;
+  border-radius: 10px;
+  padding: 10px;
+  min-height: 44px;
+  font-weight: 650;
+}
+.kw-result > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.kw-finder .kw-input {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  box-shadow: 0 -24px 0 var(--paper);
+}
+.kw-finder h3 {
+  margin-bottom: 6px;
+  color: var(--muted);
+}
+.orchard .trend .line {
+  stroke-width: 1.8;
+}
+.orchard .trend .base {
+  stroke: var(--line);
+}
+.orchard .t-off,
+.orchard .t-null {
+  --tl: var(--soft);
+  --tc: var(--muted);
+}
+.orchard .chip,
+.orchard .segn {
+  border-radius: 8px;
+}
+.orchard .t-warn {
+  --tc: var(--warn);
+}
+@media (min-width: 820px) and (max-width: 1199px) {
+  :root {
+    --rail-w: 76px;
+    --gutter: 20px;
+    --pad: 17px;
+  }
+  .kw-rail {
+    padding-inline: 10px;
+  }
+  .kw-rail span:not([aria-hidden]),
+  .kw-rail > :where(div) > small,
+  .kw-rail .kw-count,
+  .kw-lab > svg:last-child {
+    display: none;
+  }
+  .kw-rail button {
+    padding-inline: 0;
+    justify-content: center;
+  }
+  .kw-brand {
+    margin-bottom: 2px;
+  }
+}
+@media (min-width: 820px) and (max-width: 1050px) {
+  .kw-bar:has(.kw-demo) .kw-search {
+    width: 44px;
+  }
+  .kw-bar:has(.kw-demo) .kw-search :is(span, kbd) {
+    display: none;
+  }
+}
+@media (max-width: 819px) {
+  :root {
+    --rail-w: 0px;
+    --gutter: 14px;
+    --gap: 12px;
+    --pad: 16px;
+    --radius: 17px;
+  }
+  .kw-rail,
+  .kw-utility.kw-theme,
+  .kw-utility.kw-assistant,
+  .kw-utility.kw-demo,
+  .kw-search span,
+  .kw-search kbd,
+  .kw-title > .chip,
+  .kw-title > .sg {
+    display: none;
+  }
+  .kw-mobile-logo {
+    display: block;
+  }
+  .kw-utility.kw-search {
+    width: 44px;
+  }
+  .kw-title h1 {
+    font-size: 24px;
+  }
+  .kw-bar {
+    min-height: 73px;
+    gap: 7px;
+    padding-block: 12px;
+  }
+  .kw-workspace {
+    padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  }
+  .kw-dock {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 20;
+    background: var(--paper);
+    border-top: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px));
+  }
+  .kw-dock .kw-nav {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    font-size: 11.5px;
+    min-height: 54px;
+    padding: 5px 0;
+    position: relative;
+  }
+  .kw-dock .kw-count {
+    display: none;
+  }
+  .kw-dock .kw-nav > span {
+    flex: 0;
+  }
+  .kw-tabs {
+    margin-bottom: 12px;
+  }
+  .kw-tabs .seg {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  :where(.orchard) .seg button,
+  .kw-mode button {
+    padding-inline: 11px;
+    font-size: 13px;
+  }
+  .kw-input input {
+    font-size: 16px;
+  }
+  .kw-panel h2,
+  .kw-panel h3 {
+    font-size: 17px;
+  }
+}
+@media (max-width: 639px) {
+  .orchard .sheet {
+    width: 100%;
+    max-height: 96dvh;
+    border-radius: 22px 22px 0 0;
+  }
+  .orchard .sheet-handle {
+    background: var(--line);
+  }
+}
+@keyframes kw-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.rm) .kw-panel {
+    animation: kw-enter 0.22s ease-out;
+  }
+}
+.orchard .sti {
+  background: var(--tl);
+  color: var(--tc);
+}
+.kw-stack {
+  display: grid;
+  gap: var(--gap);
+  min-width: 0;
+  align-content: start;
+}
+.kw-facts {
+  margin: 0;
+}
+.kw-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.kw-facts > div:last-child {
+  border: 0;
+}
+.kw-facts dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.kw-facts dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.kw-facts dd :where(button) {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.kw-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--tl, var(--soft));
+  color: var(--tc, var(--muted));
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-weight: 620;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kw-note svg {
+  flex: none;
+}
+.kw-heading .kw-muted {
+  text-align: right;
+}
+.kw-split {
+  display: grid;
+  gap: var(--gap);
+  align-items: start;
+  grid-template-columns: minmax(0, 1.95fr) minmax(320px, 1fr);
+}
+@media (max-width: 1000px) {
+  .kw-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.kw-loading {
+  min-height: 90dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  color: var(--muted);
+}
+
+.orchard .shead .xbtn {
+  margin-left: auto;
+  flex: none;
+}
+.orchard .sheet .sg,
+.orchard .need .ng {
+  box-shadow: none;
+  color: var(--tc, var(--accent));
+  background: var(--tl, var(--wash));
+  border-radius: 12px;
+}
+.orchard .sheet .sg.ai {
+  color: var(--violet);
+  background: var(--violet-l);
+}
+.orchard .sheet .sg .ic,
+.orchard .need .ng .ic {
+  color: inherit;
+}
+.orchard .sheet .need {
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 9px 0;
+  min-height: 60px;
+}
+.orchard .sheet .need:hover {
+  background: var(--soft);
+}
+.orchard .sheet .needs {
+  gap: 0;
+  margin: 0;
+}
+.orchard .sheet .fgroup .sec {
+  margin: 4px 0;
+  font-size: 12px;
+}
+.orchard .allfind h3:not(.sec) {
+  font-size: 18px;
+}
+.orchard .sheet .sgfoot {
+  background: var(--paper);
+}
+.orchard .kw-list-row .kw-text {
+  flex: none;
+}
+.orchard .toast {
+  pointer-events: none;
+}
+.orchard .sheet .fchart {
+  background: var(--soft);
+}
+.orchard .sheet .kw-facts,
+.orchard .field input,
+.orchard .field select {
+  color: var(--ink);
+}
+.orchard .sheet .kw-list-row {
+  flex-shrink: 0;
+}
+.orchard .kw-input input:focus-visible {
+  outline: none;
+}
+.orchard .kw-input:focus-within {
+  box-shadow: 0 0 0 2px var(--blue);
+}
+
+.kw-list-tools,
+.kw-page-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kw-list-tools {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  justify-content: space-between;
+}
+.orchard .kw-list-tools .kw-input {
+  flex: 1 1 210px;
+  max-width: 395px;
+}
+.kw-page-controls {
+  flex: 1 1 auto;
+  font-variant-numeric: tabular-nums;
+}
+.kw-page-controls small {
+  color: var(--muted);
+  margin-right: auto;
+  white-space: nowrap;
+}
+.kw-list-tools .kw-input + .kw-page-controls {
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+.kw-list-tools .kw-page-controls button {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: var(--accent);
+  background: var(--paper);
+}
+.kw-list-tools .kw-page-controls button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.kw-list-tools .kw-page-controls button:enabled:hover {
+  background: var(--wash);
+}
+@media (max-width: 540px) {
+  .kw-list-tools .kw-page-controls button {
+    width: 42px;
+    height: 42px;
+  }
+  .kw-list-tools .kw-input + .kw-page-controls {
+    flex: 1 1 100%;
+  }
+}

@@ -1,4 +1,4 @@
-import type { NetworkView, TopologyNode } from '@keepwatch/shared';
+import type { NetworkView, PortForward, TopologyNode } from '@keepwatch/shared';
 
 /** Exposure "house" geometry. The demo lab keeps its hand-placed Glance layout; live labs get a grid that grows. */
 
@@ -102,4 +102,25 @@ export function houseLayout(network: NetworkView): HouseLayout {
 export function houseShellPath(height: number): string {
   const b = height - 32;
   return `M196 ${b} V196 Q196 183 208 177 L494 68 Q506 63 518 68 L804 177 Q816 183 816 196 V${b} Q816 ${b + 12} 804 ${b + 12} H208 Q196 ${b + 12} 196 ${b} Z`;
+}
+
+// Some routers report the same reverse proxy once per protocol. Fold
+// identical site directories only, leaving the rules and probes independent.
+export function siteDirectories(forwards: PortForward[]) {
+  const groups = new Map<string, { forward: PortForward; protocols: Set<string> }>();
+  for (const forward of forwards) {
+    if (!forward.vhosts?.length) continue;
+    const key = JSON.stringify([
+      forward.externalPort,
+      forward.targetHostId,
+      forward.targetIp,
+      forward.targetPort,
+      forward.vhosts.map((s) => JSON.stringify([s.host, s.upstream, s.login, !!s.publicOk])).sort(),
+    ]);
+    const group = groups.get(key) ?? { forward, protocols: new Set<string>() };
+    group.protocols.add(forward.protocol);
+    if (forward.protocol === 'tcp') group.forward = forward;
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }

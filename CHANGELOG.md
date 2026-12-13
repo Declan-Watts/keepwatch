@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Orchard interface with a lab briefing, app shortcuts, host comparisons, NAS drive bays, network traces,
+  backup history by night, a power schedule calendar and concurrent agent sessions.
+- Updated the browser demo, screenshots and Hoot artwork. Use **Simulate incident** to try the sample lab's
+  outage scenario.
 - Notifications to ntfy, Discord or a signed webhook, with quiet hours and a rate limit. Settings shows where they go
   and sends a test. Links point at the new `server.public_url`.
 - Power schedules: stop a guest at one time and start it at another on chosen days. Saving one is an approved plan;

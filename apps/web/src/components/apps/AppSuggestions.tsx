@@ -4,12 +4,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { apiClient } from '../../api/client';
 import { queryKeys } from '../../api/queries';
 import { useAppContext } from '../../context/AppContext';
-import { Hoot } from '../Hoot';
+
 import { Icon } from '../Icon';
 import { Sheet } from '../Sheet';
-import { filterSuggestions, groupSuggestions, placeOf } from './suggestionList';
-
-const CHIPS = 6;
+import { filterSuggestions, groupSuggestions } from './suggestionList';
 
 interface Props {
   suggestions: AppSuggestion[];
@@ -92,42 +90,10 @@ export function AppSuggestions({ suggestions, hostNames }: Props) {
 
   return (
     <>
-      <div className="tile anew">
-        <Hoot mood="curious" size={44} className="anew-hoot" />
-        <b className="anew-n">
-          {n} new {n === 1 ? 'app' : 'apps'} <span>found</span>
-        </b>
-        <span className="anew-chips">
-          {suggestions.slice(0, CHIPS).map((s) => (
-            <span key={s.id} className="anchip" title={s.why}>
-              <b>{s.name}</b>
-              <small>{placeOf(s, hostNames)}</small>
-            </span>
-          ))}
-        </span>
-        {n > CHIPS && <span className="anchip more">+{n - CHIPS}</span>}
-        <span className="anew-acts">
-          <button
-            type="button"
-            className={`btn soft sm anew-dismiss${confirmAll ? ' confirm' : ''}`}
-            disabled={busy}
-            onClick={() => {
-              if (!confirmAll) return setConfirmAll(true);
-              setConfirmAll(false);
-              void run(
-                suggestions.map((s) => s.id),
-                false,
-              );
-            }}
-          >
-            {confirmAll ? `Dismiss ${n}?` : 'Dismiss all'}
-          </button>
-          <button type="button" className="btn primary sm" onClick={() => setOpen(true)}>
-            Review
-          </button>
-        </span>
-      </div>
-
+      <button type="button" className="kw-utility" onClick={() => setOpen(true)} aria-label={`Review ${n} new apps`}>
+        <Icon name="spark" size={16} />
+        {n} found
+      </button>
       <Sheet open={open} onClose={() => setOpen(false)} ariaLabel="New apps" className="suggsheet">
         <header className="shead">
           <span className="sg">
@@ -142,6 +108,21 @@ export function AppSuggestions({ suggestions, hostNames }: Props) {
           </button>
         </header>
 
+        <button
+          type="button"
+          className="btn soft sm"
+          disabled={busy}
+          onClick={() => {
+            if (!confirmAll) return setConfirmAll(true);
+            setConfirmAll(false);
+            void run(
+              suggestions.map((s) => s.id),
+              false,
+            );
+          }}
+        >
+          {confirmAll ? `Dismiss ${n}?` : 'Dismiss all'}
+        </button>
         <label className="sgsearch">
           <Icon name="search" size={16} />
           <input

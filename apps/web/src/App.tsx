@@ -1,24 +1,26 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { ApiError, isForcedDemo } from './api/client';
 import { useSession } from './api/queries';
 import { DemoBanner } from './components/DemoBanner';
 import { Hoot } from './components/Hoot';
 import { AppProvider } from './context/AppContext';
-import { ActionsPage } from './pages/ActionsPage';
-import { AgentsPage } from './pages/AgentsPage';
-import { AppsPage } from './pages/AppsPage';
-import { AssistantPage } from './pages/AssistantPage';
-import { BackupsPage } from './pages/BackupsPage';
-import { HostDetailPage } from './pages/HostDetailPage';
-import { HostsPage } from './pages/HostsPage';
 import { LoginPage, LoginSurface } from './pages/LoginPage';
-import { LogsPage } from './pages/LogsPage';
-import { MonitorsPage } from './pages/MonitorsPage';
-import { NetworkPage } from './pages/NetworkPage';
 import { OverviewPage } from './pages/OverviewPage';
-import { ServicesPage } from './pages/ServicesPage';
-import { SettingsPage } from './pages/SettingsPage';
+
+const AgentsPage = lazy(() => import('./pages/AgentsPage').then((m) => ({ default: m.AgentsPage })));
+const ActionsPage = lazy(() => import('./pages/ActionsPage').then((m) => ({ default: m.ActionsPage })));
+const AppsPage = lazy(() => import('./pages/AppsPage').then((m) => ({ default: m.AppsPage })));
+const AssistantPage = lazy(() => import('./pages/AssistantPage').then((m) => ({ default: m.AssistantPage })));
+const BackupsPage = lazy(() => import('./pages/BackupsPage').then((m) => ({ default: m.BackupsPage })));
+const HostDetailPage = lazy(() => import('./pages/HostDetailPage').then((m) => ({ default: m.HostDetailPage })));
+const HostsPage = lazy(() => import('./pages/HostsPage').then((m) => ({ default: m.HostsPage })));
+const LogsPage = lazy(() => import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })));
+const MonitorsPage = lazy(() => import('./pages/MonitorsPage').then((m) => ({ default: m.MonitorsPage })));
+const NetworkPage = lazy(() => import('./pages/NetworkPage').then((m) => ({ default: m.NetworkPage })));
+const ServicesPage = lazy(() => import('./pages/ServicesPage').then((m) => ({ default: m.ServicesPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -34,7 +36,16 @@ function AuthGate() {
   if (data) {
     return (
       <AppProvider>
-        <Outlet />
+        <Suspense
+          fallback={
+            <div className="kw-loading" role="status">
+              <Hoot mood="thinking" size={64} />
+              Loading…
+            </div>
+          }
+        >
+          <Outlet />
+        </Suspense>
       </AppProvider>
     );
   }
