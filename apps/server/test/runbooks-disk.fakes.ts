@@ -85,6 +85,13 @@ export function fake(hosts: HostDetail[], services: ServiceSummary[] = []): Fake
         };
       },
     },
+    ssh: {
+      run: async () => {
+        throw new Error('these runbooks never use SSH');
+      },
+    },
+    sshTarget: () => undefined,
+    security: () => undefined,
     hosts: () => hosts,
     services: () => services,
     target: (hostId) => {

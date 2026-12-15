@@ -68,6 +68,24 @@ Nothing changes your lab without you.
 - **Least access.** The Proxmox token only needs action privileges if you turn actions on. See
   [collectors.md](collectors.md#actions).
 
+### SSH hosts
+
+Hosts without Proxmox (a plain Linux box running `keepwatch-agent`, a VPS) can run actions over SSH once you list them
+in `actions.ssh.hosts` ([configuration.md](configuration.md#actions)).
+
+- **Only listed hosts.** Nothing else can become an SSH target. A host is only reachable for the units it lists.
+- **Your ssh client, your keys.** Keepwatch runs `/usr/bin/ssh` with `BatchMode=yes`, `StrictHostKeyChecking=yes`,
+  a connect timeout, no password or keyboard-interactive login, and no agent, X11 or port forwarding. Add the host
+  key to `known_hosts` yourself first. Keepwatch never stores a key or password.
+- **Exact commands.** Each step is a fixed argv. Every argument is quoted, so nothing from a plan is read as shell
+  syntax, and every parameter is checked against a strict pattern and the host's config first. The plan shows the
+  command as it runs, including `sudo -n`.
+- **Bounded.** Each command runs under `timeout` on the host, and output is capped. If the connection drops while a
+  command may still be running, Keepwatch doesn't undo anything and keeps the host locked until the command must
+  have stopped.
+- **A dedicated user.** Use a `keepwatch` user with its own key and a sudoers file that allows only the exact
+  commands your runbooks need, rather than root or your own account.
+
 ## What Keepwatch never stores
 
 - **Secret values.** Config holds only file paths or `env:` names. Collectors read secrets when they connect and keep
