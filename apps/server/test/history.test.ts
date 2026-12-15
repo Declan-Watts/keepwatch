@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -529,5 +530,22 @@ test('limitSeries caps new series per host under a prefix; known ones keep recor
     ]);
   } finally {
     history.close();
+  }
+});
+
+test('collector state survives reopening the database and can be cleared', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'keepwatch-state-'));
+  try {
+    const first = new History(dir);
+    expect(first.collectorState('tplink:rejected')).toBeUndefined();
+    first.setCollectorState('tplink:rejected', 'marker');
+    first.close();
+    const reopened = new History(dir);
+    expect(reopened.collectorState('tplink:rejected')).toBe('marker');
+    reopened.setCollectorState('tplink:rejected', undefined);
+    expect(reopened.collectorState('tplink:rejected')).toBeUndefined();
+    reopened.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
