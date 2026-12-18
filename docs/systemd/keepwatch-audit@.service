@@ -1,0 +1,29 @@
+[Unit]
+Description=Keepwatch read-only hardening report (Lynis, Docker Bench)
+After=docker.service
+
+[Service]
+Type=exec
+# Lynis and Docker Bench need root to read system configuration. The filesystem stays read-only.
+User=root
+ExecStart=/usr/local/lib/keepwatch-audit/report
+StandardInput=socket
+StandardOutput=inherit
+StandardError=journal
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# Read-only auditing needs no mounts, module loading, raw I/O or network administration.
+CapabilityBoundingSet=~CAP_SYS_ADMIN CAP_SYS_MODULE CAP_SYS_BOOT CAP_SYS_TIME CAP_SYS_RAWIO CAP_NET_ADMIN CAP_MKNOD CAP_SYS_RESOURCE
+SystemCallFilter=~@mount @reboot @swap @module @raw-io @clock @cpu-emulation @obsolete
+SystemCallErrorNumber=EPERM
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+RuntimeMaxSec=50min

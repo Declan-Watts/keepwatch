@@ -6,8 +6,8 @@ export type Run = (argv: string[]) => Promise<{ code: number; stdout: string }>;
 
 const maxBuffer = 16 * 1024 * 1024;
 const path = '/usr/local/bin:/usr/bin:/bin';
-/** Both fetch fresh data: the Arch security tracker, and a private copy of the sync databases. */
-const slow: Record<string, number> = { 'arch-audit': 120, checkupdates: 300 };
+/** Command deadlines in seconds for checks that need longer than the default. */
+const slow: Record<string, number> = { 'arch-audit': 120, checkupdates: 300, nc: 3600, nuclei: 4800, nmap: 1200 };
 const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
 
 /** No shell locally. SSH accepts a single shell string, so quote every argument including the fixed Go template. */
@@ -79,7 +79,7 @@ export function runner(host: ScanHost, signal: AbortSignal): Run {
     signal.throwIfAborted();
     // A fixed `sh -c` script is named by its `$0`.
     const tool = (argv[0] === 'sh' ? argv[3] : argv[0]) ?? '';
-    const seconds = tool === 'nc' ? 3600 : tool.endsWith('trivy') ? 900 : (slow[tool] ?? 30);
+    const seconds = tool === 'nuclei' && argv[1] === '-ut' ? 120 : tool.endsWith('trivy') ? 900 : (slow[tool] ?? 30);
     const [file, ...args] = command(host.ssh, argv, seconds);
     if (!file) throw new Error('Missing command');
     const env = { HOME: home, PATH: `${path}:${home}/.local/bin`, LC_ALL: 'C', GOMAXPROCS: '2' };
