@@ -232,9 +232,19 @@ test('usage is validated: percentages, counts and list sizes', async () => {
   expect(bad({ memory: { used: -1, total: 10 } })).toBe(false);
   expect(bad({ load: [1, 2] })).toBe(false);
   expect(
-    bad({ filesystems: Array.from({ length: 33 }, () => ({ mount: '/', type: 'ext4', used: 1, total: 2 })) }),
+    bad({ filesystems: Array.from({ length: 33 }, (_, i) => ({ mount: `/d${i}`, type: 'ext4', used: 1, total: 2 })) }),
   ).toBe(false);
   expect(bad({ cpuPct: 12.5, load: [0, 0, 0] })).toBe(true);
+});
+
+test('file systems are validated: each mount once, and used never over total', async () => {
+  const report = await sample();
+  const ok = (filesystems: unknown) => agentReport.safeParse({ ...report, metrics: { filesystems } }).success;
+  const fs = (mount: string, used: number, total: number) => ({ mount, type: 'ext4', used, total });
+  // Two `/` entries would give a root disk and a pool both named `/` with different readings.
+  expect(ok([fs('/', 1, 10), fs('/', 5, 10)])).toBe(false);
+  expect(ok([fs('/', 11, 10)])).toBe(false);
+  expect(ok([fs('/', 10, 10), fs('/data', 0, 10)])).toBe(true);
 });
 
 /** A report from the agent with this `df` output for the invented mounts (/, /boot/efi, /srv/media library). */

@@ -179,6 +179,16 @@ test('measurements outside the server bounds are left out, the rest is kept', ()
     }),
   ).toEqual({ cpuPct: 40, uptimeSeconds: 10 });
   expect(boundMetrics({ cpus: 0 })).toBeUndefined();
+  // As the server requires: each mount once (the first wins), and never more used than total.
+  expect(
+    boundMetrics({
+      filesystems: [
+        { mount: '/', type: 'ext4', used: 1, total: 10 },
+        { mount: '/', type: 'xfs', used: 5, total: 10 },
+        { mount: '/data', type: 'xfs', used: 11, total: 10 },
+      ],
+    }),
+  ).toEqual({ filesystems: [{ mount: '/', type: 'ext4', used: 1, total: 10 }] });
 });
 
 test('a capped read stops at the limit and drops the incomplete last line', async () => {

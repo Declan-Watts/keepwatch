@@ -214,8 +214,14 @@ const maxLoad = 1_000_000;
 export function boundMetrics(m: HostMetrics): HostMetrics | undefined {
   const bytes = (u: { used: number; total: number } | undefined) =>
     u && byteCount(u.used) && byteCount(u.total) ? u : undefined;
+  const mounts = new Set<string>();
   const filesystems = m.filesystems
-    ?.filter((fs) => fs.mount.length <= 128 && fs.type.length <= 32 && bytes(fs))
+    ?.filter((fs) => {
+      if (fs.mount.length > 128 || fs.type.length > 32 || !bytes(fs) || fs.used > fs.total || mounts.has(fs.mount))
+        return false;
+      mounts.add(fs.mount);
+      return true;
+    })
     .slice(0, maxFilesystems);
   const bounded: HostMetrics = {
     cpuPct: m.cpuPct !== undefined && m.cpuPct >= 0 && m.cpuPct <= 100 ? m.cpuPct : undefined,

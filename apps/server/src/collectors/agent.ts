@@ -123,9 +123,15 @@ export const agentReport = z.object({
       memory: bytes.optional(),
       load: z.tuple([load, load, load]).optional(),
       uptimeSeconds: count.optional(),
+      /** Each mount once, and never more used than total. */
       filesystems: z
-        .array(z.object({ mount: text(128), type: text(32), used: count, total: count }))
+        .array(
+          z
+            .object({ mount: text(128), type: text(32), used: count, total: count })
+            .refine((fs) => fs.used <= fs.total, 'used is over total'),
+        )
         .max(32)
+        .refine((list) => new Set(list.map((fs) => fs.mount)).size === list.length, 'mount listed twice')
         .optional(),
     })
     .optional(),
