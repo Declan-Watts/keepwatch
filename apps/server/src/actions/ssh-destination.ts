@@ -34,7 +34,8 @@ export const runLocal: LocalRun = (binary, args, env) =>
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ code, stdout });
+      // A partial config can omit a proxy or a host key alias. Reject incomplete results.
+      resolve(stdout.length >= MAX_LOCAL_OUTPUT ? { code: null, stdout: '' } : { code, stdout });
     });
   });
 
@@ -55,6 +56,11 @@ export function parseResolved(text: string) {
   const port = Number(one('port'));
   const user = one('user');
   const alias = one('hostkeyalias');
+  // The connection uses a clean config. Never silently turn a proxied route into a direct connection.
+  for (const option of ['proxyjump', 'proxycommand']) {
+    if (found.get(option)?.some((value) => value.toLowerCase() !== 'none')) return;
+  }
+  if (found.has('hostkeyalias') && !alias) return;
   if (!hostname || !HOSTNAME.test(hostname) || !user || !USER.test(user)) return;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return;
   if (alias !== undefined && !HOSTNAME.test(alias)) return;
@@ -69,7 +75,11 @@ export const keyName = ({ hostname, port, alias }: { hostname: string; port: num
 export const fingerprints = (text: string) => [...new Set(text.match(FINGERPRINT) ?? [])].sort();
 
 export const sameDestination = (a: SshDestination, b: SshDestination) =>
-  a.hostname === b.hostname && a.port === b.port && a.user === b.user && a.keys.join(' ') === b.keys.join(' ');
+  a.hostname === b.hostname &&
+  a.port === b.port &&
+  a.user === b.user &&
+  a.alias === b.alias &&
+  a.keys.join(' ') === b.keys.join(' ');
 
 /** `user@host:port · SHA256:…` for the plan preview. */
 export const describeDestination = (d: SshDestination) =>
@@ -93,5 +103,5 @@ export async function resolveDestination(target: SshTarget, opts: ResolveOptions
   const known = await run(opts.keygen, ['-l', '-F', keyName(where), '-f', target.knownHostsFile], opts.env);
   const keys = known.code === 0 ? fingerprints(known.stdout) : [];
   if (!keys.length) throw new Error(NO_HOST_KEY);
-  return { hostname: where.hostname, port: where.port, user: where.user, keys };
+  return { ...where, keys };
 }

@@ -125,8 +125,8 @@ collectors:
 # actions:
 #   enabled: false
 #   plan_ttl: 30m
-#   # Plain Linux hosts without Proxmox, reached through your ssh config (docs/security.md#ssh-hosts). Only this
-#   # key is offered and only this known_hosts file is read; each plan binds to the address and host key it found.
+#   # Direct SSH connections to plain Linux hosts (docs/security.md#ssh-hosts). Aliases supply the destination.
+#   # Only this key is offered and only this known_hosts file is read.
 #   ssh:
 #     identity_file: ~/.ssh/keepwatch          # required once a host is listed (or per host)
 #     known_hosts_file: ~/.ssh/known_hosts      # the default

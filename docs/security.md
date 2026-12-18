@@ -77,10 +77,12 @@ in `actions.ssh.hosts` ([configuration.md](configuration.md#actions)).
   List each machine once, under one host id: locks are per host id.
 - **Your ssh client, one pinned key.** Keepwatch runs `/usr/bin/ssh` with `BatchMode=yes`, `StrictHostKeyChecking=yes`,
   a connect timeout, no password or keyboard-interactive login, no agent, X11 or port forwarding, and no shared
-  connections (`ControlMaster=no`, `ControlPath=none`). It offers only `actions.ssh.identity_file`
-  (`IdentitiesOnly=yes`) and reads only `actions.ssh.known_hosts_file` (`UpdateHostKeys=no`, no global file). Add the
-  host key there yourself first. Keepwatch never stores a key or password.
-- **A plan is bound to one machine.** Planning resolves the host with `ssh -G` (address, port, user) and reads its
+  connections (`ControlMaster=no`, `ControlPath=none`). After resolving the alias, Keepwatch connects with
+  `-F /dev/null` so user and system config cannot add identities or certificates. It offers only the configured
+  `identity_file` (`IdentitiesOnly=yes`) and reads only the configured `known_hosts_file` (`UpdateHostKeys=no`, no
+  global file). Add the host key there yourself first. Keepwatch never stores a key or password.
+- **A plan is bound to one machine.** Planning uses `ssh -G` for the address, port, user and optional `HostKeyAlias`.
+  It refuses `ProxyJump` and `ProxyCommand` so a direct connection cannot bypass a proxy. It reads the
   host key fingerprints from the known_hosts file; the plan shows them. Running or approving a plan, and every
   command, checks they are unchanged, and each command connects to exactly that address, port and user. An alias
   repointed to another machine after the plan, even one whose key you trust, makes the plan fail before anything

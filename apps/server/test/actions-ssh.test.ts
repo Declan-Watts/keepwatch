@@ -94,6 +94,8 @@ test('ssh argv: strict options, quoted argv, remote timeout', () => {
   const args = sshArgs(target, ['systemctl', '--no-pager', 'is-active', '--', 'x; rm -rf / $(id)'], 30);
   expect(args.slice(0, -2)).toEqual([
     '-T',
+    '-F',
+    '/dev/null',
     '-o',
     'BatchMode=yes',
     '-o',
@@ -120,9 +122,13 @@ test('ssh argv: strict options, quoted argv, remote timeout', () => {
     'ControlPersist=no',
     // Only the configured key, only the configured known_hosts, never written to.
     '-o',
+    'PreferredAuthentications=publickey',
+    '-o',
     'IdentitiesOnly=yes',
     '-o',
     'IdentityFile=/srv/kw/id_ed25519',
+    '-o',
+    'CertificateFile=none',
     '-o',
     'UserKnownHostsFile=/srv/kw/known_hosts',
     '-o',

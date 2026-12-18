@@ -113,6 +113,8 @@ export interface SshDestination {
   hostname: string;
   port: number;
   user: string;
+  /** HostKeyAlias, when the alias resolves to a different name for known_hosts lookups. */
+  alias?: string;
   /** `SHA256:…` fingerprints, sorted. Never empty: a host without a known key is refused. */
   keys: string[];
 }

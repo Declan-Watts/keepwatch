@@ -12,7 +12,7 @@ import {
   resolveDestination,
   sameDestination,
 } from '../src/actions/ssh-destination';
-import { createSshExec, sshOptions } from '../src/actions/ssh-exec';
+import { createSshExec, sshArgs, sshOptions } from '../src/actions/ssh-exec';
 import type { HostExec, SshDestination, SshTarget } from '../src/actions/types';
 import { parseConfig } from '../src/config';
 import { DEST, SSH_FILES } from './runbooks-disk.fakes';
@@ -61,6 +61,9 @@ test('ssh -G output: hostname, port and user, each once and plain', () => {
     ['user k', 'hostname h', 'port 70000'],
     ['user k', 'hostname h', 'port 22x'],
     ['user k', 'hostname h', 'port 22', 'hostkeyalias a b'],
+    ['user k', 'hostname h', 'port 22', 'hostkeyalias a', 'hostkeyalias b'],
+    ['user k', 'hostname h', 'port 22', 'proxyjump relay'],
+    ['user k', 'hostname h', 'port 22', 'proxycommand /usr/bin/false'],
   ])
     expect(parseResolved(G(odd)), odd.join(' / ')).toBeUndefined();
 });
@@ -117,6 +120,49 @@ test('the real ssh and ssh-keygen: our options parse, and the pinned known_hosts
   );
 });
 
+test('OpenSSH resolves an alias but offers only the pinned identity when connecting', async () => {
+  if (!existsSync('/usr/bin/ssh') || !existsSync('/usr/bin/ssh-keygen')) return;
+  const config = join(dir, 'ssh_config');
+  const knownHostsFile = join(dir, 'pinned_hosts');
+  writeFileSync(knownHostsFile, `web1-key ${KEY_A}\n`);
+  writeFileSync(
+    config,
+    `Host web1-alias
+  HostName 192.0.2.10
+  User keepwatch
+  Port 2222
+  HostKeyAlias web1-key
+  IdentityFile /other/key
+  CertificateFile /other/cert.pub
+`,
+  );
+  const host = { ...target, knownHostsFile };
+  const bound = await resolveDestination(host, {
+    ssh: '/usr/bin/ssh',
+    keygen: '/usr/bin/ssh-keygen',
+    env: {},
+    options: ['-F', config, ...sshOptions(host)],
+  });
+  // Supply the fixture as the default config. -G prints the effective options without connecting.
+  const effective = (args: string[]) => {
+    const result = Bun.spawnSync(['/usr/bin/ssh', '-G', '-F', config, ...args], { stdin: 'ignore' });
+    expect(result.exitCode).toBe(0);
+    return result.stdout.toString().split('\n');
+  };
+  const identities = (lines: string[]) => lines.filter((line) => line.startsWith('identityfile '));
+  expect(identities(effective([...sshOptions(host), '--', host.ssh]))).toContain('identityfile /other/key');
+  const lines = effective(sshArgs({ ...host, bound }, ['true'], 10));
+  expect(identities(lines)).toEqual([`identityfile ${host.identityFile}`]);
+  expect(lines).not.toContain('certificatefile /other/cert.pub');
+  expect(lines).toContain('identitiesonly yes');
+  expect(lines).toContain('preferredauthentications publickey');
+  expect(lines).toContain('hostname 192.0.2.10');
+  expect(lines).toContain('user keepwatch');
+  expect(lines).toContain('port 2222');
+  expect(lines).toContain('hostkeyalias web1-key');
+  expect(lines).toContain(`userknownhostsfile ${knownHostsFile}`);
+});
+
 test('a command is refused before ssh starts when the host resolves elsewhere now', async () => {
   const marker = join(dir, 'ran');
   const ssh = join(dir, 'fake-ssh');
@@ -130,6 +176,7 @@ test('a command is refused before ssh starts when the host resolves elsewhere no
     { ...DEST, hostname: '192.0.2.66' },
     { ...DEST, port: 2222 },
     { ...DEST, user: 'root' },
+    { ...DEST, alias: 'other-key' },
     { ...DEST, keys: [`SHA256:${'B'.repeat(43)}`] },
     { ...DEST, keys: [...DEST.keys, `SHA256:${'B'.repeat(43)}`] },
   ]) {

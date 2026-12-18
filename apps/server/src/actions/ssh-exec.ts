@@ -69,8 +69,8 @@ export function sshTarget(config: SshActionsConfig, host: SshHostConfig, name: s
 }
 
 /**
- * The `-o` options every ssh call gets, resolving (`ssh -G`) included. Only the configured key is offered
- * (`IdentitiesOnly`), only the configured known_hosts file is read, and ssh never writes to it.
+ * Options shared by alias resolution and the connection. IdentityFile and CertificateFile are additive,
+ * even with IdentitiesOnly, so sshArgs also isolates the connection from ssh_config.
  */
 export function sshOptions(target: Pick<SshTarget, 'identityFile' | 'knownHostsFile'>) {
   for (const path of [target.identityFile, target.knownHostsFile]) {
@@ -90,8 +90,11 @@ export function sshOptions(target: Pick<SshTarget, 'identityFile' | 'knownHostsF
     'ControlMaster=no',
     'ControlPath=none',
     'ControlPersist=no',
+    'PreferredAuthentications=publickey',
     'IdentitiesOnly=yes',
     `IdentityFile=${target.identityFile}`,
+    // Suppress automatic loading of an adjacent -cert.pub file.
+    'CertificateFile=none',
     `UserKnownHostsFile=${target.knownHostsFile}`,
     'GlobalKnownHostsFile=/dev/null',
     'UpdateHostKeys=no',
@@ -114,6 +117,9 @@ export function sshArgs(target: SshTarget, argv: string[], seconds: number) {
   const command = quoteArgv(['timeout', '-k', '10', `${seconds}s`, ...argv]);
   return [
     '-T',
+    // Only ssh -G reads the user's aliases. Never re-read user or system config when authenticating.
+    '-F',
+    '/dev/null',
     ...sshOptions(target),
     '-o',
     `HostName=${bound.hostname}`,
@@ -121,6 +127,7 @@ export function sshArgs(target: SshTarget, argv: string[], seconds: number) {
     `Port=${bound.port}`,
     '-o',
     `User=${bound.user}`,
+    ...(bound.alias ? ['-o', `HostKeyAlias=${bound.alias}`] : []),
     '--',
     target.ssh,
     // Fixed text only. XDG_RUNTIME_DIR lets `systemctl --user` reach the SSH user's manager.
@@ -178,7 +185,7 @@ export function createSshExec(options: SshExecOptions = {}): HostExec {
       /** The remote `timeout` has ended the command by then, whatever happened to our connection. */
       const settled = () => sleep(options.settleMs ?? seconds * 1000 + graceMs);
       return new Promise((ok, reject) => {
-        // Its own process group (detached), so the deadline stops ssh and anything it started: a ProxyCommand, say.
+        // Its own process group (detached), so the deadline stops ssh and any children.
         const child = spawn(binary, args, { cwd: '/', env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
         const out = collector();
         const err = collector();

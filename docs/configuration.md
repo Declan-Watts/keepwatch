@@ -276,9 +276,10 @@ per series. Log lines take roughly 200 to 400 bytes each, so 50 000 lines is abo
 | `actions.ssh.known_hosts_file` | path | `~/.ssh/known_hosts` | The only known_hosts file ssh reads (the system-wide one is off), and never writes. |
 | `actions.ssh.hosts` | list | `[]` | Plain Linux hosts (no Proxmox) that actions may reach over SSH. Up to 64, below. |
 
-SSH hosts. Keepwatch uses the system `ssh` client, so an alias from `~/.ssh/config` works, but the key and the
-known_hosts file are the ones set above. It never holds a password or reads the key itself. Only a host listed here
-can be a target, and only for what it lists. See [security.md](security.md#ssh-hosts) for a least-privilege setup.
+Keepwatch uses `ssh -G` to resolve an alias from your SSH config. Only the hostname, user, port and optional
+`HostKeyAlias` carry over to the connection. Use a directly reachable host. Keepwatch refuses aliases that require
+`ProxyJump` or `ProxyCommand`. It uses the key and known_hosts file set above. See
+[security.md](security.md#ssh-hosts) for a least-privilege setup.
 
 Each plan binds to where the host resolves when it is made (`ssh -G`: address, port and user) and to the host key
 fingerprints the known_hosts file holds for it. The plan shows them. Running or approving it checks that nothing
