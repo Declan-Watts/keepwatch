@@ -12,7 +12,8 @@ import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import metadata from '../package.json';
-import { ActionError } from './actions/engine';
+import { ActionError, NO_OWNER } from './actions/engine';
+import { runbookIdSchema } from './actions/types';
 import {
   bearerName,
   credentialHash,
@@ -34,19 +35,7 @@ import type { Keepwatch } from './store/snapshot';
 const devOrigins = ['http://localhost:8763', 'http://127.0.0.1:8763', 'http://[::1]:8763'];
 const demoInput = z.object({ set: z.enum(['typical', 'incident']) });
 const planInput = z.object({
-  runbookId: z.enum([
-    'apply-pending',
-    'grow-disk',
-    'free-space',
-    'update-containers',
-    'restart-container',
-    'run-command',
-    'power-schedule',
-    'start-guest',
-    'stop-guest',
-    'snapshot',
-    'cloud-backup',
-  ]),
+  runbookId: runbookIdSchema,
   hostId: z.string().min(1).max(200),
   params: z
     .record(z.string(), z.union([z.string().max(2000), z.number(), z.array(z.string().max(200)).max(50)]))
@@ -295,7 +284,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
       : c.json({ error: 'Action failed' }, 500);
   // Live actions need an owner login: without one, any loopback client could change the lab.
   const ownerless = watch.config.mode === 'live' && !configured;
-  const noOwner = (c: Context) => c.json({ error: 'Set an owner password before using actions' }, 403);
+  const noOwner = (c: Context) => c.json({ error: NO_OWNER }, 403);
   api.get('/api/actions', (c) => {
     try {
       return c.json({ ...watch.actions.view(), schedules: watch.schedules.list() });
@@ -327,7 +316,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     const run = watch.actions.get(c.req.param('id'));
     return run ? c.json(run) : c.json(notFound, 404);
   });
-  for (const verb of ['rollback', 'cancel'] as const) {
+  for (const verb of ['rollback', 'cancel', 'release'] as const) {
     api.post(`/api/actions/runs/:id/${verb}`, async (c) => {
       if (ownerless) return noOwner(c);
       try {

@@ -6,6 +6,7 @@
  */
 import type { ActionPlan, HostDetail, PlanStep, Runbook } from '@keepwatch/shared';
 import { z } from 'zod';
+import { quoteArgv } from '../argv';
 import { rollbackTo, snapshotName } from '../proxmox-writer';
 import {
   type ActionContext,
@@ -49,7 +50,7 @@ export function vmTarget(ctx: DescribeCtx, hostId: string): GuestTarget {
 
 /** Human-readable argv for the plan preview (POSIX quoting, display only: we never run this string). Not redacted. */
 export function show(argv: string[]) {
-  return argv.map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`)).join(' ');
+  return quoteArgv(argv);
 }
 
 const lines = (text: string) => text.split('\n').filter((line) => line.trim() !== '');
@@ -102,7 +103,14 @@ export function planned(
     runbookId: runbook.id,
     hostId,
     params,
-    steps: steps.map(({ label, where, command }): PlanStep => ({ label, where, command })),
+    steps: steps.map(
+      ({ label, where, command, irreversible }): PlanStep => ({
+        label,
+        where,
+        command,
+        ...(irreversible ? { irreversible } : {}),
+      }),
+    ),
     risk: runbook.risk,
     snapshot: runbook.snapshot,
     ...extra,

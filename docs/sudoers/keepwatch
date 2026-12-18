@@ -1,0 +1,37 @@
+# /etc/sudoers.d/keepwatch: what Keepwatch's SSH runbooks may run as root on this host, and nothing else.
+#
+# Plain sudoers syntax, no regular expressions: works with upstream sudo (checked with 1.9.9 to 1.9.17) and with
+# sudo-rs (0.2.2 to 0.2.13), so on Debian 12 and 13 and Ubuntu 22.04, 24.04 and 26.04 alike. Restarting containers
+# needs the separate keepwatch-docker file, which needs upstream sudo 1.9.10 or later. See docs/security.md#ssh-hosts.
+#
+# Each line matches the exact command a plan shows, word for word. Keep only the lines for what you turned on, edit
+# the unit, user and container names, check paths with `command -v systemctl journalctl systemd-run`, then
+# install:
+#
+#   sudo visudo -cf keepwatch && sudo install -m 0440 -o root -g root keepwatch /etc/sudoers.d/keepwatch
+#
+# `sudo -l -U keepwatch` then lists what it may run, and `sudo -l <command>`, run as keepwatch, says whether one exact
+# command is allowed without running it.
+#
+# In sudoers arguments, `,` `:` `=` and `\` must be escaped with `\`. Read-only checks of system units
+# (`systemctl show`, `is-active`) run as the keepwatch user and need no line here. Every systemctl and journalctl line has `--no-pager`, so no pager (a shell escape as root)
+# ever starts.
+
+# Restart a service: one line per unit in `units`.
+keepwatch ALL=(root) NOPASSWD: /usr/bin/systemctl --no-pager restart -- nginx.service
+
+# Restart another user's service (`unit_user: alice`, `user_units`): show, restart and check, per unit. The second
+# `show` is the read-only check after a timeout or a lost connection.
+keepwatch ALL=(root) NOPASSWD: \
+  /usr/bin/systemctl --no-pager --machine\=alice@ --user show --property\=LoadState --value -- syncthing.service, \
+  /usr/bin/systemctl --no-pager --machine\=alice@ --user show --property\=ActiveState\,SubState\,Job -- syncthing.service, \
+  /usr/bin/systemctl --no-pager --machine\=alice@ --user restart -- syncthing.service, \
+  /usr/bin/systemctl --no-pager --machine\=alice@ --user is-active -- syncthing.service
+
+# Shrink the journal: read its size, and vacuum to one of the fixed sizes in a transient unit, so systemd can tell
+# when every process of it has exited. Checking that unit (`systemctl show`) needs no line here.
+keepwatch ALL=(root) NOPASSWD: /usr/bin/journalctl --no-pager --disk-usage, \
+  /usr/bin/systemd-run --unit\=keepwatch-journal-vacuum.service --collect --wait --quiet --property\=RuntimeMaxSec\=240 --property\=TimeoutStopSec\=30 -- journalctl --no-pager --vacuum-size\=100M, \
+  /usr/bin/systemd-run --unit\=keepwatch-journal-vacuum.service --collect --wait --quiet --property\=RuntimeMaxSec\=240 --property\=TimeoutStopSec\=30 -- journalctl --no-pager --vacuum-size\=250M, \
+  /usr/bin/systemd-run --unit\=keepwatch-journal-vacuum.service --collect --wait --quiet --property\=RuntimeMaxSec\=240 --property\=TimeoutStopSec\=30 -- journalctl --no-pager --vacuum-size\=500M, \
+  /usr/bin/systemd-run --unit\=keepwatch-journal-vacuum.service --collect --wait --quiet --property\=RuntimeMaxSec\=240 --property\=TimeoutStopSec\=30 -- journalctl --no-pager --vacuum-size\=1G
