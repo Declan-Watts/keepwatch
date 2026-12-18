@@ -34,7 +34,7 @@ import { powerScheduleRunbook } from '../actions/runbooks/power';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
 import { Assistant } from '../assistant';
 import { CloudBackup } from '../cloud';
-import { AgentInbox, agentCollector } from '../collectors/agent';
+import { AgentInbox, agentCollector, filesystemMetricPrefix, maxFilesystemSeries } from '../collectors/agent';
 import { agentsCollector } from '../collectors/agents';
 import { asusCollector } from '../collectors/asus';
 import { beszelCollector } from '../collectors/beszel';
@@ -60,7 +60,7 @@ import { PowerSchedules, parseDays } from '../schedules';
 import { SecurityChecks } from '../security';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
-import { mergeLiveHosts, uniqueHost } from './live-hosts';
+import { agentHistoryIds, agentsByHost, aliasesByHost, mergeLiveHosts, uniqueHost, withAgent } from './live-hosts';
 import { LogStore } from './logs';
 import { historyRanges, planRange } from './ranges';
 
@@ -86,6 +86,8 @@ type Snapshot = {
   findings: ApiRoutes['GET /api/findings'];
   collectors: CollectorStatus[];
   metricIds?: Map<string, string>;
+  /** Host id → the other ids paired with it (a Beszel system's for a Proxmox guest), for its agent history. */
+  aliases?: Map<string, string[]>;
 };
 
 const hasValues = (series: Series) => series.values.some((value) => value !== null);
@@ -94,17 +96,18 @@ const hostUp = (host: HostSummary) => host.status !== 'down' && host.status !== 
 const emptyBackup: BackupsView = { items: [], jobs: [], destinations: [] };
 
 /** How a host's metrics map to other history ids, as the last build found them. */
-type MetricLinks = Pick<Snapshot, 'metricIds'>;
+type MetricLinks = Pick<Snapshot, 'metricIds' | 'aliases'>;
 
 /**
  * The history ids a host's (or monitor's, or the lab's) metrics are read from, weakest first: where several hold a
- * reading for the same bucket, the last one wins. Beszel's readings win over the host's own. Every metric read goes
- * through here (the host and overview series, drift, `GET /api/metrics` and its tier choice), so a new source is added
- * in one place.
+ * reading for the same bucket, the last one wins. Beszel's readings win over the host's own, and keepwatch-agent's
+ * only fill gaps in both. The agent's ids come from the host id and its aliases, not from live reports, so stored
+ * agent history stays readable after a quiet agent's last report is pruned. Every metric read goes through here (the
+ * host and overview series, drift, `GET /api/metrics` and its tier choice), so a new source is added in one place.
  */
 function metricSources(id: string, links: MetricLinks): string[] {
   const beszel = links.metricIds?.get(id);
-  return beszel ? [id, beszel] : [id];
+  return [...agentHistoryIds(id, links.aliases?.get(id)), id, ...(beszel ? [beszel] : [])];
 }
 
 function monitorHost(check: Monitor, hosts: HostDetail[]) {
@@ -590,7 +593,8 @@ export class Keepwatch {
       for (const { kind, count } of part.network?.blocked ?? []) {
         allMetrics.push({ hostId: 'lab', metric: `blocked:${kind}`, ts: epoch(now), value: count });
       }
-      this.history.record(allMetrics, hourly ?? [], checkSamples ?? []);
+      const bounded = this.history.limitSeries(allMetrics, filesystemMetricPrefix, maxFilesystemSeries);
+      this.history.record(bounded, hourly ?? [], checkSamples ?? []);
       this.maintain(now, Boolean(hourly?.length));
       this.collection.set(status.id, merged);
     }
@@ -638,18 +642,19 @@ export class Keepwatch {
     const extraHosts = ['synology', 'asus'].flatMap((id) => collected(id)?.hosts ?? []);
     const known = [...merged.hosts, ...extraHosts.filter((h) => !merged.hosts.some((m) => m.id === h.id))];
     const canonicalHost = (hostId: string | undefined) => (hostId ? (guestIds.get(hostId) ?? hostId) : undefined);
-    // keepwatch-agent adds SMART disks to known hosts; a host only the agent reports joins as a device.
+    // keepwatch-agent adds SMART disks to known hosts and fills usage they lack (a guest without Beszel or the QEMU
+    // guest agent has no disk usage). A host only the agent reports joins as a device.
     const agentHosts = collected('agent')?.hosts ?? [];
-    const agentFor = new Map(agentHosts.map((h) => [canonicalHost(h.id), h]));
+    const agentFor = agentsByHost(agentHosts, (id) => guestIds.get(id) ?? id);
+    const knownIds = new Set(known.map((h) => h.id));
     const sources = [
       ...known.map((h) => {
         const agent = agentFor.get(h.id);
-        if (!agent) return h;
-        return { ...h, agentReport: agent.agentReport, disks: agent.disks?.length ? agent.disks : h.disks };
+        return agent ? withAgent(h, agent) : h;
       }),
-      ...agentHosts.filter((a) => !known.some((h) => h.id === canonicalHost(a.id))),
+      ...[...agentFor].flatMap(([hostId, agent]) => (knownIds.has(hostId) ? [] : [agent])),
     ];
-    return { hosts: sources, guestIds, metricIds, canonicalHost };
+    return { hosts: sources, guestIds, metricIds, aliases: aliasesByHost(guestIds), canonicalHost };
   }
 
   private build(now: Date): Snapshot {
@@ -691,8 +696,14 @@ export class Keepwatch {
 
     const at = epoch(now);
     const parts = [...this.collection.values()];
-    const { hosts: sources, guestIds, metricIds, canonicalHost } = this.labHosts((id) => this.collection.get(id));
-    const links: MetricLinks = { metricIds };
+    const {
+      hosts: sources,
+      guestIds,
+      metricIds,
+      aliases,
+      canonicalHost,
+    } = this.labHosts((id) => this.collection.get(id));
+    const links: MetricLinks = { metricIds, aliases };
     const services = parts
       .flatMap((part) => part.services ?? [])
       .map((service) => ({
@@ -855,6 +866,7 @@ export class Keepwatch {
       findings,
       collectors: [...this.statuses.values()],
       metricIds,
+      aliases,
     };
   }
 }

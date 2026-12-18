@@ -7,6 +7,7 @@ A small read-only agent for Linux hosts. It shows Keepwatch what Proxmox and Bes
 
 | Source | Command | What is sent |
 | --- | --- | --- |
+| Usage | reads `/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, `/proc/uptime`, `/proc/self/mounts`; `stat -c '%F %n' -- <mounts>`, `df -P -k -- <mounts>` | CPU % since the last report, memory, load, uptime, used and total bytes per local file system |
 | Containers | `docker ps --all --format <fixed template>` | id, name, image, state, published ports |
 | Listening sockets | `ss -Htulnp`, `ss -Htn state established` | protocol, port, process name, loopback only, peer addresses |
 | Host firewall | `nft -j list ruleset`, else `iptables-save -t filter` | rule summaries for input, forward and output, without comments |
@@ -20,7 +21,21 @@ JSON keys like `"secret": …`, `Bearer …`), plus any `Authorization` value in
 is taken from `/usr/bin`, `/usr/sbin`, `/bin` or `/sbin` (never `PATH`) and runs with a 10 s deadline (then SIGTERM,
 SIGKILL 2 s later), a 4 MB output cap and an environment of only `PATH`, `LANG` and `LC_ALL`. A report stays under the
 server's 256 KB cap; the oldest journal lines are dropped first. A missing tool or a failed command is listed under
-`skipped` with a short reason. The other sources are still sent.
+`skipped` with a short reason, and so is a tool that cannot be started or a source that fails. The other sources are
+still sent.
+
+Usage reads only the five `/proc` files listed, and stops after the first 1 MB of each. `stat` and `df` only get local
+disk file systems (ext4, xfs, btrfs, zfs, vfat and the like), so tmpfs, overlay, squashfs, network and pseudo file
+systems are never read. File bind mounts such as `/etc/hosts` are not file systems and are left out: `stat` tells them
+apart. Both run as commands under the deadline, so a stalled mount (a hung FUSE disk) can't stall the agent: that
+round's report goes out without file systems. Only one `stat` or `df` runs at a time: a child stuck in disk I/O can
+outlive SIGKILL, so until it has really exited, each report leaves file systems out and lists `metrics` under
+`skipped` (`file system probe still running`) instead of starting another. A full disk counts as 100% even when `df` shows negative space left. A
+value too large for the report is left out and the rest is sent. The first report samples CPU over one second.
+
+Usage is the whole host's, not a container's: `/proc` is not cgroup-aware, so in a container the agent still reports
+the host's CPU and memory, and only sees the file systems mounted into it. Install the agent natively on the host
+(below) rather than in a container.
 
 Run `keepwatch-agent --print` to see exactly what it would send. It prints one report and sends nothing.
 
@@ -107,8 +122,10 @@ Each host may send one report per half the server's `interval`, one at a time, a
 once. A report must be JSON, at most 256 KB, and fully sent within 10 s. Log lines more than 5 minutes ahead or
 older than 24 hours are dropped, their source is always `agent/<unit>`, and each host keeps at most its newest
 5 000 lines. Keepwatch keeps the latest report per host in memory (at most 256 hosts) and maps it to services
-(containers and listening daemons), host firewall rules, logs, SMART disks, and map edges from peers it already
-knows (any host Keepwatch shows). A host goes `unknown` after three missed intervals and is dropped after ten, or
+(containers and listening daemons), host firewall rules, logs, SMART disks, usage, and map edges from peers it
+already knows (any host Keepwatch shows). Usage only fills what another collector lacks: the root file system is the
+host's disk and the others show as pools. Its history is kept under its own id, so it never mixes with Proxmox or
+Beszel history for the same host. A host goes `unknown` after three missed intervals and is dropped after ten, or
 as soon as its token is revoked.
 
 ## Develop
@@ -118,4 +135,5 @@ bun test apps/agent
 bunx tsc -p apps/agent/tsconfig.json
 ```
 
-Tests use invented command output and a fake runner. They never read the real host's firewall, journal or disks.
+Tests use invented command output, invented `/proc` files and a fake runner. They never read the real host's firewall,
+journal, disks or `/proc`.

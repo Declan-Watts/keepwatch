@@ -9,10 +9,12 @@
 import { hostname } from 'node:os';
 import { collect } from './collect';
 import { type AgentConfig, loadConfig } from './config';
+import { linuxMetrics } from './metrics';
 import type { AgentReport } from './report';
 import { commandRunner } from './run';
 
 const run = commandRunner();
+const metrics = linuxMetrics(run);
 /** Never look further back than this for journal lines (e.g. after the server was unreachable). */
 const maxJournalLookback = 3600 * 1000;
 
@@ -29,13 +31,19 @@ export async function send(config: AgentConfig, report: AgentReport, fetcher: ty
 
 async function once(config: AgentConfig, since: Date) {
   const now = new Date();
+  // collect() isolates each source; this is a last guard so one bad round can't stop the loop.
   const report = await collect(run, {
     hostId: config.hostId,
     hostname: hostname().slice(0, 128),
     intervalSeconds: config.intervalSeconds,
     since,
     now,
-  });
+    metrics,
+  }).catch(() => undefined);
+  if (!report) {
+    console.error('keepwatch-agent: could not collect a report');
+    return;
+  }
   try {
     const status = await send(config, report);
     if (status >= 200 && status < 300) return now;
@@ -50,7 +58,7 @@ async function main(args: string[]) {
     const hostId = process.env.KEEPWATCH_HOST_ID ?? hostname();
     const now = new Date();
     const since = new Date(now.getTime() - 3600 * 1000);
-    console.log(JSON.stringify(await collect(run, { hostId, intervalSeconds: 60, since, now }), null, 2));
+    console.log(JSON.stringify(await collect(run, { hostId, intervalSeconds: 60, since, now, metrics }), null, 2));
     return;
   }
   const config = loadConfig();

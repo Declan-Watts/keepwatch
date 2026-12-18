@@ -2,7 +2,7 @@
  * keepwatch-agent reports (phase 2b). Agents push `POST /api/agent/report` with a per-host bearer token
  * (agent-tokens.ts). The server validates the report, keeps the latest one per host in memory, and the `agent`
  * collector maps them to a Collection: services (containers + listening sockets), host firewall rules, journal lines,
- * SMART disks and edges from known peers. Reports hold summaries only: no env, command lines or secret values.
+ * SMART disks, host usage (CPU, memory, disk, uptime) with its history, and edges from known peers. Reports hold summaries only: no env, command lines or secret values.
  */
 import type {
   Disk,
@@ -12,11 +12,16 @@ import type {
   PortBinding,
   ServiceSummary,
   Status,
+  StoragePool,
   TopologyEdge,
+  Usage,
 } from '@keepwatch/shared';
 import { z } from 'zod';
 import { agentHost, listAgentTokens } from '../agent-tokens';
 import { agentHostId } from '../auth';
+import { diskStatus, usagePct } from '../rules';
+import type { MetricSample } from '../store/db';
+import { hostMetrics } from './metrics';
 import type { Collection, Collector } from './types';
 
 export const maxReportBytes = 256 * 1024;
@@ -30,6 +35,8 @@ const port = z.number().int().min(1).max(65535);
 const protocol = z.enum(['tcp', 'udp']);
 const address = text(64);
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const bytes = z.object({ used: count, total: count });
+const load = z.number().nonnegative().max(1_000_000);
 
 export const agentReport = z.object({
   hostId: agentHostId,
@@ -108,9 +115,31 @@ export const agentReport = z.object({
     )
     .max(64)
     .optional(),
+  /** Host usage. Bytes for memory and file systems. */
+  metrics: z
+    .object({
+      cpuPct: z.number().min(0).max(100).optional(),
+      cpus: z.number().int().min(1).max(4096).optional(),
+      memory: bytes.optional(),
+      load: z.tuple([load, load, load]).optional(),
+      uptimeSeconds: count.optional(),
+      /** Each mount once, and never more used than total. */
+      filesystems: z
+        .array(
+          z
+            .object({ mount: text(128), type: text(32), used: count, total: count })
+            .refine((fs) => fs.used <= fs.total, 'used is over total'),
+        )
+        .max(32)
+        .refine((list) => new Set(list.map((fs) => fs.mount)).size === list.length, 'mount listed twice')
+        .optional(),
+    })
+    .optional(),
   /** Sources the agent could not read this round, with a short reason ("not installed", "permission denied"). */
   skipped: z
-    .array(z.object({ source: z.enum(['docker', 'sockets', 'firewall', 'journal', 'smart']), reason: text(120) }))
+    .array(
+      z.object({ source: z.enum(['docker', 'sockets', 'firewall', 'journal', 'smart', 'metrics']), reason: text(120) }),
+    )
     .max(10)
     .optional(),
 });
@@ -261,6 +290,23 @@ export async function handleAgentReport(
 /** Id prefix for everything one host's report produces; the host id is encoded so ids can't run into another host's. */
 const scope = (hostId: string) => `agent:${encodeURIComponent(hostId)}`;
 
+/**
+ * History id for an agent's usage metrics. Kept apart from the host's own id, so a host that Proxmox or Beszel also
+ * reports never mixes two sources in one series: theirs win, and the agent's only fill the gaps. `/` is outside the
+ * host id grammar (`agentHostId`) and no collector puts it in a host id, so this can never be a real host's id (an
+ * enrolled host may well be called `agent:web-01`).
+ */
+export const agentMetricId = (hostId: string) => `agent/${hostId}`;
+
+/**
+ * History for agent file systems is kept for at most this many mounts per host (a report carries up to 32). A host
+ * whose mount names churn (containers, removable media) would otherwise add a series per name for the whole retention.
+ * Past the cap, a new mount still shows live but gets no history until an old series ages out.
+ */
+export const maxFilesystemSeries = 64;
+/** The metric prefix of an agent file system's history (`poolPct:` + its pool id, `fs:<mount>`). */
+export const filesystemMetricPrefix = 'poolPct:fs:';
+
 const loopbackIp = (ip: string) => /^127\./.test(ip) || ip === '::1' || ip === 'localhost';
 
 const containerState: Record<string, ServiceSummary['state']> = {
@@ -370,6 +416,42 @@ function disk(d: NonNullable<AgentReport['disks']>[number]): Disk {
   };
 }
 
+/** The root file system is the host's disk; other local file systems become pools (they fill like disks). */
+function usage(report: AgentReport): Pick<HostDetail, 'cpuPct' | 'memory' | 'disk' | 'uptimeSeconds' | 'pools'> {
+  const m = report.metrics;
+  if (!m) return {};
+  const filesystems = (m.filesystems ?? []).filter((fs) => fs.total > 0);
+  const root = filesystems.find((fs) => fs.mount === '/');
+  const pools = filesystems
+    .filter((fs) => fs !== root)
+    .map(
+      (fs): StoragePool => ({
+        id: `fs:${fs.mount}`,
+        name: fs.mount,
+        type: fs.type,
+        usage: { used: fs.used, total: fs.total },
+        status: diskStatus(usagePct(fs)),
+      }),
+    );
+  const memory: Usage | undefined = m.memory && m.memory.total > 0 ? m.memory : undefined;
+  return {
+    cpuPct: m.cpuPct,
+    memory,
+    disk: root ? { used: root.used, total: root.total } : undefined,
+    uptimeSeconds: m.uptimeSeconds,
+    pools: pools.length ? pools : undefined,
+  };
+}
+
+/** Like Beszel: a disk over 90% marks the host. */
+function fullest(host: Pick<HostDetail, 'disk' | 'pools'>) {
+  const all = [{ name: 'Disk', usage: host.disk }, ...(host.pools ?? [])];
+  return all
+    .map(({ name, usage }) => ({ name, pct: usagePct(usage) }))
+    .filter((d): d is { name: string; pct: number } => d.pct !== undefined)
+    .sort((a, b) => b.pct - a.pct)[0];
+}
+
 const level = (priority: number): LogLine['level'] => (priority <= 3 ? 'error' : priority === 4 ? 'warn' : 'info');
 
 const logWindow = { pastMs: 24 * 3_600_000, futureMs: 5 * 60_000 };
@@ -390,16 +472,21 @@ export function mapAgentReports(
   const ids = new Set(knownHosts.map((h) => h.id));
   const hostFor = (address: string) => byIp.get(address) ?? (ids.has(address) ? address : undefined);
   const hosts: HostDetail[] = [];
+  const metrics: MetricSample[] = [];
   const edges: TopologyEdge[] = [];
   const stale: string[] = [];
   for (const { report, receivedAt } of entries) {
     const fresh = now - receivedAt <= report.intervalSeconds * 3000;
     if (!fresh) stale.push(report.hostId);
-    hosts.push({
+    const used = fresh ? usage(report) : {};
+    const full = fullest(used);
+    const host: HostDetail = {
       id: report.hostId,
       name: report.hostname ?? report.hostId,
       kind: 'device',
-      status: fresh ? 'ok' : 'unknown',
+      status: !fresh ? 'unknown' : full && full.pct > 90 ? diskStatus(full.pct) : 'ok',
+      reason: fresh && full && full.pct > 90 ? `${full.name} ${Math.round(full.pct)}%` : undefined,
+      ...used,
       agentReport: {
         receivedAt: new Date(receivedAt).toISOString(),
         intervalSeconds: report.intervalSeconds,
@@ -413,7 +500,14 @@ export function mapAgentReports(
         skipped: report.skipped?.map((s) => s.source) ?? [],
       },
       disks: report.disks?.map(disk),
-    });
+    };
+    hosts.push(host);
+    // Stamped with the report's arrival, so reading the same report twice records it once.
+    const at = Math.floor(receivedAt / 1000);
+    metrics.push(...hostMetrics({ ...host, id: agentMetricId(report.hostId) }, at));
+    const load1 = fresh ? report.metrics?.load?.[0] : undefined;
+    if (load1 !== undefined)
+      metrics.push({ hostId: agentMetricId(report.hostId), metric: 'load1', ts: at, value: load1 });
     for (const socket of report.listening ?? []) {
       if (socket.loopback) continue;
       for (const peer of new Set(socket.peers ?? [])) {
@@ -435,6 +529,7 @@ export function mapAgentReports(
     hosts,
     services: reports.flatMap(services),
     network: { firewall: reports.flatMap((report) => firewall(report, hostFor)), edges },
+    metrics,
     logs: logs.flatMap(({ hostId, line }) => {
       const time = Date.parse(line.time);
       if (!(time >= now - logWindow.pastMs && time <= now + logWindow.futureMs)) return [];

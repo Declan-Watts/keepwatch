@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collect } from '../../agent/src/collect';
-import { fakeRun, fullOutputs } from '../../agent/test/fakes';
-import { addAgentToken } from '../src/agent-tokens';
+import { fakeMetrics, fakeRun, fullOutputs } from '../../agent/test/fakes';
+import { addAgentToken, revokeAgentToken } from '../src/agent-tokens';
 import { createAgentApi, createApi } from '../src/api';
 import { newCredential, writePrivate } from '../src/auth';
 import { parseConfig } from '../src/config';
@@ -17,14 +17,17 @@ const passwordFile = join(dir, 'password.hash');
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const start = Date.parse('2026-10-15T11:00:00Z');
-const sample = (hostId: string) =>
-  collect(fakeRun(fullOutputs), {
+const sample = (hostId: string) => {
+  const run = fakeRun(fullOutputs);
+  return collect(run, {
     hostId,
     hostname: `${hostId}.example.test`,
     intervalSeconds: 30,
     since: new Date(start - 3600_000),
     now: new Date(start),
+    metrics: fakeMetrics(run),
   });
+};
 
 const report = (body: string, token?: string) => ({
   method: 'POST',
@@ -66,8 +69,9 @@ test('bearer per host, size cap and rate limit, without a session; a valid repor
     `),
     { memory: true },
   );
-  // Real time, so the collector (which reads the wall clock) sees a fresh report.
-  let clock = Date.now();
+  // Real time, so the collector (which reads the wall clock) sees a fresh report. A minute back, so the usage history
+  // the report records falls in a finished minute.
+  let clock = Date.now() - 60_000;
   const api = createApi(watch, undefined, () => clock);
   const body = JSON.stringify(await sample('web-01'));
   try {
@@ -122,12 +126,72 @@ test('bearer per host, size cap and rate limit, without a session; a valid repor
     // A host only the agent reports counts as up in the overview and in the recorded lab history alike.
     expect(watch.read().overview.hosts).toEqual({ up: 1, total: 1 });
     expect(watch.metrics('lab', 'hostsUp', MINUTE, 2).values).toContain(1);
+    // An agent-only host gets its usage and history from the agent.
+    expect(watch.host('web-01')).toMatchObject({ cpuPct: 40, uptimeSeconds: 123456 });
+    expect(watch.metrics('web-01', 'cpu', 60, 5).values).toContain(40);
     expect(
       watch
         .read()
         .services.filter(({ hostId }) => hostId === 'web-01')
         .map(({ name }) => name),
     ).toContain('tasks-web');
+  } finally {
+    await watch.close();
+  }
+});
+
+test('a host enrolled as agent:web-01 never shares history with the agent usage of web-01', async () => {
+  const file = join(dir, 'agent-tokens-ids.json');
+  const tokens = { 'web-01': addAgentToken(file, 'web-01'), 'agent:web-01': addAgentToken(file, 'agent:web-01') };
+  const watch = new Keepwatch(
+    parseConfig(`
+      mode: live
+      collectors:
+        checks: { enabled: false }
+        keepwatch_agent: { enabled: true, interval: 5s, tokens_file: ${file} }
+    `),
+    { memory: true },
+  );
+  const api = createApi(watch, undefined, () => Date.now() - 60_000);
+  try {
+    const plain = await sample('web-01');
+    const lookalike = { ...(await sample('agent:web-01')), metrics: { cpuPct: 7 } };
+    expect((await api.request(url, report(JSON.stringify(plain), tokens['web-01']))).status).toBe(204);
+    expect((await api.request(url, report(JSON.stringify(lookalike), tokens['agent:web-01']))).status).toBe(204);
+    const { promise: collected, resolve } = Promise.withResolvers<void>();
+    const unsubscribe = watch.subscribe((event) => {
+      if (event.type === 'collector' && event.status.id === 'agent' && event.status.lastRunAt) resolve();
+    });
+    try {
+      watch.start();
+      await Promise.race([collected, Bun.sleep(2500).then(() => Promise.reject(new Error('no collector run')))]);
+    } finally {
+      unsubscribe();
+    }
+    const cpu = (id: string) => watch.metrics(id, 'cpu', 60, 5).values.filter((value) => value !== null);
+    expect(cpu('web-01')).toEqual([40]);
+    expect(cpu('agent:web-01')).toEqual([7]);
+    // Range queries read the same history: an agent-only host's range is its agent/<id> series.
+    const range = (id: string) => watch.metricsRange(id, 'cpu', '24h');
+    expect(range('web-01').values.filter((value) => value !== null)).toEqual([40]);
+    expect(range('web-01')).toEqual(range('agent/web-01'));
+    expect(range('agent:web-01').values.filter((value) => value !== null)).toEqual([7]);
+    // web-01's agent goes away and its report is pruned: its stored history still reads under its host id.
+    revokeAgentToken(file, 'web-01');
+    const { promise: pruned, resolve: donePruning } = Promise.withResolvers<void>();
+    const stop = watch.subscribe((event) => {
+      if (event.type === 'collector' && event.status.id === 'agent') donePruning();
+    });
+    try {
+      // Run the agent collector now instead of waiting out its interval.
+      (watch as unknown as { scheduler: { runNow(id: string): boolean } }).scheduler.runNow('agent');
+      await Promise.race([pruned, Bun.sleep(2500).then(() => Promise.reject(new Error('no collector run')))]);
+    } finally {
+      stop();
+    }
+    expect(watch.read().hosts.map((h) => h.id)).not.toContain('web-01');
+    expect(cpu('web-01')).toEqual([40]);
+    expect(range('web-01').values.filter((value) => value !== null)).toEqual([40]);
   } finally {
     await watch.close();
   }

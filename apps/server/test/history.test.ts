@@ -498,3 +498,36 @@ test('refuses to open a database whose schema version matches but whose columns 
     await rm(dir, { recursive: true });
   }
 });
+
+test('limitSeries caps new series per host under a prefix; known ones keep recording until retention drops them', () => {
+  const retention = { raw: 2 * HOUR, hourly: 7 * DAY, daily: 30 * DAY, runs: DAY };
+  const history = new History('', true, retention);
+  const prefix = 'poolPct:fs:';
+  const fs = (host: string, mount: string, ts = base) => ({ hostId: host, metric: `${prefix}${mount}`, ts, value: 50 });
+  const metrics = (samples: { metric: string }[]) => samples.map(({ metric }) => metric.slice(prefix.length));
+  try {
+    const first = history.limitSeries(
+      [fs(hostId, '/'), fs(hostId, '/a'), fs(hostId, '/b'), fs('other', '/x')],
+      prefix,
+      2,
+    );
+    expect(metrics(first)).toEqual(['/', '/a', '/x']);
+    history.record(first, [], []);
+    // Known series keep recording; a new one past the cap is left out; other metrics and hosts are untouched.
+    const cpu = { hostId, metric: 'cpu', ts: base, value: 1 };
+    const pool = { hostId, metric: 'poolPct:tank', ts: base, value: 1 };
+    const next = history.limitSeries([fs(hostId, '/a'), fs(hostId, '/c'), cpu, pool, fs('other', '/y')], prefix, 2);
+    expect(next).toEqual([fs(hostId, '/a'), cpu, pool, fs('other', '/y')]);
+    // Rolled up into days, the series still count.
+    history.maintain(base + 3 * DAY, '2024-01-01');
+    expect(metrics(history.limitSeries([fs(hostId, '/c')], prefix, 2))).toEqual([]);
+    // Once retention drops them from every tier, their slots are free again.
+    history.maintain(base + 40 * DAY, '2024-01-01');
+    expect(metrics(history.limitSeries([fs(hostId, '/c'), fs(hostId, '/d'), fs(hostId, '/e')], prefix, 2))).toEqual([
+      '/c',
+      '/d',
+    ]);
+  } finally {
+    history.close();
+  }
+});

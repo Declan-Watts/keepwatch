@@ -2,12 +2,14 @@ import { expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { agentReport } from '../../server/src/collectors/agent';
 import { collect } from '../src/collect';
 import { loadConfig } from '../src/config';
 import { send } from '../src/index';
+import type { MetricsReader } from '../src/metrics';
 import { fitReport } from '../src/report';
-import { commandRunner, resolveTool } from '../src/run';
-import { fakeRun, fullOutputs, iptablesOut } from './fakes';
+import { commandRunner, type Run, resolveTool } from '../src/run';
+import { fakeMetrics, fakeRun, fullOutputs, iptablesOut, smartNvmeOut, smartSdaOut } from './fakes';
 
 const options = {
   hostId: 'web-01',
@@ -20,7 +22,8 @@ const token = 'A'.repeat(43);
 
 test('collect reads every source and only runs read-only commands', async () => {
   const calls: string[][] = [];
-  const report = await collect(fakeRun(fullOutputs, calls), options);
+  const run = fakeRun(fullOutputs, calls);
+  const report = await collect(run, { ...options, metrics: fakeMetrics(run) });
   expect(report).toMatchObject({
     hostId: 'web-01',
     at: '2026-10-15T11:00:00.000Z',
@@ -32,8 +35,17 @@ test('collect reads every source and only runs read-only commands', async () => 
   expect(report.firewall?.backend).toBe('nft');
   expect(report.journal).toHaveLength(3);
   expect(report.disks?.map((d) => d.device)).toEqual(['/dev/sda', '/dev/nvme0']);
+  expect(report.metrics).toMatchObject({ cpuPct: 40, cpus: 2, uptimeSeconds: 123456 });
   expect(report.skipped).toBeUndefined();
-  expect([...new Set(calls.map((argv) => argv[0]))].sort()).toEqual(['docker', 'journalctl', 'nft', 'smartctl', 'ss']);
+  expect([...new Set(calls.map((argv) => argv[0]))].sort()).toEqual([
+    'df',
+    'docker',
+    'journalctl',
+    'nft',
+    'smartctl',
+    'ss',
+    'stat',
+  ]);
   for (const argv of calls) expect(argv.join(' ')).not.toMatch(/\b(rm|kill|stop|restart|delete|-F|--flush|-D)\b/);
 });
 
@@ -45,16 +57,62 @@ test('missing tools are skipped with a reason; iptables is the firewall fallback
       'iptables-save': { ok: true, code: 0, stdout: iptablesOut },
       journalctl: { ok: true, code: 1, stdout: '' },
     }),
-    options,
+    { ...options, metrics: async () => ({ skipped: 'unreadable /proc' }) },
   );
   expect(report.firewall?.backend).toBe('iptables');
   expect(report.containers).toBeUndefined();
   expect(report.skipped).toEqual([
-    { source: 'sockets', reason: 'timed out' },
     { source: 'docker', reason: 'not installed' },
+    { source: 'sockets', reason: 'timed out' },
     { source: 'journal', reason: 'exit 1' },
     { source: 'smart', reason: 'not installed' },
+    { source: 'metrics', reason: 'unreadable /proc' },
   ]);
+});
+
+test('a runner or a source that throws is skipped; the other sources are still sent', async () => {
+  const good = fakeRun(fullOutputs);
+  const run: Run = async (argv) => {
+    if (argv[0] === 'docker') throw new Error('EACCES: permission denied, posix_spawn');
+    if (argv[0] === 'smartctl') return Promise.reject(new Error('stream closed'));
+    return good(argv);
+  };
+  const report = await collect(run, {
+    ...options,
+    metrics: async () => {
+      throw new Error('boom');
+    },
+  });
+  expect(report.listening?.length).toBeGreaterThan(0);
+  expect(report.firewall?.backend).toBe('nft');
+  expect(report.journal).toHaveLength(3);
+  expect(report.skipped).toEqual([
+    { source: 'docker', reason: 'cannot run' },
+    { source: 'smart', reason: 'cannot run' },
+    { source: 'metrics', reason: 'failed' },
+  ]);
+});
+
+test('metrics read in part are sent, and why the rest is missing is listed under skipped', async () => {
+  const report = await collect(fakeRun(fullOutputs), {
+    ...options,
+    metrics: async () => ({ metrics: { cpuPct: 12 }, skipped: 'file system probe still running' }),
+  });
+  expect(report.metrics).toEqual({ cpuPct: 12 });
+  expect(report.skipped).toEqual([{ source: 'metrics', reason: 'file system probe still running' }]);
+});
+
+test('a source that throws before returning a promise is skipped like one that rejects', async () => {
+  const run = fakeRun(fullOutputs);
+  const throws: MetricsReader = () => {
+    throw new Error('sync boom');
+  };
+  const rejects: MetricsReader = () => Promise.reject(new Error('async boom'));
+  for (const metrics of [throws, rejects]) {
+    const report = await collect(run, { ...options, metrics });
+    expect(report.skipped).toEqual([{ source: 'metrics', reason: 'failed' }]);
+    expect(report.containers).toHaveLength(4);
+  }
 });
 
 test('fitReport drops the oldest journal lines first, then halves the longest list', () => {
@@ -137,8 +195,22 @@ test('command runner: missing tool, minimal env, output cap', async () => {
         .map((l) => l.split('=')[0])
         .sort(),
   ).toEqual(['LANG', 'LC_ALL', 'PATH']);
-  expect(await run(['seq', '1', '1000'])).toEqual({ ok: false, reason: 'output too large' });
-  expect(await commandRunner(50)(['sleep', '2'])).toEqual({ ok: false, reason: 'timed out' });
+  expect(await run(['seq', '1', '1000'])).toMatchObject({ ok: false, reason: 'output too large' });
+  expect(await commandRunner(50)(['sleep', '2'])).toMatchObject({ ok: false, reason: 'timed out' });
+});
+
+test('command runner: a tool that cannot be started is a failed result, never a throw', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kw-run-'));
+  try {
+    const notExecutable = join(dir, 'plain');
+    writeFileSync(notExecutable, '#!/bin/sh\necho hi\n');
+    chmodSync(notExecutable, 0o644);
+    for (const file of [notExecutable, join(dir, 'gone'), dir]) {
+      expect(await commandRunner(1000, 1024, () => file)(['tool'])).toEqual({ ok: false, reason: 'cannot start' });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('trusted binaries only: PATH is never searched; a run that ignores SIGTERM ends by deadline + 3 s', async () => {
@@ -158,10 +230,41 @@ test('trusted binaries only: PATH is never searched; a run that ignores SIGTERM 
     expect(env.ok && env.stdout).not.toContain('HIJACKED');
     const started = Date.now();
     const result = await commandRunner(100, 4 * 1024 * 1024, () => stubborn)(['stubborn']);
-    expect(result).toEqual({ ok: false, reason: 'timed out' });
+    expect(result).toMatchObject({ ok: false, reason: 'timed out' });
     expect(Date.now() - started).toBeLessThan(3100 + 500);
   } finally {
     process.env.PATH = path;
     rmSync(dir, { recursive: true, force: true });
   }
 }, 8000);
+
+test('SMART values outside the server limits are dropped, and the server still accepts the report', async () => {
+  // 255 °C is smartctl's "no sensor"; counters past 2^53 can't cross the wire as exact numbers.
+  const sda = JSON.parse(smartSdaOut);
+  sda.temperature.current = 255;
+  sda.power_on_time.hours = 2 ** 60;
+  sda.ata_smart_attributes.table[0].raw.value = 2 ** 64;
+  const nvme = JSON.parse(smartNvmeOut);
+  nvme.temperature.current = -273;
+  nvme.nvme_smart_health_information_log.media_errors = Number.MAX_SAFE_INTEGER + 2;
+  const run = fakeRun({
+    ...fullOutputs,
+    'smartctl --json --all -n standby -d sat /dev/sda': { ok: true, code: 0, stdout: JSON.stringify(sda) },
+    'smartctl --json --all -n standby -d nvme /dev/nvme0': { ok: true, code: 0, stdout: JSON.stringify(nvme) },
+  });
+  const report = await collect(run, options);
+  const parsed = agentReport.safeParse(JSON.parse(JSON.stringify(report)));
+  expect(parsed.success).toBe(true);
+  expect(parsed.data?.disks).toEqual([
+    { device: '/dev/sda', model: 'Example HDD 8TB', sizeBytes: 8_001_563_222_016, passed: true, pending: 2 },
+    {
+      device: '/dev/nvme0',
+      model: 'Example NVMe 1TB',
+      sizeBytes: 1_000_204_886_016,
+      passed: true,
+      powerOnHours: 3_200,
+    },
+  ]);
+  // The rest of the report is untouched.
+  expect(parsed.data?.containers).toHaveLength(4);
+});
