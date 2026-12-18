@@ -236,7 +236,10 @@ matching. A token only accepts reports for its own host, and a report only descr
 256 KB and must arrive within 10 s; each host can send one per half the server interval. Keepwatch adds the SMART disks
 to the host with the same id. Its usage only fills what another collector lacks (a Proxmox guest without Beszel or the
 QEMU guest agent has no disk usage): the root file system is the host's disk, and other local file systems show as
-pools. Usage history is kept like Beszel's. A host that only the agent knows shows up as a device, turns unknown after three missed
+pools. Usage history is kept like Beszel's, and stays on the charts after a quiet agent's report is dropped. History
+is kept for at most 64 file systems per host: past that, a new mount shows live but gets no history until an old one
+ages out. When a guest has a token under its own id and another under an id paired with it (its Beszel system), the
+report under its own id wins whenever there is one. A host that only the agent knows shows up as a device, turns unknown after three missed
 reports, and is dropped after ten or when its token is revoked. Use a different file than `mcp.tokens_file`. Reports are kept in memory, so after a restart a host shows up
 again on its next push.
 

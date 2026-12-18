@@ -298,6 +298,15 @@ const scope = (hostId: string) => `agent:${encodeURIComponent(hostId)}`;
  */
 export const agentMetricId = (hostId: string) => `agent/${hostId}`;
 
+/**
+ * History for agent file systems is kept for at most this many mounts per host (a report carries up to 32). A host
+ * whose mount names churn (containers, removable media) would otherwise add a series per name for the whole retention.
+ * Past the cap, a new mount still shows live but gets no history until an old series ages out.
+ */
+export const maxFilesystemSeries = 64;
+/** The metric prefix of an agent file system's history (`poolPct:` + its pool id, `fs:<mount>`). */
+export const filesystemMetricPrefix = 'poolPct:fs:';
+
 const loopbackIp = (ip: string) => /^127\./.test(ip) || ip === '::1' || ip === 'localhost';
 
 const containerState: Record<string, ServiceSummary['state']> = {

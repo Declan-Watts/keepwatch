@@ -212,6 +212,37 @@ export class History {
     })();
   }
 
+  /**
+   * Drops the samples that would start a series past `max` per host among metrics starting with `prefix`. A series
+   * counts while any tier still holds it, so slots free up as retention prunes old series; existing ones keep
+   * recording. Reads the primary key only.
+   */
+  limitSeries(samples: MetricSample[], prefix: string, max: number): MetricSample[] {
+    const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+    const known = this.db.query<
+      { metric: string },
+      [string, string, string, string, string, string, string, string, string]
+    >(`
+      SELECT metric FROM metrics WHERE host_id = ?1 AND metric >= ?2 AND metric < ?3
+      UNION SELECT metric FROM metrics_hourly WHERE host_id = ?4 AND metric >= ?5 AND metric < ?6
+      UNION SELECT metric FROM metrics_daily WHERE host_id = ?7 AND metric >= ?8 AND metric < ?9
+    `);
+    const tracked = new Map<string, Set<string>>();
+    return samples.filter(({ hostId, metric }) => {
+      if (!metric.startsWith(prefix)) return true;
+      let series = tracked.get(hostId);
+      if (!series) {
+        const args = [hostId, prefix, end] as const;
+        series = new Set(known.all(...args, ...args, ...args).map((row) => row.metric));
+        tracked.set(hostId, series);
+      }
+      if (series.has(metric)) return true;
+      if (series.size >= max) return false;
+      series.add(metric);
+      return true;
+    });
+  }
+
   /** How far back each finer tier still holds every sample (see migration 3). */
   private watermarks() {
     return (

@@ -34,7 +34,7 @@ import { powerScheduleRunbook } from '../actions/runbooks/power';
 import { acceptSuggestion, configApps, makeApp, mergeApps, visibleSuggestions } from '../apps';
 import { Assistant } from '../assistant';
 import { CloudBackup } from '../cloud';
-import { AgentInbox, agentCollector } from '../collectors/agent';
+import { AgentInbox, agentCollector, filesystemMetricPrefix, maxFilesystemSeries } from '../collectors/agent';
 import { agentsCollector } from '../collectors/agents';
 import { asusCollector } from '../collectors/asus';
 import { beszelCollector } from '../collectors/beszel';
@@ -593,7 +593,8 @@ export class Keepwatch {
       for (const { kind, count } of part.network?.blocked ?? []) {
         allMetrics.push({ hostId: 'lab', metric: `blocked:${kind}`, ts: epoch(now), value: count });
       }
-      this.history.record(allMetrics, hourly ?? [], checkSamples ?? []);
+      const bounded = this.history.limitSeries(allMetrics, filesystemMetricPrefix, maxFilesystemSeries);
+      this.history.record(bounded, hourly ?? [], checkSamples ?? []);
       this.maintain(now, Boolean(hourly?.length));
       this.collection.set(status.id, merged);
     }
