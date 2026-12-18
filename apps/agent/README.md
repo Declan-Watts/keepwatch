@@ -1,9 +1,11 @@
 # keepwatch-agent
 
-A small read-only agent for Linux hosts. It shows Keepwatch what Proxmox and Beszel can't see. Every interval
+A small read-only agent for Linux and macOS hosts. It shows Keepwatch what Proxmox and Beszel can't see. Every interval
 (60 s by default) it reads the host and pushes one report to `POST /api/agent/report` on the Keepwatch server.
 
 ## What it reads
+
+On Linux:
 
 | Source | Command | What is sent |
 | --- | --- | --- |
@@ -13,6 +15,17 @@ A small read-only agent for Linux hosts. It shows Keepwatch what Proxmox and Bes
 | Host firewall | `nft -j list ruleset`, else `iptables-save -t filter` | rule summaries for input, forward and output, without comments |
 | Journal | `journalctl --priority=warning --since … --output-fields=…` | the last 200 warnings and errors, 500 characters each |
 | Disks | `smartctl --scan --json`, `smartctl --json --all -n standby` | model, size, health, reallocated and pending sectors, temperature, hours |
+
+On macOS (Apple silicon and Intel), the same report from macOS tools:
+
+| Source | Command | What is sent |
+| --- | --- | --- |
+| Usage | CPU times from the kernel (`os.cpus()`), `sysctl hw.ncpu hw.memsize vm.loadavg kern.boottime`, `vm_stat`, `mount`, `df -P -k -- <mounts>` | as on Linux; memory in use counts app memory, wired and compressed, like Activity Monitor |
+| Containers | `docker ps` with the same template (Docker Desktop's CLI) | as on Linux |
+| Listening sockets | `lsof -nP +c 0 -iTCP -sTCP:LISTEN -iUDP -F cPn`, `lsof -nP -iTCP -sTCP:ESTABLISHED -F n` | as on Linux |
+| Host firewall | `pfctl -s info`, then `pfctl -s rules` if pf is on; `socketfilterfw --getglobalstate`, `--getstealthmode` | pf pass and block rules without labels, and the Application Firewall state as one inbound rule |
+| Log | `log show --start … --predicate 'messageType == error OR messageType == fault' --style ndjson` | the last 200 errors and faults from at most the last two minutes, 500 characters each |
+| Disks | `smartctl` as on Linux when installed, else `diskutil list -plist physical`, `diskutil info -plist` | model, size, SMART status |
 
 It never sends environment variables, command lines, container labels or mounts, firewall rule comments, disk serial
 numbers, or secret values. The docker template only asks for the listed fields. journald only returns the time,
@@ -37,6 +50,36 @@ Usage is the whole host's, not a container's: `/proc` is not cgroup-aware, so in
 the host's CPU and memory, and only sees the file systems mounted into it. Install the agent natively on the host
 (below) rather than in a container.
 
+On macOS, `df` gets `/` and external disks only. The system volumes share the startup disk, so `/` shows the whole
+APFS container (its size minus what is still free). From the unified log it keeps the time, type, subsystem (or the
+process file name, never its path) and message, masked like journal lines. macOS logs hundreds of errors a minute, so
+it reads at most the last two minutes. Three tools come from extra directories, on macOS only and each for itself:
+`socketfilterfw` from `/usr/libexec/ApplicationFirewall`, `smartctl` from Homebrew's `/opt/homebrew/bin` or
+`/usr/local/bin` (where its formula installs it), then `/opt/homebrew/sbin` or `/usr/local/sbin`, and `docker` from
+`/usr/local/bin`. Homebrew and `/usr/local` often belong to a user, and whoever can write there could
+make root run anything. So as root the agent resolves such a tool's path itself, one name at a time, and only uses it
+when root owns the file, every directory on the way and every symlink it follows, none of the files or directories
+is writable by group or others, none of them has an ACL entry that allows anything (`ls -le` shows them; `deny`
+entries are fine), and none is on a volume mounted with ownership ignored ("Ignore ownership on this volume",
+`noowners` in `mount`), where every file looks like root's. It reads the volume flags from `/sbin/mount`; if that
+fails, nothing outside the system directories passes. It then runs the real path it checked, never the name again. Otherwise that source is skipped with
+`not root-owned`. Run as a user, it uses them as found. To use a tool from somewhere else, set its
+absolute path in the config. As root, that path must pass the same check:
+
+```yaml
+tools:                                  # macOS only: smartctl, docker, socketfilterfw
+  smartctl: /Library/Keepwatch/smartctl
+```
+
+The fixed system directories (`/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`, and `/usr/libexec/ApplicationFirewall` for
+the firewall tool) are trusted without this check. That assumes only root can change them: on macOS, System Integrity
+Protection guards them (keep it on); on Linux, the distribution's packages own them.
+
+As root, the Docker source usually stays empty on a Mac. Docker Desktop installs `/usr/local/bin/docker` as a link into
+`/Applications/Docker.app`, and `/Applications` is writable by the admin group, so the check fails. Containers then
+show as skipped with `not root-owned`. Root gets them only when the whole path is root's, for example a copy of the
+CLI in a root-owned directory set under `tools`, or when the agent runs as the user (see the launchd daemon below).
+
 Run `keepwatch-agent --print` to see exactly what it would send. It prints one report and sends nothing.
 
 ## Set up
@@ -55,9 +98,20 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
 2. On the host, build the single-file binary and install it (or run `bun apps/agent/src/index.ts` with Bun):
 
    ```sh
-   bun build apps/agent/src/index.ts --compile --minify --outfile dist/keepwatch-agent
+   bun build apps/agent/src/index.ts --compile --minify \
+     --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/keepwatch-agent
    sudo install -m 0755 dist/keepwatch-agent /usr/local/bin/keepwatch-agent
    ```
+
+   Keep both `--no-compile-autoload` flags: without them the binary reads `.env` and `bunfig.toml` from the working
+   directory it starts in, and a `bunfig.toml` there can run any code. The release binaries are built with them. To
+   run from source as root, do the same by hand: start it from a directory only root can change (such as `/`), from
+   a checkout only root can change, with `bun --no-env-file --config=/dev/null apps/agent/src/index.ts`.
+
+   Releases attach binaries for Linux (x64, arm64) and macOS (`keepwatch-agent-darwin-arm64`, `-darwin-x64`). To
+   build for a Mac from another machine, add `--target=bun-darwin-arm64` (or `bun-darwin-x64`). A binary downloaded
+   with a browser is quarantined by macOS: clear that with `xattr -d com.apple.quarantine keepwatch-agent`. On a Mac
+   that runs it as root, install it in `/Library/Keepwatch` instead (see the launchd daemon below).
 
 3. Configure it in `/etc/keepwatch/agent.yaml` (mode 0644) and the token in its own mode-0600 file:
 
@@ -71,6 +125,52 @@ Run `keepwatch-agent --print` to see exactly what it would send. It prints one r
    Env works too and wins over the file: `KEEPWATCH_URL`, `KEEPWATCH_HOST_ID`, `KEEPWATCH_AGENT_TOKEN`, and
    `KEEPWATCH_AGENT_CONFIG` for the file path (default `./keepwatch-agent.yaml`). Use HTTPS or a private network
    such as a tailnet: the token travels in the `Authorization` header.
+
+   As root (the units below), the agent never reads a config from the working directory, `--print` included. It reads
+   `KEEPWATCH_AGENT_CONFIG`, which must be an absolute path, else `/etc/keepwatch/agent.yaml`. That file must be owned
+   by root and not writable by group or others, and so must every directory above it and any symlink on the way
+   (`/etc` on macOS is one; there, none may have an ACL that allows anything either). Otherwise the agent stops with
+   an error rather than read it: the config picks the tools root runs. `token_file` must pass the same check, be an
+   absolute path and be readable only by root (mode 0600), or the agent stops rather than read or send it. On macOS
+   neither may be on a volume that ignores ownership. Each file is then read through one open descriptor, without
+   following a symlink, and that descriptor must still show a regular file with the same owner and mode.
+
+   ```sh
+   sudo install -d -m 0755 -o root /etc/keepwatch
+   sudo install -m 0644 -o root agent.yaml /etc/keepwatch/agent.yaml
+   sudo install -m 0600 -o root agent.token /etc/keepwatch/agent.token
+   ```
+
+   As root the agent trusts its environment, which it can't check: env wins over the file, and `KEEPWATCH_URL`
+   decides where every report, and the bearer token with it, is sent. So whatever starts it must own that
+   environment: the systemd unit or launchd plist (root-owned, as below), with any drop-in or `EnvironmentFile`
+   writable only by root. Don't start the root agent from a shell profile, script or wrapper a user can change.
+
+### Upgrading a root install from 0.1.0
+
+Before this release the agent read `./keepwatch-agent.yaml` from its working directory, as root too. Now, as root,
+it never does: a unit with `WorkingDirectory=/opt/keepwatch` and the config in `/opt/keepwatch/keepwatch-agent.yaml`
+restarts into "Set KEEPWATCH_URL", and a `token_file` that is relative, or readable by others, stops it too. Before
+you restart it on the new binary:
+
+1. Move the config to `/etc/keepwatch/agent.yaml`, or keep it where it is and set `KEEPWATCH_AGENT_CONFIG` in the
+   unit to its absolute path. Either way root must own the file and every directory above it, and only root may write
+   them (`/opt/keepwatch` included, if it stays there).
+2. Make `token_file` in it an absolute path, to a file owned by `root:root` with mode 0600.
+3. Then reload and restart, and check the log.
+
+```sh
+sudo install -d -m 0755 -o root -g root /etc/keepwatch
+sudo install -m 0644 -o root -g root /opt/keepwatch/keepwatch-agent.yaml /etc/keepwatch/agent.yaml
+sudo install -m 0600 -o root -g root /opt/keepwatch/agent.token /etc/keepwatch/agent.token
+sudoedit /etc/keepwatch/agent.yaml   # token_file: /etc/keepwatch/agent.token (an absolute path)
+sudo systemctl edit --full keepwatch-agent   # Environment=KEEPWATCH_AGENT_CONFIG=/etc/keepwatch/agent.yaml
+sudo systemctl daemon-reload && sudo systemctl restart keepwatch-agent
+journalctl -u keepwatch-agent -n 20
+```
+
+The unit below already sets `KEEPWATCH_AGENT_CONFIG=/etc/keepwatch/agent.yaml`. An install that sets everything in
+the unit's environment (`KEEPWATCH_URL`, `KEEPWATCH_HOST_ID`, `KEEPWATCH_AGENT_TOKEN`) needs no change.
 
 ## systemd unit
 
@@ -111,6 +211,67 @@ sudo systemctl enable --now keepwatch-agent
 journalctl -u keepwatch-agent -f
 ```
 
+## launchd daemon (macOS)
+
+`pfctl` and other users' sockets need root, so the daemon runs as root. launchd has no read-only sandbox like the
+systemd unit: the agent itself only runs the commands listed above. To skip pf and see only one user's sockets, add
+a `UserName` key with that user. As root, Docker Desktop's containers usually don't show (see above): its `docker`
+must pass the root check, and then "Allow the default Docker socket to be used" must be on in Docker Desktop's
+advanced settings. With `UserName` set, the agent finds Docker Desktop's CLI as that user.
+
+Root runs the binary, so keep it where only root can change it: `/Library/Keepwatch`, not `/usr/local/bin`, which
+Homebrew may own on Intel Macs.
+
+```sh
+sudo install -d -m 0755 -o root -g wheel /Library/Keepwatch
+sudo install -m 0755 -o root -g wheel keepwatch-agent /Library/Keepwatch/keepwatch-agent
+```
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- /Library/LaunchDaemons/keepwatch-agent.plist -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>keepwatch-agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Library/Keepwatch/keepwatch-agent</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>KEEPWATCH_AGENT_CONFIG</key>
+    <string>/etc/keepwatch/agent.yaml</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>StandardErrorPath</key>
+  <string>/var/log/keepwatch-agent.log</string>
+</dict>
+</plist>
+```
+
+```sh
+sudo install -m 0644 -o root -g wheel keepwatch-agent.plist /Library/LaunchDaemons/keepwatch-agent.plist
+sudo launchctl bootstrap system /Library/LaunchDaemons/keepwatch-agent.plist
+sudo launchctl print system/keepwatch-agent | head
+tail -f /var/log/keepwatch-agent.log
+```
+
+To stop it: `sudo launchctl bootout system/keepwatch-agent`.
+
 ## On the server
 
 The server checks the bearer token against `collectors.keepwatch_agent.tokens_file` (names and SHA-256 hashes only;
@@ -135,5 +296,5 @@ bun test apps/agent
 bunx tsc -p apps/agent/tsconfig.json
 ```
 
-Tests use invented command output, invented `/proc` files and a fake runner. They never read the real host's firewall,
-journal, disks or `/proc`.
+Tests use invented command output (Linux and macOS), invented `/proc` files and a fake runner. They never read the
+real host's firewall, journal, disks or `/proc`.

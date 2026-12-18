@@ -30,6 +30,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `keepwatch-agent` sends CPU, memory, load, uptime and local file system usage, so a host without Proxmox or Beszel
   shows its usage and history. For a host another collector reports, it only fills what that collector lacks.
   History is kept for at most 64 file systems per host.
+- `keepwatch-agent` runs on macOS (Apple silicon and Intel): sockets from `lsof`, pf rules and the Application
+  Firewall, errors and faults from the unified log, disks from `diskutil` or `smartctl`, and usage. Releases attach
+  macOS binaries, and the agent README has a launchd daemon. As root, it only runs a tool from Homebrew or
+  `/usr/local` when root controls its whole path, or when its path is set under `tools` in the agent config.
 - Live browser demo on GitHub Pages, on a made-up lab.
 - Configurable disk thresholds: `rules.disk` sets the free-space percentage for warn and critical, and optional free
   GB floors. Whichever trips first wins; the defaults (10% and 5% free) match the old behaviour. A GB floor is
@@ -46,7 +50,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Login redirects stay under the web app's base path.
 - A Proxmox guest that Beszel also watches is judged on Beszel's disk figure, the one it shows.
 - A NAS volume that is only full says how much is free ("volume1 12 GB free") instead of "volume1 failing".
+- keepwatch-agent disk usage follows `rules.disk` too, on agent-only hosts and where the agent fills in a guest's disk.
 - The lab's hosts-up history counts the same hosts as the overview, NAS, router and agent-only hosts included.
+- `keepwatch-agent` binaries no longer read `.env` or `bunfig.toml` from the directory they start in. As root, the
+  agent reads its config and `token_file` only from files root controls, and the token file must be mode 0600. It
+  checks the open file it reads, not just the path, and on macOS refuses files and tools on a volume that ignores
+  ownership.
+- **Upgrading a Linux root install of `keepwatch-agent`:** as root it no longer reads `./keepwatch-agent.yaml`, so a
+  unit that relied on `WorkingDirectory=` (such as `/opt/keepwatch`) restarts into "Set KEEPWATCH_URL". Before you
+  restart it, move the config to `/etc/keepwatch/agent.yaml` (or set `KEEPWATCH_AGENT_CONFIG` in the unit to its
+  absolute path), make sure root owns it and the directories above it and only root can write them, and make
+  `token_file` an absolute path to a file owned by `root:root` with mode 0600. The agent README has the commands.
 
 ## 0.1.0 (2026-12-11)
 

@@ -1,14 +1,24 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentReport } from '../../server/src/collectors/agent';
 import { collect } from '../src/collect';
-import { loadConfig } from '../src/config';
+import { configFile, loadConfig, loadTools, localConfigFile, systemConfigFile, tokenFile } from '../src/config';
 import { send } from '../src/index';
 import type { MetricsReader } from '../src/metrics';
 import { fitReport } from '../src/report';
-import { commandRunner, type Run, resolveTool } from '../src/run';
+import {
+  commandRunner,
+  type OpenFs,
+  openFs,
+  type PathFs,
+  pathFs,
+  type Run,
+  readRootFile,
+  resolveTool,
+  rootControlledPath,
+} from '../src/run';
 import { fakeMetrics, fakeRun, fullOutputs, iptablesOut, smartNvmeOut, smartSdaOut } from './fakes';
 
 const options = {
@@ -19,6 +29,8 @@ const options = {
   now: new Date('2026-10-15T11:00:00Z'),
 };
 const token = 'A'.repeat(43);
+/** Explicit trust, so no test depends on the uid that runs it (root takes a different path by default). */
+const user = { root: false };
 
 test('collect reads every source and only runs read-only commands', async () => {
   const calls: string[][] = [];
@@ -145,28 +157,289 @@ test('config from env and yaml; env wins; token file; bad values rejected', () =
     '/etc/kw/token': `${token}\n`,
   };
   const read = (file: string) => files[file];
-  expect(loadConfig({}, read)).toEqual({
+  expect(loadConfig({}, read, user)).toEqual({
     url: 'https://keepwatch.example.test',
     hostId: 'nas-01',
     token,
     intervalSeconds: 120,
   });
-  expect(loadConfig({ KEEPWATCH_HOST_ID: 'web-01', KEEPWATCH_URL: 'http://192.0.2.5:8762' }, read)).toMatchObject({
-    hostId: 'web-01',
-    url: 'http://192.0.2.5:8762',
-  });
+  expect(loadConfig({ KEEPWATCH_HOST_ID: 'web-01', KEEPWATCH_URL: 'http://192.0.2.5:8762' }, read, user)).toMatchObject(
+    {
+      hostId: 'web-01',
+      url: 'http://192.0.2.5:8762',
+    },
+  );
   const env = {
     KEEPWATCH_URL: 'https://keepwatch.example.test',
     KEEPWATCH_HOST_ID: 'web-01',
     KEEPWATCH_AGENT_TOKEN: token,
   };
-  expect(loadConfig(env, () => undefined).intervalSeconds).toBe(60);
+  expect(loadConfig(env, () => undefined, user).intervalSeconds).toBe(60);
   expect(() =>
-    loadConfig({ ...env, KEEPWATCH_URL: 'https://user:pw@keepwatch.example.test' }, () => undefined),
+    loadConfig({ ...env, KEEPWATCH_URL: 'https://user:pw@keepwatch.example.test' }, () => undefined, user),
   ).toThrow();
-  expect(() => loadConfig({ ...env, KEEPWATCH_AGENT_TOKEN: 'short' }, () => undefined)).toThrow();
-  expect(() => loadConfig({ ...env, KEEPWATCH_HOST_ID: '../x' }, () => undefined)).toThrow();
-  expect(() => loadConfig(env, () => 'interval: 5s')).toThrow('10s to 24h');
+  expect(() => loadConfig({ ...env, KEEPWATCH_AGENT_TOKEN: 'short' }, () => undefined, user)).toThrow();
+  expect(() => loadConfig({ ...env, KEEPWATCH_HOST_ID: '../x' }, () => undefined, user)).toThrow();
+  expect(() => loadConfig(env, () => 'interval: 5s', user)).toThrow('10s to 24h');
+});
+
+test('tools: absolute paths for the macOS tools only', () => {
+  const env = { KEEPWATCH_AGENT_CONFIG: '/etc/keepwatch/agent.yaml' };
+  const yaml = (text: string) => () => text;
+  expect(loadTools(env, () => undefined, user, 'darwin')).toEqual({});
+  expect(loadTools(env, yaml('url: https://keepwatch.example.test\n'), user, 'darwin')).toEqual({});
+  expect(
+    loadTools(env, yaml('tools:\n  smartctl: /usr/local/opt/smartmontools/sbin/smartctl\n'), user, 'darwin'),
+  ).toEqual({
+    smartctl: '/usr/local/opt/smartmontools/sbin/smartctl',
+  });
+  expect(() => loadTools(env, yaml('tools:\n  lsof: /tmp/lsof\n'), user, 'darwin')).toThrow(
+    'only socketfilterfw, smartctl, docker',
+  );
+  expect(() => loadTools(env, yaml('tools:\n  docker: docker\n'), user, 'darwin')).toThrow('absolute path for docker');
+  expect(() => loadTools(env, yaml('tools:\n  docker: /usr/../tmp/docker\n'), user, 'darwin')).toThrow('absolute path');
+  expect(() => loadTools(env, yaml('tools: [docker]\n'), user, 'darwin')).toThrow('map of tool name');
+});
+
+test('tools: on Linux the config is not read for them, so a bad or macOS-only entry never stops the agent', () => {
+  const reads: string[] = [];
+  const read = (file: string) => {
+    reads.push(file);
+    return 'tools:\n  lsof: relative\n';
+  };
+  expect(loadTools({}, read, user, 'linux')).toEqual({});
+  // As root, not even a config file a user could change is looked at.
+  const root = { root: true, controlled: () => undefined, exists: () => true };
+  expect(loadTools({ KEEPWATCH_AGENT_CONFIG: '/home/demo/kw.yaml' }, read, root, 'linux')).toEqual({});
+  expect(reads).toEqual([]);
+  expect(() => loadTools({}, read, user, 'darwin')).toThrow('only socketfilterfw');
+});
+
+test('as root, the config is never read from the working directory, only from a file root controls', () => {
+  const yaml =
+    'url: https://keepwatch.example.test\nhost_id: web-01\ntools:\n  smartctl: /Library/Keepwatch/smartctl\n';
+  const reads: string[] = [];
+  const read = (file: string) => {
+    reads.push(file);
+    return yaml;
+  };
+  // As a user: KEEPWATCH_AGENT_CONFIG, else the working directory's file.
+  expect(configFile({}, { root: false })).toBe(localConfigFile);
+  expect(configFile({ KEEPWATCH_AGENT_CONFIG: 'mine.yaml' }, { root: false })).toBe('mine.yaml');
+
+  // As root: KEEPWATCH_AGENT_CONFIG or the system file, and what is read is the verified real path.
+  const verified = (file: string) => (file.startsWith('/etc/') ? `/private${file}` : undefined);
+  const root = { root: true, controlled: verified, exists: () => true };
+  expect(configFile({}, root)).toBe(`/private${systemConfigFile}`);
+  expect(loadTools({}, read, root, 'darwin')).toEqual({ smartctl: '/Library/Keepwatch/smartctl' });
+  expect(loadTools({ KEEPWATCH_AGENT_CONFIG: '/etc/kw.yaml' }, read, root, 'darwin')).toEqual({
+    smartctl: '/Library/Keepwatch/smartctl',
+  });
+  expect(reads).toEqual(['/private/etc/keepwatch/agent.yaml', '/private/etc/kw.yaml']);
+  expect(reads).not.toContain(localConfigFile);
+
+  // A relative path, or a file a user could change, is refused rather than read.
+  expect(() => configFile({ KEEPWATCH_AGENT_CONFIG: 'keepwatch-agent.yaml' }, root)).toThrow('absolute path');
+  expect(() => loadTools({ KEEPWATCH_AGENT_CONFIG: '/Users/demo/kw.yaml' }, read, root, 'darwin')).toThrow(
+    'must be owned by root',
+  );
+  expect(() => loadConfig({ KEEPWATCH_AGENT_CONFIG: '/Users/demo/kw.yaml' }, read, root)).toThrow(
+    'must be owned by root',
+  );
+  expect(reads).toHaveLength(2);
+  // No system file at all: env only, as before.
+  expect(configFile({}, { ...root, controlled: () => undefined, exists: () => false })).toBeUndefined();
+});
+
+test('as root, the token file must be absolute, root-controlled and readable only by root', () => {
+  const yaml = (tokenFile: string) =>
+    `url: https://keepwatch.example.test\nhost_id: web-01\ntoken_file: ${tokenFile}\n`;
+  const reads: string[] = [];
+  const files = (tokenFile: string) => (file: string) => {
+    reads.push(file);
+    return file === '/private/etc/keepwatch/agent.yaml' ? yaml(tokenFile) : `${token}\n`;
+  };
+  const verified = (file: string) => (file.startsWith('/etc/') ? `/private${file}` : undefined);
+  const root = { root: true, controlled: verified, secret: verified, exists: () => true };
+
+  // The verified real path is what gets read.
+  expect(loadConfig({}, files('/etc/keepwatch/agent.token'), root).token).toBe(token);
+  expect(reads).toEqual(['/private/etc/keepwatch/agent.yaml', '/private/etc/keepwatch/agent.token']);
+
+  // Relative, or not one only root can change and read: refused, and never read.
+  reads.length = 0;
+  expect(() => loadConfig({}, files('agent.token'), root)).toThrow('token_file to an absolute path');
+  expect(() => loadConfig({}, files('/Users/demo/agent.token'), root)).toThrow('readable only by root');
+  expect(reads).toEqual(['/private/etc/keepwatch/agent.yaml', '/private/etc/keepwatch/agent.yaml']);
+  // A missing file is just no token.
+  expect(() =>
+    loadConfig({}, files('/Users/demo/agent.token'), { ...root, exists: (file) => !file.startsWith('/Users/') }),
+  ).toThrow('Set KEEPWATCH_AGENT_TOKEN');
+  // The env token wins, and then the file isn't checked at all.
+  expect(loadConfig({ KEEPWATCH_AGENT_TOKEN: token }, files('agent.token'), root).token).toBe(token);
+
+  // As a user, the path is read as given.
+  expect(tokenFile('agent.token', { root: false })).toBe('agent.token');
+});
+
+test('as root, a config file a user owns, or in a directory others can write, is refused on a real file system', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kw-config-'));
+  try {
+    const file = join(dir, 'agent.yaml');
+    writeFileSync(file, 'url: https://keepwatch.example.test\n');
+    const realFile = realpathSync(file);
+    const realDir = realpathSync(dir);
+    // The real file system, seen with the owner and write bits each case needs, so no case hangs on the uid that runs
+    // it or on how the temp directory's parents are set up. `keep`: the one path whose real mode bits are shown.
+    const real = pathFs('linux');
+    const view = (uid: (path: string) => number, keep?: string): PathFs => ({
+      ...real,
+      lstat: (path) => {
+        const stat = real.lstat(path);
+        return {
+          uid: uid(path),
+          mode: path === keep ? stat.mode : stat.mode & ~0o022,
+          isSymbolicLink: () => stat.isSymbolicLink(),
+          isFile: () => stat.isFile(),
+          isDirectory: () => stat.isDirectory(),
+        };
+      },
+    });
+    const asRoot = (fs: PathFs) => ({ root: true, controlled: (f: string) => rootControlledPath(f, fs) });
+    const env = { KEEPWATCH_AGENT_CONFIG: file };
+    // Root owns it all and only root can write: the real path is read.
+    expect(configFile(env, asRoot(view(() => 0)))).toBe(realFile);
+    // The directory is writable by anyone (its real mode).
+    chmodSync(dir, 0o777);
+    expect(() => configFile(env, asRoot(view(() => 0, realDir)))).toThrow('must be owned by root');
+    chmodSync(dir, 0o755);
+    // Only the file is a user's.
+    expect(() => configFile(env, asRoot(view((path) => (path === realFile ? 501 : 0))))).toThrow(
+      'must be owned by root',
+    );
+    // A system path resolves through its real links: /bin/sh is a symlink on many Linux systems.
+    expect(
+      rootControlledPath(
+        '/bin/sh',
+        view(() => 0),
+      ),
+    ).toBe(realpathSync('/bin/sh'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('as root, the config and token are checked on the descriptor they are read from', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kw-fd-'));
+  try {
+    const config = join(dir, 'agent.yaml');
+    writeFileSync(config, 'url: https://keepwatch.example.test\n');
+    const token = join(dir, 'agent.token');
+    writeFileSync(token, 'secret\n');
+    chmodSync(token, 0o600);
+    const fifo = join(dir, 'fifo');
+    Bun.spawnSync(['mkfifo', fifo]);
+    const link = join(dir, 'link');
+    symlinkSync(config, link);
+    // The real descriptor, with the owner the test needs whatever uid runs it.
+    const opened: number[] = [];
+    const as = (uid: number, mode?: number): OpenFs => ({
+      ...openFs,
+      open: (path) => {
+        const fd = openFs.open(path);
+        opened.push(fd);
+        return fd;
+      },
+      fstat: (fd) => {
+        const stat = openFs.fstat(fd);
+        return { uid, mode: mode ?? stat.mode, isFile: () => stat.isFile() };
+      },
+    });
+    expect(readRootFile(config, false, as(0))).toBe('url: https://keepwatch.example.test\n');
+    expect(readRootFile(token, true, as(0))).toBe('secret\n');
+    expect(readRootFile(join(dir, 'gone'), false, as(0))).toBeUndefined();
+    // Not root's, writable by others, or (for the token) readable by others: refused, never returned.
+    expect(() => readRootFile(config, false, as(501))).toThrow('only root can change');
+    expect(() => readRootFile(config, false, as(0, 0o100666))).toThrow('only root can change');
+    expect(() => readRootFile(token, true, as(0, 0o100640))).toThrow('only root can change or read');
+    // A FIFO or a directory is not read (and a FIFO doesn't block), nor a symlink put in place of the file.
+    expect(() => readRootFile(fifo, false, as(0))).toThrow('only root can change');
+    expect(() => readRootFile(dir, false, as(0))).toThrow();
+    expect(() => readRootFile(link, false, as(0))).toThrow(`Cannot read ${link}`);
+    // Every descriptor it opened was closed: fstat on one now fails.
+    expect(opened.length).toBeGreaterThan(0);
+    for (const fd of opened) expect(() => openFs.fstat(fd)).toThrow();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('as root, loadConfig reads the config and the token through that check by default', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kw-fd-'));
+  try {
+    const config = join(dir, 'agent.yaml');
+    const tokenPath = join(dir, 'agent.token');
+    writeFileSync(config, `url: https://keepwatch.example.test\nhost_id: web-01\ntoken_file: ${tokenPath}\n`);
+    writeFileSync(tokenPath, `${token}\n`);
+    // Paths that passed the path check; the descriptors then show root as the owner, whatever uid runs the test.
+    const modes: Record<string, number> = {};
+    const opened = new Map<number, string>();
+    const files: OpenFs = {
+      ...openFs,
+      open: (path) => {
+        const fd = openFs.open(path);
+        opened.set(fd, path);
+        return fd;
+      },
+      fstat: (fd) => ({ uid: 0, mode: modes[opened.get(fd) ?? ''] ?? 0o100600, isFile: () => true }),
+    };
+    const root = { root: true, controlled: (f: string) => f, secret: (f: string) => f, files };
+    const env = { KEEPWATCH_AGENT_CONFIG: config };
+    expect(loadConfig(env, undefined, root)).toMatchObject({ hostId: 'web-01', token });
+    // A config writable by others, or a token others can read, as the descriptor shows it: the agent stops.
+    modes[config] = 0o100666;
+    expect(() => loadConfig(env, undefined, root)).toThrow('only root can change.');
+    modes[config] = 0o100644;
+    modes[tokenPath] = 0o100644;
+    expect(() => loadConfig(env, undefined, root)).toThrow('only root can change or read');
+    expect(() =>
+      loadTools(
+        env,
+        undefined,
+        { ...root, files: { ...files, fstat: () => ({ uid: 501, mode: 0o100644, isFile: () => true }) } },
+        'darwin',
+      ),
+    ).toThrow('only root can change');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the token and config read is the one descriptor that was checked, not the path again', () => {
+  // A path that checked out, whose file is swapped for a group-readable one before it is opened.
+  const calls: string[] = [];
+  const fs: OpenFs = {
+    open: (path) => {
+      calls.push(`open ${path}`);
+      return 7;
+    },
+    fstat: (fd) => {
+      calls.push(`fstat ${fd}`);
+      return { uid: 0, mode: 0o100640, isFile: () => true };
+    },
+    read: (fd) => {
+      calls.push(`read ${fd}`);
+      return 'secret';
+    },
+    close: (fd) => {
+      calls.push(`close ${fd}`);
+    },
+  };
+  expect(() => readRootFile('/etc/keepwatch/agent.token', true, fs)).toThrow('only root can change or read');
+  expect(calls).toEqual(['open /etc/keepwatch/agent.token', 'fstat 7', 'close 7']);
+  calls.length = 0;
+  expect(readRootFile('/etc/keepwatch/agent.yaml', false, fs)).toBe('secret');
+  expect(calls).toEqual(['open /etc/keepwatch/agent.yaml', 'fstat 7', 'read 7', 'close 7']);
 });
 
 test('send posts JSON with the bearer token to /api/agent/report and never follows redirects', async () => {

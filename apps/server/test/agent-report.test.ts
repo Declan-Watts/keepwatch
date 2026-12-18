@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collect } from '../../agent/src/collect';
-import { fakeMetrics, fakeRun, fullOutputs } from '../../agent/test/fakes';
+import { darwinOutputs, fakeMetrics, fakeRun, fullOutputs } from '../../agent/test/fakes';
 import { addAgentToken, agentHost, listAgentTokens, revokeAgentToken } from '../src/agent-tokens';
 import {
   AgentInbox,
@@ -59,6 +59,29 @@ test('the agent report validates against the server contract and unknown fields 
   const parsed = agentReport.parse({ ...report, env: { SECRET: 'x' }, containers: report.containers });
   expect('env' in parsed).toBe(false);
   expect(parsed.journal).toHaveLength(3);
+});
+
+test('a macOS report validates too: pf and Application Firewall rules map like nft rules', async () => {
+  const report = agentReport.parse(await collect(fakeRun(darwinOutputs), { ...options, platform: 'darwin' }));
+  expect(report.firewall?.backend).toBe('pf');
+  const part = mapAgentReports([{ report, receivedAt: now }], [{ id: 'web-01', ip: '192.0.2.20' }], now);
+  const rules = part.network?.firewall ?? [];
+  expect(rules[2]).toMatchObject({
+    id: 'agent:web-01:pf:2',
+    direction: 'in',
+    from: '192.0.2.0/24',
+    to: 'web-01',
+    port: '22/tcp',
+  });
+  expect(rules.at(-1)).toMatchObject({
+    direction: 'in',
+    action: 'deny',
+    note: 'alf · application firewall, allowed apps only · stealth',
+  });
+  expect(part.hosts?.[0]?.disks?.map((d) => [d.id, d.status])).toEqual([
+    ['disk0', 'ok'],
+    ['disk4', 'crit'],
+  ]);
 });
 
 test('POST /api/agent/report: 401 without or with an unknown token, 403 for another host, 413 over 256 KB', async () => {
@@ -372,4 +395,55 @@ test('agent history ids come from the host id and its aliases, the own id strong
   ]);
   // A host with no live report still has its own id: stored history stays readable.
   expect(agentHistoryIds('web-01')).toEqual([agentMetricId('web-01')]);
+});
+
+test('agent disk usage is judged on rules.disk, like Beszel and Proxmox', async () => {
+  const GiB = 1024 ** 3;
+  const report = agentReport.parse({
+    ...(await sample()),
+    metrics: { filesystems: [{ mount: '/data', type: 'ext4', used: 85 * GiB, total: 100 * GiB }] },
+  });
+  const map = (thresholds?: Parameters<typeof mapAgentReports>[4]) =>
+    mapAgentReports([{ report, receivedAt: now }], [], now, [], thresholds).hosts?.[0];
+  // 15 GB free is fine by the default floors (10% and 5% free)...
+  expect(map()).toMatchObject({ status: 'ok', reason: undefined, pools: [{ name: '/data', status: 'ok' }] });
+  // ...but trips a 20 GB floor, and says how much is free.
+  expect(map({ warn_free_pct: 10, crit_free_pct: 5, warn_free_gb: 20, crit_free_gb: 5 })).toMatchObject({
+    status: 'warn',
+    reason: '/data 15 GB free',
+    pools: [{ name: '/data', status: 'warn' }],
+  });
+  expect(map({ warn_free_pct: 30, crit_free_pct: 20 })).toMatchObject({ status: 'crit', reason: '/data 85%' });
+
+  // The collector passes the configured floors on.
+  const inbox = new AgentInbox();
+  inbox.accept('web-01', report, now);
+  const ctx = {
+    now: new Date(now),
+    signal: new AbortController().signal,
+    hosts: () => [],
+    apps: () => [],
+    disk: { warn_free_pct: 20, crit_free_pct: 5 },
+  };
+  expect((await agentCollector(inbox).run(ctx)).hosts?.[0]).toMatchObject({ status: 'warn', reason: '/data 85%' });
+});
+
+test('a disk figure the agent fills in is judged on rules.disk, and only makes the host worse', () => {
+  const guest = { id: 'pve:qemu:122', name: 'web-01', kind: 'vm' as const, status: 'ok' as const };
+  const agent = { ...guest, kind: 'device' as const, disk: { used: 92, total: 100 } };
+  // 8% free: warn by the defaults, crit under a 10% critical floor.
+  expect(withAgent(guest, agent)).toMatchObject({ status: 'warn', reason: 'Disk 92%' });
+  expect(withAgent(guest, agent, { warn_free_pct: 20, crit_free_pct: 10 })).toMatchObject({
+    status: 'crit',
+    reason: 'Disk 92%',
+  });
+  // A roomy disk leaves the other collector's verdict alone, and a stopped guest stays down.
+  const warned = { ...guest, status: 'warn' as const, reason: 'HA error' };
+  expect(withAgent(warned, { ...agent, disk: { used: 1, total: 100 } })).toMatchObject({
+    status: 'warn',
+    reason: 'HA error',
+  });
+  expect(withAgent({ ...guest, status: 'down' as const }, agent)).toMatchObject({ status: 'down' });
+  // A host with its own disk figure is not judged on the agent's.
+  expect(withAgent({ ...guest, disk: { used: 10, total: 100 } }, agent)).toMatchObject({ status: 'ok' });
 });

@@ -650,7 +650,7 @@ export class Keepwatch {
     const sources = [
       ...known.map((h) => {
         const agent = agentFor.get(h.id);
-        return agent ? withAgent(h, agent) : h;
+        return agent ? withAgent(h, agent, this.config.rules.disk) : h;
       }),
       ...[...agentFor].flatMap(([hostId, agent]) => (knownIds.has(hostId) ? [] : [agent])),
     ];
