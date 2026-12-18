@@ -1,4 +1,4 @@
-import type { PackageRisk, ScanTarget, SecurityScan, SecurityView } from '@keepwatch/shared';
+import type { AuditTool, PackageRisk, ScanTarget, SecurityScan, SecurityView } from '@keepwatch/shared';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
@@ -10,7 +10,7 @@ import { PageState } from '../components/PageState';
 import { Shell } from '../components/Shell';
 import { useAppContext } from '../context/AppContext';
 import { formatTimeAgo, hostDisplayName } from '../lib/format';
-import { coverageWarnings, packageRows } from '../lib/security';
+import { auditRows, coverageWarnings, packageRows, toolNames } from '../lib/security';
 import '../styles/security.css';
 
 const date = (at: string) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -167,6 +167,85 @@ function AdvisoryList({ scan }: { scan: SecurityScan }) {
   );
 }
 
+const toolHelp: Record<AuditTool, string> = {
+  lynis: 'Host hardening audit. Warnings need attention, suggestions are optional improvements.',
+  'docker-bench': 'CIS Docker Benchmark for the daemon, images and running containers.',
+  nmap: 'TCP ports reachable on the scanned addresses. Close or firewall anything you do not need on the network.',
+  nuclei: 'Safe web templates against the open web ports. No logins, fuzzing or state changes.',
+};
+
+function HardeningList({ scan }: { scan: SecurityScan }) {
+  const rows = useMemo(() => auditRows(scan), [scan]);
+  const [tool, setTool] = useState<AuditTool | ''>('');
+  const sources = scan.audits ?? [];
+  const current = sources.find((s) => s.tool === tool);
+  const selected = tool ? rows.filter(({ source }) => source.tool === tool) : rows;
+  return (
+    <>
+      <div className="kw-inline kw-security-filters">
+        <select
+          className="kw-utility"
+          aria-label="Filter by check"
+          value={tool}
+          onChange={(event) => setTool(event.target.value as AuditTool | '')}
+        >
+          <option value="">All checks ({rows.length})</option>
+          {sources.map((s) => (
+            <option key={s.tool} value={s.tool}>
+              {toolNames[s.tool]} ({s.checks.length})
+            </option>
+          ))}
+        </select>
+        {sources.map(
+          (s) =>
+            s.score !== undefined && (
+              <span key={s.tool}>
+                <b>{s.score}/100</b> {toolNames[s.tool]} hardening index
+              </span>
+            ),
+        )}
+      </div>
+      <p className="kw-muted">
+        {current
+          ? `${toolHelp[current.tool]} ${current.checkedAt ? `Checked ${date(current.checkedAt)}.` : ''}`
+          : 'Configuration, exposure and web checks. Updates stay manual.'}
+        {current?.error && ` ${current.error}`}
+      </p>
+      {!selected.length ? (
+        <p>{current?.error ? 'No results from this check yet.' : 'Nothing to review.'}</p>
+      ) : (
+        <PagedList
+          key={tool}
+          label="hardening checks"
+          size={14}
+          items={selected}
+          search={{
+            placeholder: 'Check, port or test ID',
+            text: ({ source, check }) => [toolNames[source.tool], check.title, check.detail, check.severity].join(' '),
+          }}
+        >
+          {(page) =>
+            page.map(({ source, check }) => (
+              <div className="kw-security-line kw-audit-check" key={`${source.tool}:${check.id}`}>
+                <span className={`kw-severity risk-${check.severity}`}>{check.severity.toLowerCase()}</span>
+                <span>
+                  <b>{check.title}</b>
+                  {check.changed && !source.error && <small className="kw-pressure">New</small>}
+                  {check.detail && <small className="kw-muted">{check.detail}</small>}
+                </span>
+                <span className="kw-muted">
+                  {toolNames[source.tool]}
+                  {source.error && ' · Previous run'}
+                </span>
+              </div>
+            ))
+          }
+        </PagedList>
+      )}
+    </>
+  );
+}
+
 function Report({ scan, name, running }: { scan: SecurityScan; name: string; running: boolean }) {
   const [tab, setTab] = useState('Advisories');
   const warnings = coverageWarnings(scan);
@@ -178,7 +257,11 @@ function Report({ scan, name, running }: { scan: SecurityScan; name: string; run
   const versions = [scan.os, scan.kernel && `Linux ${scan.kernel}`, scan.docker && `Docker ${scan.docker}`];
   const urgent = scan.targets.some((t) => t.risks.some((r) => r.severity === 'CRITICAL'));
   const attention =
-    warnings.length || scan.reboot || scan.updates.some((u) => u.security) || scan.targets.some((t) => t.risks.length);
+    warnings.length ||
+    scan.reboot ||
+    scan.updates.some((u) => u.security) ||
+    scan.targets.some((t) => t.risks.length) ||
+    scan.audits?.some((s) => s.checks.some((c) => c.severity === 'HIGH' || c.severity === 'CRITICAL'));
   return (
     <div className="kw-stack">
       <section className="kw-panel kw-security-report">
@@ -233,7 +316,7 @@ function Report({ scan, name, running }: { scan: SecurityScan; name: string; run
       <section className="kw-panel">
         <div className="kw-heading">
           <div className="kw-mode">
-            {['Advisories', 'Updates', 'Coverage'].map((label) => (
+            {['Advisories', ...(scan.audits?.length ? ['Hardening'] : []), 'Updates', 'Coverage'].map((label) => (
               <button key={label} type="button" aria-pressed={tab === label} onClick={() => setTab(label)}>
                 {label}
                 {label === 'Updates' && ` (${scan.updates.length})`}
@@ -242,6 +325,7 @@ function Report({ scan, name, running }: { scan: SecurityScan; name: string; run
           </div>
         </div>
         {tab === 'Advisories' && <AdvisoryList key={scan.attemptedAt} scan={scan} />}
+        {tab === 'Hardening' && <HardeningList key={scan.attemptedAt} scan={scan} />}
         {tab === 'Updates' && (
           <>
             <p className="kw-muted">
@@ -293,6 +377,18 @@ function Report({ scan, name, running }: { scan: SecurityScan; name: string; run
                   {t.error || `${t.packages.toLocaleString()} package records`}
                   {t.eol && ' · End of support'}
                   {t.checkedAt && <small className="kw-muted">Last checked {date(t.checkedAt)}</small>}
+                </span>
+              </div>
+            ))}
+            {scan.audits?.map((s) => (
+              <div className="kw-security-line" key={s.tool}>
+                <span>
+                  <b>{toolNames[s.tool]}</b>
+                  <small className="kw-muted">{toolHelp[s.tool]}</small>
+                </span>
+                <span>
+                  {s.error || `${s.checks.length} ${s.checks.length === 1 ? 'item' : 'items'}`}
+                  {s.checkedAt && <small className="kw-muted">Last checked {date(s.checkedAt)}</small>}
                 </span>
               </div>
             ))}

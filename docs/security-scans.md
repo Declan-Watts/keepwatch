@@ -3,7 +3,7 @@
 Open **Security** to see the last check and the next run. Select a host and review **Advisories** for
 published fixes, **Updates** for APT or pacman candidates, or **Coverage** for checked apps, image tags and container
 names. Filter by host packages, applications or Docker images, then expand a package to see the advisory IDs.
-Search by CVE, package, severity or container.
+Search by CVE, package, severity or container. Hosts with optional audits also have a [Hardening tab](#hardening-and-exposure-checks).
 After applying updates, use **Scan now** to verify the result. Manual scans require owner login.
 
 ## Set up
@@ -127,3 +127,63 @@ under `/etc/systemd/system`. Set `SocketUser` to the SSH login. The login needs 
 Then run `sudo systemctl daemon-reload` and `sudo systemctl enable --now keepwatch-images.socket`.
 The helper maintains a separate cache. Its first scan may take several minutes. Use **Scan now** to verify
 that Coverage lists the running images. To disable, change the host configuration and stop and disable the socket.
+
+## Hardening and exposure checks
+
+Each host can also run four optional checks after the package scan. Results appear under **Hardening**
+and follow the same daily schedule and **Scan now**. Keepwatch never changes configuration, closes
+ports or logs in to services.
+
+![Hardening results for a demo host, with the Lynis score and checks sorted by severity](screenshots/security-hardening.png)
+
+| Check | Where it runs | What it reports |
+| --- | --- | --- |
+| [Lynis](https://cisofy.com/lynis/) | On the host, as root through a socket helper | Warnings and hardening suggestions, plus the hardening index |
+| [Docker Bench](https://github.com/docker/docker-bench-security) | On the host, as root through the same helper | CIS Docker Benchmark warnings for the daemon, images and containers |
+| [nmap](https://nmap.org/) | On the Keepwatch server | Every TCP port reachable on the configured addresses |
+| [Nuclei](https://github.com/projectdiscovery/nuclei) | On the Keepwatch server | Known exploited CVEs, exposed files and panels, misconfiguration and takeovers on the web ports nmap found |
+
+Nuclei loads only templates whose structure proves they are read-only: GET or HEAD requests to the scanned
+host and port, with no request bodies, credentials, payload lists, attack modes, scripts, workflows, DNS lookups,
+third-party URLs or interactsh callbacks. Keepwatch rebuilds that allowlist from the local template checkout on every run, because tags alone are
+unreliable. Within it, only the `kev`, `exposure`, `misconfig`, `config`, `unauth` and `takeover` templates at medium
+severity and above run, and those tagged `intrusive`, `dos`, `fuzz`, `bruteforce`, `default-login`, `osint`, `oast`,
+`rce`, `sqli`, `ssrf`, `file-upload` or `deserialization` are excluded. Redirects are not followed. It is limited to
+150 requests per second across all targets. Templates refresh before each run, with a two-minute limit.
+Scan only machines you own or are authorised to test.
+
+**Needs you** groups high and critical results into one finding per host. It also includes medium results
+from Lynis and Nuclei. New high or critical results trigger a notification when notifications are enabled.
+Low results stay on the Hardening tab.
+
+### Set up
+
+1. On the Keepwatch server install nmap from your distribution and a verified Nuclei release in
+   `/usr/local/bin` or `~/.local/bin`. Run `nuclei -ut` once to download the templates.
+2. For the helper, install Lynis from your distribution on the host. Install Docker Bench, pinned to a
+   reviewed commit, as `/usr/local/lib/keepwatch-audit/docker-bench`. Docker Bench identifies the daemon by the
+   newest process whose command line matches `dockerd`, which a process in a container can imitate. In
+   `get_command_line_args` in `functions/helper_lib.sh`, read the daemon's PID from
+   `systemctl show -p MainPID --value docker.service` for `dockerd`, and use `pgrep -u 0 -f -n` for other names. The helper skips check 5.7,
+   which runs each container's own `ps`. Build the helper on a trusted machine:
+
+   ```sh
+   bun build apps/server/src/security/audit-helper.ts --compile --minify --outfile dist/keepwatch-audit
+   ```
+
+   Install it as `/usr/local/lib/keepwatch-audit/report`. Keep the directory and files root-owned and not
+   writable by others. Install the [service](systemd/keepwatch-audit@.service) and
+   [socket](systemd/keepwatch-audit.socket), set `SocketUser` to the Keepwatch login, then run
+   `sudo systemctl daemon-reload` and `sudo systemctl enable --now keepwatch-audit.socket`.
+   The helper runs as root with a read-only filesystem and without mount, module or raw I/O capabilities. It reads
+   no input and returns only parsed results. A run takes about 10 minutes. Lynis sees a private `/tmp`.
+3. Add `audit` to the host. Each address must be a single IPv4 or IPv6 literal. Hostnames, ranges and scoped IPv6 are rejected.
+   Audits run after the package scan with their own two-hour limit:
+
+   ```yaml
+   - host_id: pve:qemu:122
+     audit:
+       helper: true
+       addresses: [192.0.2.20]
+       web: true
+   ```

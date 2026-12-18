@@ -29,6 +29,8 @@ collectors:
       - host_id: pve:qemu:122
         docker: true
         app_roots: [/srv/projects]
+        # Optional hardening checks are off by default. See docs/security-scans.md.
+        # audit: { helper: false, addresses: [], web: false }
         apps:
           - { name: Portal, path: /srv/portal }
       - { host_id: pve:qemu:123, ssh: keepwatch@media.example.test, docker: false }

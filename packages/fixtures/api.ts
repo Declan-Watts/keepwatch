@@ -6,6 +6,7 @@ import type {
   App,
   AppSuggestion,
   AppUrl,
+  AuditSource,
   BackupItem,
   BackupsView,
   CollectorStatus,
@@ -615,6 +616,7 @@ export function security(set: DemoSet = 'typical'): SecurityView {
             { name: 'git', installed: '2.43.0-1ubuntu7.1', candidate: '2.43.0-1ubuntu7.2', security: false },
           ],
           targets,
+          audits: devbox ? demoAudits(attemptedAt, incident) : undefined,
         },
       };
     }),
@@ -710,4 +712,74 @@ function hostsUpRange(series: RangeSeries, { up }: { up: number }): RangeSeries 
     series.max[i] = up;
   });
   return series;
+}
+
+/** Synthetic hardening and exposure results for the demo devbox. Addresses use the documentation range. */
+function demoAudits(checkedAt: string, incident: boolean): AuditSource[] {
+  return [
+    {
+      tool: 'lynis',
+      checkedAt,
+      score: 68,
+      checks: [
+        {
+          id: 'SSH-7408:root',
+          title: 'SSH permits root login',
+          severity: 'MEDIUM',
+          detail: 'SSH-7408 · PermitRootLogin (set YES to NO)',
+        },
+        { id: 'FIRE-4590', title: 'No active firewall rules found', severity: 'LOW', detail: 'FIRE-4590' },
+        { id: 'AUTH-9230', title: 'Configure password hashing rounds', severity: 'LOW', detail: 'AUTH-9230' },
+      ],
+    },
+    {
+      tool: 'docker-bench',
+      checkedAt,
+      checks: [
+        {
+          id: '5.32',
+          title: 'Ensure that the Docker socket is not mounted inside any containers',
+          severity: 'HIGH',
+          detail: 'agent-gateway',
+        },
+        {
+          id: '5.11',
+          title: 'Ensure that the memory usage for containers is limited',
+          severity: 'LOW',
+          detail: 'builder, preview',
+        },
+      ],
+    },
+    {
+      tool: 'nmap',
+      checkedAt,
+      checks: [
+        ...(incident
+          ? [
+              {
+                id: 'tcp/5432@192.0.2.20',
+                title: 'Database reachable on the network · 192.0.2.20:5432',
+                severity: 'HIGH' as const,
+                detail: 'postgresql · PostgreSQL DB',
+                changed: true,
+              },
+            ]
+          : []),
+        { id: 'tcp/22@192.0.2.20', title: 'Open port · 192.0.2.20:22', severity: 'LOW', detail: 'ssh · OpenSSH 9.6p1' },
+        { id: 'tcp/443@192.0.2.20', title: 'Open port · 192.0.2.20:443', severity: 'LOW', detail: 'http · nginx' },
+      ],
+    },
+    {
+      tool: 'nuclei',
+      checkedAt,
+      checks: [
+        {
+          id: 'git-config@https://192.0.2.20/.git/config',
+          title: 'Git config exposed',
+          severity: 'MEDIUM',
+          detail: 'https://192.0.2.20/.git/config',
+        },
+      ],
+    },
+  ];
 }
