@@ -14,7 +14,7 @@ import {
   handleAgentReport,
   mapAgentReports,
 } from '../src/collectors/agent';
-import { withAgent } from '../src/store/live-hosts';
+import { agentHistoryIds, agentsByHost, aliasesByHost, withAgent } from '../src/store/live-hosts';
 
 const dir = mkdtempSync(join(tmpdir(), 'kw-agent-'));
 const tokensFile = join(dir, 'agent-tokens.json');
@@ -332,4 +332,44 @@ test('the agent fills usage another collector lacks, and never replaces it', () 
     uptimeSeconds: 50,
     disks: [{ id: 'sda' }],
   });
+});
+
+test("a guest's own agent wins over an alias, whichever reported last; an alias stands in only alone", () => {
+  // beszel:web is the Beszel system Proxmox guest pve:qemu:122 pairs with; both have an enrolled agent.
+  const canonical = (id: string) => (id === 'beszel:web' || id === 'beszel:web-old' ? 'pve:qemu:122' : id);
+  const agent = (id: string, receivedAt: string, cpuPct: number) => ({
+    id,
+    name: id,
+    kind: 'device' as const,
+    status: 'ok' as const,
+    cpuPct,
+    agentReport: { receivedAt, intervalSeconds: 60, version: '0.1.0', fresh: true, skipped: [] },
+  });
+  const own = agent('pve:qemu:122', '2026-10-15T11:00:00.000Z', 40);
+  const alias = agent('beszel:web', '2026-10-15T11:05:00.000Z', 7);
+  const older = agent('beszel:web-old', '2026-10-15T10:00:00.000Z', 3);
+  const solo = agent('nas', '2026-10-15T11:00:00.000Z', 1);
+  for (const order of [
+    [own, alias, solo],
+    [alias, own, solo],
+  ]) {
+    const chosen = agentsByHost(order, canonical);
+    expect(chosen.get('pve:qemu:122')?.cpuPct).toBe(40);
+    expect(chosen.get('nas')?.cpuPct).toBe(1);
+    expect(chosen.size).toBe(2);
+  }
+  // No direct report: the latest alias stands in.
+  expect(agentsByHost([older, alias], canonical).get('pve:qemu:122')?.cpuPct).toBe(7);
+  expect(agentsByHost([alias, older], canonical).get('pve:qemu:122')?.cpuPct).toBe(7);
+});
+
+test('agent history ids come from the host id and its aliases, the own id strongest', () => {
+  const aliases = aliasesByHost(new Map([['beszel:web', 'pve:qemu:122']]));
+  expect(aliases.get('pve:qemu:122')).toEqual(['beszel:web']);
+  expect(agentHistoryIds('pve:qemu:122', aliases.get('pve:qemu:122'))).toEqual([
+    agentMetricId('beszel:web'),
+    agentMetricId('pve:qemu:122'),
+  ]);
+  // A host with no live report still has its own id: stored history stays readable.
+  expect(agentHistoryIds('web-01')).toEqual([agentMetricId('web-01')]);
 });

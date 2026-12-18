@@ -1,4 +1,5 @@
 import type { HostDetail, Usage } from '@keepwatch/shared';
+import { agentMetricId } from '../collectors/agent';
 import { type DiskThresholds, diskCheck, diskReason } from '../rules';
 
 export function uniqueHost(hosts: HostDetail[], predicate: (host: HostDetail) => boolean) {
@@ -71,4 +72,39 @@ export function withAgent(host: HostDetail, agent: HostDetail): HostDetail {
     uptimeSeconds: host.uptimeSeconds ?? agent.uptimeSeconds,
     pools: host.pools?.length ? host.pools : agent.pools,
   };
+}
+
+/**
+ * The agent report each lab host uses, keyed by the host's id. Two enrolled agents can land on one host: the guest's
+ * own (enrolled as the guest's id) and an alias, such as a Beszel system id that `canonical` pairs with the guest. The
+ * exact id always wins; an alias stands in only when the host has no report of its own, and among aliases the latest
+ * report wins. A host only an agent reports is keyed by its own id.
+ */
+export function agentsByHost(agents: HostDetail[], canonical: (id: string) => string): Map<string, HostDetail> {
+  const out = new Map<string, HostDetail>();
+  const receivedAt = (host: HostDetail) => host.agentReport?.receivedAt ?? '';
+  for (const agent of agents) {
+    const hostId = canonical(agent.id);
+    const current = out.get(hostId);
+    const own = (host: HostDetail) => host.id === hostId;
+    const better = !current || (own(agent) !== own(current) ? own(agent) : receivedAt(agent) > receivedAt(current));
+    if (better) out.set(hostId, agent);
+  }
+  return out;
+}
+
+/**
+ * The history ids a host's agent usage may be recorded under, weakest first: each alias's, then the host's own, so
+ * the guest's own agent wins any bucket both hold. Derived from the host id and its aliases, never from which reports
+ * are live: a guest whose agent went quiet keeps its stored history on the charts.
+ */
+export function agentHistoryIds(hostId: string, aliases: readonly string[] = []): string[] {
+  return [...aliases.filter((alias) => alias !== hostId), hostId].map(agentMetricId);
+}
+
+/** Canonical host id → the other ids that pair with it (`guestIds` inverted), in pairing order. */
+export function aliasesByHost(guestIds: ReadonlyMap<string, string>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [alias, hostId] of guestIds) out.set(hostId, [...(out.get(hostId) ?? []), alias]);
+  return out;
 }

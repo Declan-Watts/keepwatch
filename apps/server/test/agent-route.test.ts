@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collect } from '../../agent/src/collect';
 import { fakeMetrics, fakeRun, fullOutputs } from '../../agent/test/fakes';
-import { addAgentToken } from '../src/agent-tokens';
+import { addAgentToken, revokeAgentToken } from '../src/agent-tokens';
 import { createAgentApi, createApi } from '../src/api';
 import { newCredential, writePrivate } from '../src/auth';
 import { parseConfig } from '../src/config';
@@ -176,6 +176,22 @@ test('a host enrolled as agent:web-01 never shares history with the agent usage 
     expect(range('web-01').values.filter((value) => value !== null)).toEqual([40]);
     expect(range('web-01')).toEqual(range('agent/web-01'));
     expect(range('agent:web-01').values.filter((value) => value !== null)).toEqual([7]);
+    // web-01's agent goes away and its report is pruned: its stored history still reads under its host id.
+    revokeAgentToken(file, 'web-01');
+    const { promise: pruned, resolve: donePruning } = Promise.withResolvers<void>();
+    const stop = watch.subscribe((event) => {
+      if (event.type === 'collector' && event.status.id === 'agent') donePruning();
+    });
+    try {
+      // Run the agent collector now instead of waiting out its interval.
+      (watch as unknown as { scheduler: { runNow(id: string): boolean } }).scheduler.runNow('agent');
+      await Promise.race([pruned, Bun.sleep(2500).then(() => Promise.reject(new Error('no collector run')))]);
+    } finally {
+      stop();
+    }
+    expect(watch.read().hosts.map((h) => h.id)).not.toContain('web-01');
+    expect(cpu('web-01')).toEqual([40]);
+    expect(range('web-01').values.filter((value) => value !== null)).toEqual([40]);
   } finally {
     await watch.close();
   }
