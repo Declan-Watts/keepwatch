@@ -4,7 +4,13 @@
  */
 import { existsSync } from 'node:fs';
 
-export type RunResult = { ok: true; code: number; stdout: string } | { ok: false; reason: string };
+/**
+ * `exited` settles once the child has really exited. A failed run that started a child carries it: on the deadline the
+ * runner stops waiting, but a child stuck in uninterruptible I/O can outlive SIGKILL.
+ */
+export type RunResult =
+  | { ok: true; code: number; stdout: string }
+  | { ok: false; reason: string; exited?: Promise<unknown> };
 export type Run = (argv: string[]) => Promise<RunResult>;
 
 export const trustedDirs = ['/usr/bin', '/usr/sbin', '/bin', '/sbin'];
@@ -28,8 +34,9 @@ export function resolveTool(command: string, exists: (file: string) => boolean =
 
 /**
  * On the deadline the command gets SIGTERM, then SIGKILL after 2 s, and its output is no longer read: a run never
- * waits past the deadline + 3 s, even if the process ignores both signals. A run never throws: a tool that can't be
- * started (permissions, gone, not a program) or whose output breaks off is a failed result.
+ * waits past the deadline + 3 s, even if the process ignores both signals (its result's `exited` says when the child is
+ * really gone). A run never throws: a tool that can't be started (permissions, gone, not a program) or whose output
+ * breaks off is a failed result.
  */
 export function commandRunner(
   timeoutMs = 10_000,
@@ -42,6 +49,7 @@ export function commandRunner(
     const proc = start([file, ...args]);
     if (!proc) return { ok: false, reason: 'cannot start' };
     const reader = proc.stdout.getReader();
+    const exited = proc.exited.catch(() => {});
     const timers: ReturnType<typeof setTimeout>[] = [];
     const { promise: backstop, resolve: giveUp } = Promise.withResolvers<RunResult>();
     let timedOut = false;
@@ -51,7 +59,7 @@ export function commandRunner(
         proc.kill('SIGTERM');
         reader.cancel().catch(() => {});
         timers.push(setTimeout(() => proc.kill('SIGKILL'), killGraceMs));
-        timers.push(setTimeout(() => giveUp({ ok: false, reason: 'timed out' }), killGraceMs + 1000));
+        timers.push(setTimeout(() => giveUp({ ok: false, reason: 'timed out', exited }), killGraceMs + 1000));
       }, timeoutMs),
     );
     const read = async (): Promise<RunResult> => {
@@ -64,18 +72,18 @@ export function commandRunner(
         if (size > maxBytes) {
           proc.kill('SIGKILL');
           reader.cancel().catch(() => {});
-          return { ok: false, reason: 'output too large' };
+          return { ok: false, reason: 'output too large', exited };
         }
         chunks.push(value);
       }
       const code = await proc.exited;
-      if (timedOut) return { ok: false, reason: 'timed out' };
+      if (timedOut) return { ok: false, reason: 'timed out', exited };
       return { ok: true, code, stdout: Buffer.concat(chunks).toString('utf8') };
     };
     const readSafely = () =>
       read().catch((): RunResult => {
         proc.kill('SIGKILL');
-        return { ok: false, reason: timedOut ? 'timed out' : 'read failed' };
+        return { ok: false, reason: timedOut ? 'timed out' : 'read failed', exited };
       });
     try {
       return await Promise.race([readSafely(), backstop]);

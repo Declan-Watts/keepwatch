@@ -57,7 +57,7 @@ test('missing tools are skipped with a reason; iptables is the firewall fallback
       'iptables-save': { ok: true, code: 0, stdout: iptablesOut },
       journalctl: { ok: true, code: 1, stdout: '' },
     }),
-    { ...options, metrics: async () => 'unreadable /proc' },
+    { ...options, metrics: async () => ({ skipped: 'unreadable /proc' }) },
   );
   expect(report.firewall?.backend).toBe('iptables');
   expect(report.containers).toBeUndefined();
@@ -91,6 +91,15 @@ test('a runner or a source that throws is skipped; the other sources are still s
     { source: 'smart', reason: 'cannot run' },
     { source: 'metrics', reason: 'failed' },
   ]);
+});
+
+test('metrics read in part are sent, and why the rest is missing is listed under skipped', async () => {
+  const report = await collect(fakeRun(fullOutputs), {
+    ...options,
+    metrics: async () => ({ metrics: { cpuPct: 12 }, skipped: 'file system probe still running' }),
+  });
+  expect(report.metrics).toEqual({ cpuPct: 12 });
+  expect(report.skipped).toEqual([{ source: 'metrics', reason: 'file system probe still running' }]);
 });
 
 test('a source that throws before returning a promise is skipped like one that rejects', async () => {
@@ -186,8 +195,8 @@ test('command runner: missing tool, minimal env, output cap', async () => {
         .map((l) => l.split('=')[0])
         .sort(),
   ).toEqual(['LANG', 'LC_ALL', 'PATH']);
-  expect(await run(['seq', '1', '1000'])).toEqual({ ok: false, reason: 'output too large' });
-  expect(await commandRunner(50)(['sleep', '2'])).toEqual({ ok: false, reason: 'timed out' });
+  expect(await run(['seq', '1', '1000'])).toMatchObject({ ok: false, reason: 'output too large' });
+  expect(await commandRunner(50)(['sleep', '2'])).toMatchObject({ ok: false, reason: 'timed out' });
 });
 
 test('command runner: a tool that cannot be started is a failed result, never a throw', async () => {
@@ -221,7 +230,7 @@ test('trusted binaries only: PATH is never searched; a run that ignores SIGTERM 
     expect(env.ok && env.stdout).not.toContain('HIJACKED');
     const started = Date.now();
     const result = await commandRunner(100, 4 * 1024 * 1024, () => stubborn)(['stubborn']);
-    expect(result).toEqual({ ok: false, reason: 'timed out' });
+    expect(result).toMatchObject({ ok: false, reason: 'timed out' });
     expect(Date.now() - started).toBeLessThan(3100 + 500);
   } finally {
     process.env.PATH = path;

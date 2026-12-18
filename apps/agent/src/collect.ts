@@ -4,6 +4,7 @@ import {
   type Container,
   type FirewallSummary,
   fitReport,
+  type HostMetrics,
   type JournalLine,
   type Listening,
   type SmartDisk,
@@ -131,6 +132,9 @@ export async function collect(unsafeRun: Run, options: CollectOptions): Promise<
     isolate(() => disks(run)),
     metrics ? isolate(metrics) : undefined,
   ]);
+  // Metrics can be partly there: what was read is sent, and why the rest is missing goes under `skipped`.
+  const { metrics: hostMetrics, skipped: metricsSkipped } =
+    typeof usage === 'string' ? { skipped: usage } : (usage ?? {});
   return fitReport({
     hostId: options.hostId,
     hostname: options.hostname,
@@ -142,7 +146,7 @@ export async function collect(unsafeRun: Run, options: CollectOptions): Promise<
     firewall: keep('firewall', fw),
     journal: keep('journal', lines),
     disks: keep('smart', smart),
-    metrics: keep('metrics', usage),
+    metrics: keep<HostMetrics>('metrics', metricsSkipped) ?? hostMetrics,
     skipped: skipped.length ? skipped : undefined,
   });
 }

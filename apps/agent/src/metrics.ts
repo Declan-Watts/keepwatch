@@ -9,8 +9,8 @@ import type { Filesystem, HostMetrics } from './report';
 import type { Run } from './run';
 
 export type ReadFile = (path: string) => Promise<string | undefined>;
-/** Metrics for one report, or why there are none. Keeps its own state between calls. */
-export type MetricsReader = () => Promise<HostMetrics | string>;
+/** Metrics for one report, and why some or all are missing. Keeps its own state between calls. */
+export type MetricsReader = () => Promise<{ metrics?: HostMetrics; skipped?: string }>;
 
 /** The only files the agent reads. */
 export const procFiles = ['/proc/stat', '/proc/meminfo', '/proc/loadavg', '/proc/uptime', '/proc/self/mounts'];
@@ -231,9 +231,16 @@ export function boundMetrics(m: HostMetrics): HostMetrics | undefined {
 
 /* ------------------------------------------------------------- reader */
 
+/** Why file systems are missing while an earlier `stat` or `df` is still running. */
+export const probeBusy = 'file system probe still running';
+
 /**
  * Linux metrics from `/proc` and `df`. The first call samples `/proc/stat` twice, `firstSampleMs` apart; later calls
  * compare with the sample from the call before.
+ *
+ * At most one file system probe (`stat`, then `df`) is in flight. A child stuck in uninterruptible I/O (a dying disk,
+ * a hung NFS mount) can outlive the runner's SIGKILL, so the probe counts as running until every child it started
+ * has really exited. Until then each report leaves file systems out and says why, rather than start another child.
  */
 export function linuxMetrics(
   run: Run,
@@ -242,6 +249,7 @@ export function linuxMetrics(
   firstSampleMs = 1000,
 ): MetricsReader {
   let previous: CpuTimes | undefined;
+  let probing = false;
   const cpu = async () => {
     let before = previous;
     if (!before) {
@@ -252,16 +260,33 @@ export function linuxMetrics(
     previous = now;
     return { pct: before && now ? cpuPct(before, now) : undefined, cpus: now?.cpus || undefined };
   };
-  const filesystems = async () => {
+  const probe = async (tracked: Run) => {
     const entries = parseMounts((await read('/proc/self/mounts')) ?? '');
     if (!entries.length) return;
     // stat exits 1 when one path can't be read; the others are still printed. A timeout leaves file systems out.
-    const stat = await run(statArgv(entries.map((m) => m.mount)));
+    const stat = await tracked(statArgv(entries.map((m) => m.mount)));
     const mounts = stat.ok ? pickFilesystems(entries, parseStat(stat.stdout)) : [];
     if (!mounts.length) return;
     // df exits 1 when one mount can't be read; the others are still printed.
-    const result = await run(dfArgv(mounts.map((m) => m.mount)));
+    const result = await tracked(dfArgv(mounts.map((m) => m.mount)));
     return result.ok ? parseDf(result.stdout, mounts) : undefined;
+  };
+  const filesystems = async (): Promise<Filesystem[] | typeof probeBusy | undefined> => {
+    if (probing) return probeBusy;
+    probing = true;
+    const children: Promise<unknown>[] = [];
+    const tracked: Run = async (argv) => {
+      const result = await run(argv);
+      if (!result.ok && result.exited) children.push(result.exited);
+      return result;
+    };
+    try {
+      return await probe(tracked);
+    } finally {
+      void Promise.allSettled(children).then(() => {
+        probing = false;
+      });
+    }
   };
   return async () => {
     const [processor, meminfo, loadavg, uptime, fs] = await Promise.all([
@@ -277,8 +302,9 @@ export function linuxMetrics(
       memory: meminfo ? parseMeminfo(meminfo) : undefined,
       load: loadavg ? parseLoadavg(loadavg) : undefined,
       uptimeSeconds: uptime ? parseUptime(uptime) : undefined,
-      filesystems: fs?.length ? fs : undefined,
+      filesystems: Array.isArray(fs) && fs.length ? fs : undefined,
     });
-    return metrics ?? 'unreadable /proc';
+    if (!metrics) return { skipped: 'unreadable /proc' };
+    return fs === probeBusy ? { metrics, skipped: probeBusy } : { metrics };
   };
 }

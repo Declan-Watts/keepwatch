@@ -28,7 +28,9 @@ Usage reads only the five `/proc` files listed, and stops after the first 1 MB o
 disk file systems (ext4, xfs, btrfs, zfs, vfat and the like), so tmpfs, overlay, squashfs, network and pseudo file
 systems are never read. File bind mounts such as `/etc/hosts` are not file systems and are left out: `stat` tells them
 apart. Both run as commands under the deadline, so a stalled mount (a hung FUSE disk) can't stall the agent: that
-round's report goes out without file systems. A full disk counts as 100% even when `df` shows negative space left. A
+round's report goes out without file systems. Only one `stat` or `df` runs at a time: a child stuck in disk I/O can
+outlive SIGKILL, so until it has really exited, each report leaves file systems out and lists `metrics` under
+`skipped` (`file system probe still running`) instead of starting another. A full disk counts as 100% even when `df` shows negative space left. A
 value too large for the report is left out and the rest is sent. The first report samples CPU over one second.
 
 Usage is the whole host's, not a container's: `/proc` is not cgroup-aware, so in a container the agent still reports
