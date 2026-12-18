@@ -91,6 +91,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   absolute path), make sure root owns it and the directories above it and only root can write them, and make
   `token_file` an absolute path to a file owned by `root:root` with mode 0600. The agent README has the commands.
 - Flapping counts confirmed up/down changes saved with their exact time, not per-minute samples.
+  The new `check_status` table starts empty, so for the first 24 h after upgrading flapping has no history and
+  can't fire.
 
 ## 0.1.0 (2026-12-11)
 
