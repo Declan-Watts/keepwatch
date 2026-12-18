@@ -124,12 +124,16 @@ export async function sourceJson<T>(
       redirect: 'error',
     });
     if (!response.ok) {
-      // The body is never read; abort first so an endless error page stops downloading, then cancel it.
-      stop.abort();
-      await response.body?.cancel().catch(() => undefined);
+      // The body is never read; abort first so an endless error page stops downloading.
+      await discard(response, stop);
       throw new SourceHttpError(source, response.status);
     }
-    text = maxBytes === undefined ? await response.text() : await readBounded(source, response, maxBytes, stop);
+    if (maxBytes === undefined) text = await response.text();
+    else {
+      const body = await readCapped(response, maxBytes, 10_000, { abort: stop });
+      if (body === 'too-large' || body === 'timeout') throw new SourceRequestError(source, body);
+      text = body;
+    }
   } catch (error) {
     if (error instanceof CollectorError) throw error;
     throw new SourceRequestError(source, requestFailure(error));
@@ -145,31 +149,6 @@ export async function sourceJson<T>(
   throw new SourceRequestError(source, 'unexpected');
 }
 
-/** Reads a body as text, stopping the request as soon as it passes `maxBytes` (Content-Length or not). */
-async function readBounded(source: string, response: Response, maxBytes: number, stop: AbortController) {
-  const tooLarge = async () => {
-    stop.abort();
-    await response.body?.cancel().catch(() => undefined);
-    return new SourceRequestError(source, 'too-large');
-  };
-  if (Number(response.headers.get('content-length')) > maxBytes) throw await tooLarge();
-  if (!response.body) return '';
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > maxBytes) {
-      reader.releaseLock();
-      throw await tooLarge();
-    }
-    chunks.push(value);
-  }
-  return new Blob(chunks).text();
-}
-
 export async function batch<T, U>(rows: T[], limit: number, fn: (row: T) => Promise<U>): Promise<U[]> {
   const results: U[] = [];
   for (let i = 0; i < rows.length; i += limit) {
@@ -180,4 +159,68 @@ export async function batch<T, U>(rows: T[], limit: number, fn: (row: T) => Prom
     }
   }
   return results;
+}
+
+/**
+ * Drops a body that will not be read: aborts `stop` (the fetch's own controller) first, since on Bun 1.3 cancelling a
+ * fetch body leaves the connection open and the download going, then cancels the stream.
+ */
+export async function discard(message: { body: ReadableStream<Uint8Array> | null }, stop?: AbortController) {
+  stop?.abort();
+  await message.body?.cancel().catch(() => undefined);
+}
+
+/** What `readCapped` can do besides cancelling the body when it stops early. */
+export interface ReadCappedOptions {
+  /**
+   * The fetch's own controller, aborted before the body is cancelled whenever reading stops early (over `max`,
+   * whether by Content-Length or while streaming, or past the deadline). On Bun 1.3 cancelling a fetch body does
+   * not close the connection, and the download goes on in the background; aborting the request does. Leave it out
+   * for a body that is not a fetch's, such as an incoming request.
+   */
+  abort?: AbortController;
+}
+
+/**
+ * A request or response body as text, or why it was cut off: over `max` bytes, or not finished within `deadlineMs`.
+ * Stops at the limit (or at once when Content-Length is already over it), so an oversized body is never buffered
+ * whole: it aborts `options.abort` if given, then cancels the stream.
+ */
+export async function readCapped(
+  message: { headers: Headers; body: ReadableStream<Uint8Array> | null },
+  max: number,
+  deadlineMs: number,
+  options: ReadCappedOptions = {},
+): Promise<string | 'too-large' | 'timeout'> {
+  const length = Number(message.headers.get('content-length') ?? 0);
+  if (length > max) {
+    await discard(message, options.abort);
+    return 'too-large';
+  }
+  const reader = message.body?.getReader();
+  if (!reader) return '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), deadlineMs);
+  });
+  const stop = (why: 'too-large' | 'timeout') => {
+    options.abort?.abort();
+    reader.cancel().catch(() => {});
+    return why;
+  };
+  try {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const next = await Promise.race([reader.read(), expired]);
+      if (next === 'timeout') return stop('timeout');
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > max) return stop('too-large');
+      chunks.push(next.value);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  } finally {
+    clearTimeout(timer);
+  }
 }
