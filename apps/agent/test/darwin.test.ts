@@ -11,7 +11,16 @@ import {
   parsePfRules,
   parseUnifiedLog,
 } from '../src/darwin';
-import { cpuTimesFromOs, darwinMetrics, parseDarwinMounts, parseDf, parseSysctl, parseVmStat } from '../src/metrics';
+import {
+  cpuTimesFromOs,
+  darwinMetrics,
+  parseDarwinMounts,
+  parseDf,
+  parseSysctl,
+  parseVmStat,
+  probeBusy,
+} from '../src/metrics';
+import type { Run } from '../src/run';
 import {
   aclAllowsNothing,
   commandRunner,
@@ -661,4 +670,39 @@ test('the mount table is read once per check, and only when a check needs it', (
   // Linux has no such flag: there it isn't asked for.
   expect(pathFs('linux').ownershipIgnored).toBeUndefined();
   expect(pathFs('darwin').ownershipIgnored).toBeFunction();
+});
+
+test('macOS keeps one file system probe at a time too: a stuck df blocks only file systems', async () => {
+  const { promise: exited, resolve: exit } = Promise.withResolvers<number>();
+  const calls: string[][] = [];
+  let stuck = true;
+  const good = fakeRun(darwinOutputs);
+  const run: Run = async (argv) => {
+    calls.push(argv);
+    return argv[0] === 'df' && stuck ? { ok: false, reason: 'timed out', exited } : good(argv);
+  };
+  let sample = 0;
+  const metrics = darwinMetrics(
+    run,
+    () => osCpuSamples[Math.min(sample++, 1)] ?? [],
+    async () => {},
+    () => Date.parse('2025-10-15T00:00:00Z'),
+  );
+  const first = await metrics();
+  expect(first.skipped).toBeUndefined();
+  expect(first.metrics?.filesystems).toBeUndefined();
+  const next = await metrics();
+  expect(next.skipped).toBe(probeBusy);
+  expect(next.metrics).toMatchObject({ cpus: 10, uptimeSeconds: 86_400 });
+  expect(calls.filter((argv) => argv[0] === 'mount' || argv[0] === 'df').map((argv) => argv[0])).toEqual([
+    'mount',
+    'df',
+  ]);
+  stuck = false;
+  exit(137);
+  await exited;
+  await Bun.sleep(0);
+  const after = await metrics();
+  expect(after.skipped).toBeUndefined();
+  expect(after.metrics?.filesystems?.length).toBeGreaterThan(0);
 });

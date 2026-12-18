@@ -344,7 +344,7 @@ async function usage(run: Run, mounts: { mount: string; type: string }[]) {
   return filesystems.length ? filesystems : undefined;
 }
 
-/** Why file systems are missing while an earlier `stat` or `df` is still running. */
+/** Why file systems are missing while an earlier file system probe (`stat`, `mount` or `df`) is still running. */
 export const probeBusy = 'file system probe still running';
 
 /**
@@ -427,7 +427,10 @@ export function linuxMetrics(
   };
 }
 
-/** macOS metrics from `os.cpus()`, `sysctl`, `vm_stat`, `mount` and `df`. */
+/**
+ * macOS metrics from `os.cpus()`, `sysctl`, `vm_stat`, `mount` and `df`. As on Linux, at most one file system probe
+ * (`mount`, then `df`) is in flight.
+ */
 export function darwinMetrics(
   run: Run,
   cpus: () => Parameters<typeof cpuTimesFromOs>[0] = osCpus,
@@ -440,7 +443,9 @@ export function darwinMetrics(
     const result = await runner(argv);
     return result.ok && result.code === 0 ? result.stdout : '';
   };
-  const localFilesystems = async () => usage(run, parseDarwinMounts(await stdout(run, mountArgv)));
+  const localFilesystems = oneProbe(run, async (tracked) =>
+    usage(tracked, parseDarwinMounts(await stdout(tracked, mountArgv))),
+  );
   return async () => {
     const [processor, sysctl, vmStat, filesystems] = await Promise.all([
       cpu(),
