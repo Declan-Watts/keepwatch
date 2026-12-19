@@ -2,6 +2,7 @@
  * Browser-demo handlers for actions, approvals, the assistant and agents (no server). Runs are simulated client-side
  * from their start time (see simulateRun), so nothing keeps timers alive. Invented data only.
  */
+
 import type { DemoSet } from '@keepwatch/fixtures';
 import * as fixtures from '@keepwatch/fixtures/actions';
 import type {
@@ -15,6 +16,7 @@ import type {
   PowerSchedule,
   RunbookId,
 } from '@keepwatch/shared';
+import { scheduleVersion } from '@keepwatch/shared';
 import { readPowerWindow } from '../lib/powerSchedule';
 import { simulateRun } from '../lib/runFlow';
 import { demoCloudPlan, demoCloudRunbook, finishDemoCloud } from './demoCloud';
@@ -69,14 +71,23 @@ function current(set: DemoSet, id: string, nowMs: number): ActionRun | undefined
     const window = readPowerWindow(r.plan.params);
     const { hostId } = r.plan;
     const s = state[set];
-    if (window && !s.schedules.some((entry) => entry.hostId === hostId)) {
+    const previous = r.plan.params.previous;
+    const saved = s.schedules.find((row) => row.hostId === hostId);
+    if (window && saved && previous === scheduleVersion(saved)) {
+      Object.assign(saved, window, { nextOff: undefined, nextOn: undefined });
+      r.run = { ...r.run, result: 'Schedule updated' };
+    } else if (window && !saved && !previous) {
       s.schedules = [
         { ...window, hostId, active: true, id: `sched-${r.run.id}`, createdAt: r.run.finishedAt ?? r.run.createdAt },
         ...s.schedules,
       ];
       r.run = { ...r.run, result: 'Schedule saved' };
     } else {
-      r.run = { ...r.run, status: 'failed', result: window ? 'Already has a schedule' : 'Invalid schedule' };
+      r.run = {
+        ...r.run,
+        status: 'failed',
+        result: previous ? 'Schedule changed' : window ? 'Already has a schedule' : 'Invalid schedule',
+      };
     }
   }
   return r.run;
@@ -98,14 +109,7 @@ export function getDemoActions(set: DemoSet, nowMs = Date.now()): ActionsView {
     ? view.runbooks
     : [...view.runbooks, demoCloudRunbook(set)];
   const { schedules } = state[set];
-  const available = runbooks.map((book) => {
-    if (book.id !== 'power-schedule') return book;
-    // The fixture's targets omit guests that already have a schedule. Deleting it frees that guest.
-    const guests = new Set([...book.targets, ...(view.schedules ?? []).map((s) => s.hostId)]);
-    for (const s of schedules) guests.delete(s.hostId);
-    return { ...book, targets: [...guests], unavailable: guests.size ? book.unavailable : 'No eligible guests' };
-  });
-  return { ...view, runbooks: available, schedules, runs: [...mine, ...view.runs] };
+  return fixtures.demoScheduleTargets({ ...view, runbooks, runs: [...mine, ...view.runs] }, schedules);
 }
 
 export function planDemoAction(
@@ -125,7 +129,12 @@ export function planDemoAction(
     plan = { ...base, id, expiresAt };
     if (input.runbookId === 'power-schedule') {
       if (!readPowerWindow(plan.params)) plan.blockers = ['Invalid schedule'];
-      else if (s.schedules.some((row) => row.hostId === input.hostId)) plan.blockers = ['Already has a schedule'];
+      else {
+        const saved = s.schedules.find((row) => row.hostId === input.hostId);
+        if (plan.params.previous && (!saved || scheduleVersion(saved) !== plan.params.previous))
+          plan.blockers = ['Schedule changed'];
+        else if (saved && !plan.params.previous) plan.blockers = ['Already has a schedule'];
+      }
     }
   }
   s.plans.set(plan.id, plan);

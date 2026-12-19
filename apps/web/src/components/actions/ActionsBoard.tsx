@@ -257,6 +257,11 @@ export function ActionsBoard({
             schedules={view.schedules}
             hostId={hostId}
             showEmpty={tab === 'schedules'}
+            onEdit={
+              view.enabled && view.runbooks.some((r) => r.id === 'power-schedule')
+                ? (s) => setTarget({ runbookId: 'power-schedule', hostId: s.hostId, editSchedule: s })
+                : undefined
+            }
             onNew={power && view.enabled ? () => setTarget({ runbookId: power.id, hostId }) : undefined}
           />
         )}

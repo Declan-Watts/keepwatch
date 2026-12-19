@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { HostDetail } from '@keepwatch/shared';
+import { scheduleVersion } from '@keepwatch/shared';
 import { ActionEngine } from '../src/actions/engine';
 import { powerRunbooks, powerScheduleRunbook } from '../src/actions/runbooks/power';
 import type { ProxmoxWriter } from '../src/actions/types';
@@ -169,6 +170,37 @@ describe('saving a schedule', () => {
     expect(calls).toEqual([]);
   });
 
+  test('an approved edit retains identity and pause, rejects stale plans and never operates a guest', async () => {
+    const { engine, schedules, save, calls } = setup();
+    const hostId = 'pve:qemu:301';
+    const saved = await save(hostId, MON_FRI);
+    schedules.setActive(saved.id, false);
+    const params = { off: '22:15', on: '06:30', days: ['sat', 'sun'], previous: scheduleVersion(saved) };
+    const plan = await engine.plan({ runbookId: 'power-schedule', hostId, params }, 'owner');
+    const stale = await engine.plan(
+      { runbookId: 'power-schedule', hostId, params: { ...params, off: '21:00' } },
+      'owner',
+    );
+    expect(plan.steps[0]?.command).toContain('22:15');
+    expect(schedules.get(saved.id)?.off).toBe('23:30');
+    await engine.run(plan.id, 'owner');
+    await engine.idle();
+    expect(schedules.list()).toHaveLength(1);
+    expect(schedules.get(saved.id)).toMatchObject({
+      active: false,
+      off: '22:15',
+      days: ['sat', 'sun'],
+      createdAt: saved.createdAt,
+    });
+    const blocked = await engine.run(stale.id, 'owner');
+    await engine.idle();
+    expect(engine.get(blocked.id)?.status).toBe('failed');
+    expect(schedules.get(saved.id)?.off).toBe('22:15');
+    await expect(engine.plan({ runbookId: 'power-schedule', hostId: 'pve:qemu:302', params }, 'owner')).rejects.toThrow(
+      'Schedule changed',
+    );
+    expect(calls).toEqual([]);
+  });
   test('one schedule per guest, and bad times are refused', async () => {
     const { engine, save } = setup();
     await save('pve:qemu:301', MON_FRI);

@@ -183,6 +183,11 @@ export interface PowerSchedule {
   lastRun?: ScheduleRun;
 }
 
+// Bind an edit to the window the owner saw, including its guest and schedule identity.
+export function scheduleVersion(s: PowerSchedule) {
+  return JSON.stringify([s.id, s.hostId, s.off, s.on, s.days]);
+}
+
 /* ----------------------------------------------------------- approvals */
 
 export interface Approval {

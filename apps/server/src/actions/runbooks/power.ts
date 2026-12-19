@@ -5,7 +5,9 @@
  * Plans only read `ctx.hosts()`; every write goes through `ctx.proxmox` inside a step's `run`/`undo`. State problems
  * (wrong power state, name clash) are plan blockers; malformed params throw ActionError 400.
  */
+
 import type { HostDetail, Runbook, RunbookId } from '@keepwatch/shared';
+import { scheduleVersion } from '@keepwatch/shared';
 import { describeSchedule, type PowerSchedules, parseDays, scheduleInput, WEEKDAYS } from '../../schedules';
 import { snapshotName } from '../proxmox-writer';
 import {
@@ -344,19 +346,28 @@ export function powerScheduleRunbook(schedules: PowerSchedules): RunbookImpl {
       const input = scheduleInput.safeParse({ hostId, off: params.off, on: params.on, days: parseDays(params.days) });
       if (!input.success) throw new ActionError(input.error.issues[0]?.message ?? 'Invalid schedule');
       const schedule = input.data;
-      const blockers = schedules.forHost(hostId) ? ['Already has a schedule'] : [];
+      const previous = params.previous;
+      const current = schedules.forHost(hostId);
+      if (
+        previous !== undefined &&
+        (typeof previous !== 'string' || !current || previous !== scheduleVersion(current))
+      ) {
+        throw new ActionError('Schedule changed. Preview again.', 409);
+      }
+      const blockers = current && !previous ? ['Already has a schedule'] : [];
       const steps: ExecStep[] = [
         {
-          label: 'Save power schedule',
+          label: previous ? 'Update power schedule' : 'Save power schedule',
           where: 'keepwatch',
           command: describeSchedule(host.name, schedule),
           async run(c) {
-            schedules.create(schedule);
+            if (previous) schedules.edit(schedule, previous);
+            else schedules.create(schedule);
             c.log('Schedule saved');
           },
         },
       ];
-      const cleaned = { off: schedule.off, on: schedule.on, days: schedule.days };
+      const cleaned = { off: schedule.off, on: schedule.on, days: schedule.days, ...(previous ? { previous } : {}) };
       return planned('power-schedule', hostId, cleaned, powerScheduleMeta, steps, {
         estimate: 1,
         blockers,

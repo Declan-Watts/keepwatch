@@ -143,6 +143,10 @@ test('demo: schedules are seeded per set, shown in /api/actions, and can be paus
     expect(saved.map((s) => [s.hostId, s.off, s.on, s.days.join(',')])).toEqual([
       ['media', '23:30', '07:00', 'mon,tue,wed,thu,fri'],
     ]);
+    const afterCreate = (await (await api.request('/api/actions')).json()) as ActionsView;
+    const targets = afterCreate.runbooks.find((book) => book.id === 'power-schedule')?.targets;
+    expect(targets).toContain('games');
+    expect(targets).not.toContain('media');
     // Switching sets reseeds the fixtures.
     await api.request('/api/demo', post({ set: 'typical' }));
     expect((await list()).map((s) => s.id)).toEqual(['sched-games']);

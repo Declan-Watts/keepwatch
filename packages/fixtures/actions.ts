@@ -174,6 +174,20 @@ export function demoSchedules(set: DemoSet = 'typical'): PowerSchedule[] {
     : [games];
 }
 
+export function demoScheduleTargets(view: ActionsView, schedules: PowerSchedule[]) {
+  const guests = new Set([
+    ...(view.runbooks.find((r) => r.id === 'power-schedule')?.targets ?? []),
+    ...(view.schedules ?? []).map((s) => s.hostId),
+  ]);
+  for (const s of schedules) guests.delete(s.hostId);
+  const runbooks = view.runbooks.map((book) =>
+    book.id !== 'power-schedule'
+      ? book
+      : { ...book, targets: [...guests], unavailable: guests.size ? book.unavailable : 'No eligible guests' },
+  );
+  return { ...view, runbooks, schedules };
+}
+
 /** "Every day", "Mon–Fri" or "Mon, Wed" for the demo plan preview. */
 function daysText(raw: ActionPlan['params'][string] | undefined): { days: string[]; label: string } {
   const picked = new Set((Array.isArray(raw) ? raw : String(raw ?? '').split(',')).map((d) => d.trim()));
@@ -199,10 +213,10 @@ function powerSchedulePlan(hostId: string, params: ActionPlan['params']): Action
     id: `plan-power-schedule-${hostId}`,
     runbookId: 'power-schedule',
     hostId,
-    params: { off, on, days },
+    params: { off, on, days, ...(typeof params.previous === 'string' ? { previous: params.previous } : {}) },
     steps: [
       {
-        label: 'Save power schedule',
+        label: params.previous ? 'Update power schedule' : 'Save power schedule',
         where: 'keepwatch',
         command: `Stop ${hostId} at ${off}, start at ${on}, ${label}`,
       },

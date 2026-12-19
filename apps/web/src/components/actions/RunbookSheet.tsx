@@ -3,9 +3,11 @@ import {
   type ActionRun,
   type HostSummary,
   isContainer,
+  type PowerSchedule,
   type Runbook,
   type RunbookParam,
   type ServiceSummary,
+  scheduleVersion,
 } from '@keepwatch/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -55,6 +57,7 @@ export interface SheetTarget {
   params?: ParamValues;
   /** Skip the form: plan at once and open on the preview. Back closes the sheet. */
   autoPlan?: boolean;
+  editSchedule?: PowerSchedule;
 }
 
 interface RunbookSheetProps {
@@ -76,7 +79,11 @@ function useNow(active: boolean): number {
 }
 
 export function RunbookSheet({ target, runbooks, enabled, onClose }: RunbookSheetProps) {
-  const runbook = target ? runbooks.find((r) => r.id === target.runbookId) : undefined;
+  const book = target ? runbooks.find((r) => r.id === target.runbookId) : undefined;
+  const runbook =
+    book && target?.editSchedule
+      ? { ...book, name: 'Edit power schedule', targets: [target.editSchedule.hostId], unavailable: undefined }
+      : book;
   return (
     <Sheet
       open={Boolean(target && runbook)}
@@ -122,6 +129,9 @@ function Flow({
   const [values, setValues] = useState<ParamValues>(() => ({
     ...paramDefaults(runbook, target.hostId ?? runbook.targets[0]),
     ...target.params,
+    ...(target.editSchedule
+      ? { off: target.editSchedule.off, on: target.editSchedule.on, days: target.editSchedule.days }
+      : {}),
   }));
   // A service or container picked for one host means nothing on another.
   const setHostId = (id: string) => {
@@ -139,7 +149,14 @@ function Flow({
       return;
     }
     planner.mutate(
-      { runbookId: runbook.id, hostId: selected, params: planParams(runbook.params, values) },
+      {
+        runbookId: runbook.id,
+        hostId: selected,
+        params: {
+          ...planParams(runbook.params, values),
+          ...(target.editSchedule ? { previous: scheduleVersion(target.editSchedule) } : {}),
+        },
+      },
       {
         onSuccess: (p) => setStage({ kind: 'plan', plan: p }),
         // A failed auto plan falls back to the form, which shows the error.

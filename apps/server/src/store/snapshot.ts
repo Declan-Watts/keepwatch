@@ -261,8 +261,10 @@ export class Keepwatch {
         audit: (line) => this.logStore.add([line]),
         demoCloud: (plan, startedAt, finishedAt) => this.finishDemoCloud(plan, startedAt, finishedAt),
         demoSchedule: (plan) => {
-          const { off, on, days } = plan.params;
-          this.schedules.create({ hostId: plan.hostId, off: String(off), on: String(on), days: parseDays(days) });
+          const { off, on, days, previous } = plan.params;
+          const input = { hostId: plan.hostId, off: String(off), on: String(on), days: parseDays(days) };
+          if (typeof previous === 'string') this.schedules.edit(input, previous);
+          else this.schedules.create(input);
           return `${off} off · ${on} on`;
         },
       },

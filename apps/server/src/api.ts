@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { demoScheduleTargets } from '@keepwatch/fixtures/actions';
 import type { ActionRoutes, ApiRoutes } from '@keepwatch/shared';
 import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -307,7 +308,9 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   const noOwner = (c: Context) => c.json({ error: NO_OWNER }, 403);
   api.get('/api/actions', (c) => {
     try {
-      return c.json({ ...watch.actions.view(), schedules: watch.schedules.list() });
+      const view = watch.actions.view();
+      const schedules = watch.schedules.list();
+      return c.json(watch.config.mode === 'demo' ? demoScheduleTargets(view, schedules) : { ...view, schedules });
     } catch (error) {
       return actionError(c, error);
     }
