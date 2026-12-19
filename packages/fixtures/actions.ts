@@ -86,22 +86,37 @@ export function actions(set: DemoSet = 'typical'): ActionsView {
                     ? ['media', 'devbox', 'home']
                     : ['edge', 'media', 'devbox', 'home', 'games'],
         params:
-          id === 'grow-disk'
-            ? [{ key: 'size', label: 'New size', kind: 'size', unit: 'GB', default: 1000, min: 750, required: true }]
-            : id === 'restart-container'
-              ? [{ key: 'container', label: 'Container', kind: 'container', required: true }]
-              : id === 'run-command'
-                ? [
-                    { key: 'hosts', label: 'Hosts', kind: 'hosts', required: true },
-                    { key: 'command', label: 'Command', kind: 'text', required: true },
-                  ]
-                : id === 'power-schedule'
+          id === 'update-containers'
+            ? [
+                {
+                  key: 'project',
+                  label: 'Project',
+                  kind: 'select',
+                  required: true,
+                  hostOptions: {
+                    media: [
+                      { value: 'media', label: 'media' },
+                      { value: 'requests', label: 'requests' },
+                    ],
+                  },
+                },
+              ]
+            : id === 'grow-disk'
+              ? [{ key: 'size', label: 'New size', kind: 'size', unit: 'GB', default: 1000, min: 750, required: true }]
+              : id === 'restart-container'
+                ? [{ key: 'container', label: 'Container', kind: 'container', required: true }]
+                : id === 'run-command'
                   ? [
-                      { key: 'off', label: 'Off at', kind: 'time', required: true, default: '23:30' },
-                      { key: 'on', label: 'On at', kind: 'time', required: true, default: '07:00' },
-                      { key: 'days', label: 'Days', kind: 'days', required: true, default: WEEKDAYS.join(',') },
+                      { key: 'hosts', label: 'Hosts', kind: 'hosts', required: true },
+                      { key: 'command', label: 'Command', kind: 'text', required: true },
                     ]
-                  : [],
+                  : id === 'power-schedule'
+                    ? [
+                        { key: 'off', label: 'Off at', kind: 'time', required: true, default: '23:30' },
+                        { key: 'on', label: 'On at', kind: 'time', required: true, default: '07:00' },
+                        { key: 'days', label: 'Days', kind: 'days', required: true, default: WEEKDAYS.join(',') },
+                      ]
+                    : [],
         snapshot: r.steps.some((s) => /snapshot/i.test(s)),
       };
     });
@@ -302,8 +317,8 @@ function demoCommand(label: string, vmid: number, kind: string, params: ActionPl
     'Remove dangling images': 'docker image prune -af --filter until=168h',
     'Prune build cache': 'docker builder prune -af',
     'Vacuum logs to 7 days': 'journalctl --vacuum-time=7d',
-    'Pull new images': 'docker compose -p media pull',
-    'Recreate containers': 'docker compose -p media up -d',
+    'Pull new images': `docker compose -p ${params.project ?? 'media'} pull`,
+    'Recreate containers': `docker compose -p ${params.project ?? 'media'} up -d`,
     Restart: `docker restart ${params.container ?? ''}`,
     'Set RAM': `${pve} set ${vmid} --memory 12288`,
   };

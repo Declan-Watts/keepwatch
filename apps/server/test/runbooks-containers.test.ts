@@ -5,6 +5,7 @@ import {
   composeFiles,
   DOCKER_NAMES,
   imageTags,
+  listComposeProjects,
   notRunning,
   restartContainer,
   runCommand,
@@ -79,6 +80,15 @@ describe('restart-container', () => {
 });
 
 describe('update-containers', () => {
+  test('lists only usable project names for the selected running Docker VM', async () => {
+    const f = lab();
+    f.replies.set(COMPOSE_LS.join(' '), { stdout: ls });
+    expect(await listComposeProjects(f.ctx, 'pve:qemu:101')).toEqual(['media']);
+    expect(f.execs).toEqual([`101: ${COMPOSE_LS.join(' ')}`]);
+    await refused(listComposeProjects(f.ctx, 'pve:qemu:102'), 400);
+    await refused(listComposeProjects(f.ctx, 'pve:qemu:103'), 400);
+    expect(f.execs).toHaveLength(1);
+  });
   const ls = JSON.stringify([
     { Name: 'media', Status: 'running(3)', ConfigFiles: '/srv/media/compose.yml,/srv/media/compose.override.yml' },
     { Name: 'odd', Status: 'running(1)', ConfigFiles: '/srv/odd dir/compose.yml' },

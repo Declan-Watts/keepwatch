@@ -30,6 +30,7 @@ import { limitProbes, type ProbeLimits } from './probe-limit';
 import { createProxmoxWriter, refusingWriter, rollbackTo, sleep } from './proxmox-writer';
 import { redact } from './redact';
 import { runbooks as allRunbooks } from './runbooks';
+import { listComposeProjects } from './runbooks/containers';
 import { describeDestination, NO_HOST_KEY, sameDestination } from './ssh-destination';
 import { createSshExec, readOnlyExec, sshTarget } from './ssh-exec';
 import { ActionStore } from './store';
@@ -263,6 +264,20 @@ export class ActionEngine {
       runs: this.recentRuns(),
       enabled: this.config.actions.enabled,
     };
+  }
+
+  async composeProjects(hostId: string) {
+    if (this.demo) {
+      const book = this.view().runbooks.find((r) => r.id === 'update-containers');
+      return book?.params[0]?.hostOptions?.[hostId]?.map((o) => o.value) ?? [];
+    }
+    if (!this.ownerLogin) throw new ActionError(NO_OWNER, 403);
+    this.mustBeEnabled();
+    this.mustBeFree([hostId]);
+    return listComposeProjects(
+      this.probeContext(() => {}),
+      hostId,
+    );
   }
 
   get(runId: string): ActionRun | undefined {

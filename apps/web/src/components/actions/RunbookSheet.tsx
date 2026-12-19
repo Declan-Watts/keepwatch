@@ -7,9 +7,10 @@ import {
   type RunbookParam,
   type ServiceSummary,
 } from '@keepwatch/shared';
+import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { actionErrorText } from '../../api/actionsClient';
+import { actionErrorText, actionsApi } from '../../api/actionsClient';
 import { useHosts, usePlanAction, useRun, useRunControl, useRunPlan, useServices } from '../../api/queries';
 import { formatBytes, formatDuration, hostDisplayName, hostGlyph } from '../../lib/format';
 import { readPowerWindow } from '../../lib/powerSchedule';
@@ -281,11 +282,32 @@ function FormStage({
   onClose: () => void;
   onPlan: () => void;
 }) {
+  const discover = runbook.id === 'update-containers' && !runbook.params.some((p) => p.hostOptions) && !!hostId;
+  const projects = useQuery({
+    queryKey: ['compose-projects', hostId],
+    queryFn: () => actionsApi.composeProjects(hostId),
+    enabled: discover,
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 30_000,
+  });
+  const projectProblem = !discover
+    ? null
+    : projects.isPending
+      ? 'Loading Compose projects…'
+      : projects.isError
+        ? actionErrorText(projects.error)
+        : !projects.data.length
+          ? 'No supported Compose projects found on this host'
+          : !projects.data.includes(String(values.project))
+            ? 'Choose a Compose project'
+            : null;
   const multiHost = runbook.params.some((p) => p.kind === 'hosts');
   const power = runbook.id === 'power-schedule';
   const window = power ? readPowerWindow(values) : null;
   const problem =
     runbook.unavailable ??
+    projectProblem ??
     (!planHost(runbook, hostId, values) ? 'Pick an available host' : null) ??
     paramError(runbook.params, values) ??
     (power && !window ? 'Choose different off and on times' : null);
@@ -294,7 +316,11 @@ function FormStage({
   const field = (p: RunbookParam) => (
     <ParamField
       key={p.key}
-      param={p}
+      param={
+        discover && p.key === 'project'
+          ? { ...p, options: projects.data?.map((name) => ({ value: name, label: name })) }
+          : p
+      }
       value={values[p.key]}
       onChange={(v) => set(p.key, v)}
       targets={runbook.targets}
@@ -352,6 +378,11 @@ function FormStage({
                 </div>
               )}
               {runbook.params.map(field)}
+              {discover && !projects.isFetching && !projects.data?.length && (
+                <button type="button" className="kw-text" onClick={() => void projects.refetch()}>
+                  Reload projects
+                </button>
+              )}
             </div>
           </>
         )}

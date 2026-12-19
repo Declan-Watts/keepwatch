@@ -312,6 +312,16 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
       return actionError(c, error);
     }
   });
+  api.post('/api/actions/compose-projects', async (c) => {
+    if (ownerless) return noOwner(c);
+    const body = z.object({ hostId: z.string().min(1).max(200) }).safeParse(await json(c.req.raw));
+    if (!body.success) return c.json(invalid, 400);
+    try {
+      return c.json(await watch.actions.composeProjects(body.data.hostId));
+    } catch (error) {
+      return actionError(c, error);
+    }
+  });
   api.post('/api/actions/plan', async (c) => {
     if (ownerless) return noOwner(c);
     const body = planInput.safeParse(await json(c.req.raw));
