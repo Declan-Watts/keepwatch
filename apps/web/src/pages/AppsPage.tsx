@@ -19,6 +19,7 @@ import { StatusIcon } from '../components/Ring';
 import { Sheet } from '../components/Sheet';
 import { Shell } from '../components/Shell';
 import { useAppContext } from '../context/AppContext';
+import { appAddress } from '../lib/appAddress';
 import {
   appGlyph,
   appMonogram,
@@ -125,6 +126,7 @@ export function AppsPage() {
   const [addOpen, setAddOpen] = useState(false);
 
   // Add app form fields
+  const [formError, setFormError] = useState('');
   const [formName, setFormName] = useState('');
   const [formUrl, setFormUrl] = useState('');
   const [formGroup, setFormGroup] = useState('Infrastructure');
@@ -225,20 +227,25 @@ export function AppsPage() {
 
   const handleCreateSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!formName.trim() || !formUrl.trim()) return;
-    let url = formUrl.trim();
-    if (!/^https?:\/\//i.test(url)) {
-      url = `https://${url}`;
-    }
-    let parsedPort: number | undefined;
-    try {
-      const u = new URL(url);
-      if (!u.hostname || u.username || u.password) throw new Error('Invalid app address');
-      if (u.port) parsedPort = Number(u.port);
-    } catch {
-      showToast('alert', 'Invalid address', 'Enter a valid URL without credentials.');
+    if (!formName.trim() || !formUrl.trim()) {
+      setFormError(
+        !formName.trim() && !formUrl.trim()
+          ? 'Enter a name and URL.'
+          : !formName.trim()
+            ? 'Enter a name.'
+            : 'Enter a URL.',
+      );
+      document.getElementById(!formName.trim() ? 'app-name' : 'app-url')?.focus();
       return;
     }
+    const address = appAddress(formUrl);
+    if (!address) {
+      setFormError('Enter a valid HTTP or HTTPS address without credentials.');
+      document.getElementById('app-url')?.focus();
+      return;
+    }
+    setFormError('');
+    const { url, port: parsedPort } = address;
     createApp.mutate(
       {
         name: formName.trim(),
@@ -249,7 +256,7 @@ export function AppsPage() {
         pinned: formPinned,
       },
       {
-        onError: () => showToast('alert', 'Could not add app', 'Check the URL and app name.'),
+        onError: () => setFormError('Could not add app. Check the URL and app name.'),
         onSuccess: (created) => {
           setAddOpen(false);
           setFormName('');
@@ -414,7 +421,14 @@ export function AppsPage() {
           />
         </label>
         <AppSuggestions suggestions={suggestions} hostNames={hostNames} />
-        <button type="button" className="btn primary" onClick={() => setAddOpen(true)}>
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => {
+            setFormError('');
+            setAddOpen(true);
+          }}
+        >
           <Icon name="plus" size={17} /> Add app
         </button>
       </div>
@@ -691,13 +705,19 @@ export function AppsPage() {
           </button>
         </header>
 
-        <form onSubmit={handleCreateSubmit} style={{ display: 'grid', gap: 14 }}>
+        <form
+          noValidate
+          onChange={() => setFormError('')}
+          onSubmit={handleCreateSubmit}
+          style={{ display: 'grid', gap: 14 }}
+        >
           <div className="field">
             <label htmlFor="app-name">Name</label>
             <input
               id="app-name"
               type="text"
               required
+              maxLength={120}
               placeholder="Grafana"
               value={formName}
               onChange={(e) => setFormName(e.target.value)}
@@ -744,6 +764,11 @@ export function AppsPage() {
             Pin to top
           </label>
 
+          {formError && (
+            <span className="ferr" role="alert">
+              {formError}
+            </span>
+          )}
           <div className="sact">
             <button type="button" className="btn soft" onClick={() => setAddOpen(false)}>
               Cancel
