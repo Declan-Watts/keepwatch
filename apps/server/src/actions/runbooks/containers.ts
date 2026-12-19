@@ -81,7 +81,7 @@ function dockerHosts(ctx: DescribeCtx) {
   const withContainers = new Set(
     ctx
       .services()
-      .filter((service) => service.source === 'docker' || service.source === 'beszel')
+      .filter(isContainer)
       .map((service) => service.hostId),
   );
   return runningVms(ctx)

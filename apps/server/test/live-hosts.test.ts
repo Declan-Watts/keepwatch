@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { HostDetail } from '@keepwatch/shared';
-import { mergeLiveHosts } from '../src/store/live-hosts';
+import { mergeLiveHosts, mergeLiveServices } from '../src/store/live-hosts';
 
 const GB = 1024 ** 3;
 const thresholds = { warn_free_pct: 10, crit_free_pct: 5, warn_free_gb: 20 };
@@ -81,4 +81,29 @@ test("a guest Proxmox has no disk figure for is judged on Beszel's percentage", 
     disk: proxmoxDisk,
     diskPct: undefined,
   });
+});
+
+test('paired containers keep agent ports and Beszel stats in either order and leave daemons alone', () => {
+  const agent = { id: 'vm:web', hostId: 'vm', source: 'agent', name: 'web', state: 'running', ports: [] } as const;
+  const a = { ...agent, ports: [] };
+  const b = {
+    ...a,
+    id: 'beszel:web',
+    hostId: 'b',
+    source: 'beszel' as const,
+    cpuPct: 0,
+    memoryBytes: 123,
+    image: 'web:1',
+  };
+  for (const rows of [
+    [a, b],
+    [b, a],
+  ]) {
+    const result = mergeLiveServices(
+      [...rows, { ...a, id: 'vm:proc:web' }, { ...a, hostId: 'other', id: 'other:web' }],
+      new Map([['b', 'vm']]),
+    );
+    expect(result.map((s) => s.id)).toEqual(['vm:web', 'vm:proc:web', 'other:web']);
+    expect(result[0]).toMatchObject({ source: 'agent', cpuPct: 0, memoryBytes: 123, image: 'web:1' });
+  }
 });

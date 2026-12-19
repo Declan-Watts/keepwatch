@@ -82,7 +82,15 @@ import { PowerSchedules, parseDays } from '../schedules';
 import { SecurityChecks } from '../security';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
-import { agentHistoryIds, agentsByHost, aliasesByHost, mergeLiveHosts, uniqueHost, withAgent } from './live-hosts';
+import {
+  agentHistoryIds,
+  agentsByHost,
+  aliasesByHost,
+  mergeLiveHosts,
+  mergeLiveServices,
+  uniqueHost,
+  withAgent,
+} from './live-hosts';
 import { LogStore } from './logs';
 import { historyRanges, planRange } from './ranges';
 
@@ -881,12 +889,10 @@ export class Keepwatch {
       (this.collection.get('beszel')?.hosts ?? []).map(({ id }) => id),
       guestIds,
     );
-    const services = parts
-      .flatMap((part) => part.services ?? [])
-      .map((service) => ({
-        ...service,
-        hostId: guestIds.get(service.hostId) ?? service.hostId,
-      }));
+    const services = mergeLiveServices(
+      parts.flatMap((part) => part.services ?? []),
+      guestIds,
+    );
     const backupParts = ['proxmox', 'synology'].flatMap((id) => {
       const part = this.collection.get(id)?.backups;
       return part ? [part] : [];

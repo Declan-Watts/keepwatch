@@ -1,4 +1,4 @@
-import type { HostDetail, Usage } from '@keepwatch/shared';
+import { type HostDetail, isContainer, type ServiceSummary, type Usage } from '@keepwatch/shared';
 import { agentMetricId } from '../collectors/agent';
 import { type DiskThresholds, diskCheck, diskReason } from '../rules';
 
@@ -115,4 +115,35 @@ export function aliasesByHost(guestIds: ReadonlyMap<string, string>): Map<string
   const out = new Map<string, string[]>();
   for (const [alias, hostId] of guestIds) out.set(hostId, [...(out.get(hostId) ?? []), alias]);
   return out;
+}
+
+/** Collapse reports only after pairing hosts. A listening process can share a name with a container. */
+export function mergeLiveServices(services: ServiceSummary[], guestIds: ReadonlyMap<string, string>) {
+  const containers = new Map<string, ServiceSummary>();
+  const result: ServiceSummary[] = [];
+  for (const row of services) {
+    const service = { ...row, hostId: guestIds.get(row.hostId) ?? row.hostId };
+    if (!isContainer(service)) {
+      result.push(service);
+      continue;
+    }
+    const key = JSON.stringify([service.hostId, service.name]);
+    const previous = containers.get(key);
+    if (!previous) {
+      containers.set(key, service);
+      result.push(service);
+      continue;
+    }
+    // The agent excludes loopback-only ports. Keep that inventory and fill missing statistics from Beszel.
+    const [primary, other] = service.source === 'agent' ? [service, previous] : [previous, service];
+    Object.assign(previous, primary, {
+      image: primary.image ?? other.image,
+      state: primary.state === 'unknown' ? other.state : primary.state,
+      cpuPct: primary.cpuPct ?? other.cpuPct,
+      memoryBytes: primary.memoryBytes ?? other.memoryBytes,
+      restarts: primary.restarts ?? other.restarts,
+      startedAt: primary.startedAt ?? other.startedAt,
+    });
+  }
+  return result;
 }
