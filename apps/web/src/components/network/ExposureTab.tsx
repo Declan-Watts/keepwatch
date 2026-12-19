@@ -31,6 +31,7 @@ function listener(graph: TraceGraph, forward: PortForward) {
 
 function result(forward: PortForward) {
   const probe = forward.probe;
+  if (forward.protocol === 'udp') return 'UDP is not checked by the TCP probe';
   if (!probe) return 'No outside result yet';
   const state = probe.state.replace('-', ' ');
   return (

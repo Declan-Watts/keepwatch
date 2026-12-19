@@ -224,3 +224,20 @@ test('network findings: UPnP doors, sites without a login, blocked spikes', () =
       .map((f) => f.title),
   ).toEqual(['UPnP opened 2 ports']);
 });
+
+test('a TCP probe cannot confirm the UDP forward on the same number', () => {
+  const probe = { state: 'open' as const, at: '2026-12-01T00:00:00Z', detail: ['TCP open'] };
+  const { forwards } = buildNetworkView({
+    hosts,
+    services: [],
+    probe: { running: false },
+    parts: [
+      {
+        forwards: [forward('tcp', 443, {}), forward('udp', 443, { protocol: 'udp' })],
+        probes: { 443: probe },
+      },
+    ],
+  });
+  expect(forwards.find((f) => f.id === 'tcp')?.probe).toEqual(probe);
+  expect(forwards.find((f) => f.id === 'udp')?.probe).toBeUndefined();
+});

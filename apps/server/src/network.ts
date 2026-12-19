@@ -206,7 +206,7 @@ export function buildNetworkView({ hosts, parts, probe, backups, now = new Date(
         ...f,
         targetHostId: target ?? f.targetHostId,
         auth,
-        probe: probes[f.externalPort] ?? f.probe,
+        probe: f.protocol === 'tcp' ? (probes[f.externalPort] ?? f.probe) : undefined,
         vhosts: f.vhosts ?? (served.length ? served : undefined),
       };
     });
