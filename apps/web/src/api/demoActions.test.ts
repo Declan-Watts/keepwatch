@@ -16,6 +16,23 @@ import {
 const T0 = Date.parse('2026-12-11T10:00:00Z');
 
 describe('browser demo actions', () => {
+  it('shows the requested container, disk size and command on each selected host', () => {
+    const restart = planDemoAction('typical', {
+      runbookId: 'restart-container',
+      hostId: 'media',
+      params: { container: 'plex' },
+    });
+    expect(restart.steps.map((s) => s.command)).toContain('docker restart plex');
+    const resize = planDemoAction('typical', { runbookId: 'grow-disk', hostId: 'devbox', params: { size: 1250 } });
+    expect(resize.steps.some((s) => s.command?.endsWith('1250G'))).toBe(true);
+    const params = { hosts: ['edge', 'media'], command: 'df -h' };
+    const run = planDemoAction('typical', { runbookId: 'run-command', hostId: 'edge', params });
+    expect(run.params).toEqual(params);
+    expect(run.steps.map((s) => [s.label, s.command])).toEqual([
+      ['Run on edge', 'df -h'],
+      ['Run on media', 'df -h'],
+    ]);
+  });
   it('plans with commands and a fresh expiry, then runs to done with a rollback', () => {
     const plan = planDemoAction('typical', { runbookId: 'grow-disk', hostId: 'devbox', params: { size: 1000 } }, T0);
     expect(plan.steps[0]?.command).toContain('qm snapshot');

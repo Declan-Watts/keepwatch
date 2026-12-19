@@ -19,41 +19,6 @@ import { readPowerWindow } from '../lib/powerSchedule';
 import { simulateRun } from '../lib/runFlow';
 import { demoCloudPlan, demoCloudRunbook, finishDemoCloud } from './demoCloud';
 
-/** What each demo step would run, shown mono in the plan preview. Invented ids and paths. */
-const DEMO_COMMANDS: Partial<Record<RunbookId, string[]>> = {
-  'apply-pending': [
-    'qm snapshot 104 kw-pre-apply',
-    'qm shutdown 104 --timeout 120',
-    'qm start 104',
-    'fstrim -av',
-    'curl -sf :32400/identity',
-  ],
-  'grow-disk': [
-    'qm snapshot 122 kw-pre-grow',
-    'qm resize 122 scsi0 1000G',
-    'growpart /dev/sda 3',
-    'pvresize /dev/sda3',
-    'lvextend -l +100%FREE ubuntu-vg/root',
-    'resize2fs /dev/ubuntu-vg/root',
-  ],
-  'free-space': [
-    'docker system df',
-    'docker image prune -af --filter until=168h',
-    'docker builder prune -af',
-    'journalctl --vacuum-time=14d',
-    'apt-get clean',
-  ],
-  'update-containers': [
-    'qm snapshot 104 kw-pre-update',
-    'docker compose -p media pull',
-    'docker compose -p media up -d',
-    'docker ps --filter health=healthy',
-  ],
-  'restart-container': ['docker restart plex'],
-  'run-command': ['sh -c "apt update && apt upgrade -y"'],
-  'start-guest': ['qm set 104 --memory 12288', 'qm start 104'],
-};
-
 interface DemoRun {
   run: ActionRun;
   plan: ActionPlan;
@@ -157,14 +122,7 @@ export function planDemoAction(
     plan = { ...demoCloudPlan(set, input.hostId, input.params), id, expiresAt };
   } else {
     const base = fixtures.plan(input.runbookId, input.hostId, set, input.params);
-    const cmds = DEMO_COMMANDS[input.runbookId] ?? [];
-    plan = {
-      ...base,
-      id,
-      params: input.runbookId === 'power-schedule' ? base.params : input.params,
-      steps: base.steps.map((step, i) => ({ ...step, command: cmds[i] ?? step.command })),
-      expiresAt,
-    };
+    plan = { ...base, id, expiresAt };
     if (input.runbookId === 'power-schedule') {
       if (!readPowerWindow(plan.params)) plan.blockers = ['Invalid schedule'];
       else if (s.schedules.some((row) => row.hostId === input.hostId)) plan.blockers = ['Already has a schedule'];

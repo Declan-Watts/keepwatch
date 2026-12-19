@@ -284,11 +284,11 @@ function cloudPlan(hostId: string, set: DemoSet, params: ActionPlan['params']): 
 }
 
 /** What each demo step would run, shown in the plan preview (invented, never executed). */
-function demoCommand(label: string, vmid: number, kind: string): string | undefined {
+function demoCommand(label: string, vmid: number, kind: string, params: ActionPlan['params']): string | undefined {
   const pve = kind === 'lxc' ? 'pct' : 'qm';
   const commands: Record<string, string> = {
     'Snapshot the VM': `${pve} snapshot ${vmid} kw-20261210-214000-a1b2`,
-    'Resize disk in Proxmox': `qm resize ${vmid} scsi0 1000G`,
+    'Resize disk in Proxmox': `qm resize ${vmid} scsi0 ${params.size ?? 1000}G`,
     'growpart inside the guest': 'growpart /dev/sda 3',
     'pvresize + lvextend': 'pvresize /dev/sda3; lvextend -l +100%FREE /dev/vg0/root',
     'Grow the filesystem': 'resize2fs /dev/vg0/root',
@@ -302,12 +302,13 @@ function demoCommand(label: string, vmid: number, kind: string): string | undefi
     'Vacuum logs to 7 days': 'journalctl --vacuum-time=7d',
     'Pull new images': 'docker compose -p media pull',
     'Recreate containers': 'docker compose -p media up -d',
-    Restart: 'docker restart jellyfin',
+    Restart: `docker restart ${params.container ?? ''}`,
+    'Set RAM': `${pve} set ${vmid} --memory 12288`,
   };
   return commands[label];
 }
 
-/** A demo plan for any runbook (free-space and cloud-backup carry a dry run; cloud-backup and power-schedule read params). */
+/** Shared by the demo server and the offline browser demo. Commands are display text only. */
 export function plan(
   runbookId: RunbookId,
   hostId: string,
@@ -324,19 +325,28 @@ export function plan(
     id: `plan-${runbookId}-${hostId}`,
     runbookId,
     hostId,
-    params: {},
-    steps: (raw?.steps ?? ['Run']).map((label) => {
-      const command = demoCommand(label, host?.vmid ?? 100, host?.kind ?? 'vm');
-      return {
-        label,
-        where: /guest|inside|growpart|pvresize|filesystem|fstrim|prune|vacuum|images|cache|volumes|logs|dry run/i.test(
-          label,
-        )
-          ? 'guest'
-          : 'hypervisor',
-        ...(command ? { command } : {}),
-      };
-    }),
+    params,
+    steps:
+      runbookId === 'run-command'
+        ? (Array.isArray(params.hosts) && params.hosts.length ? params.hosts : [hostId]).map((id) => ({
+            label: `Run on ${id}`,
+            where: 'guest',
+            command: String(params.command ?? ''),
+          }))
+        : (raw?.steps ?? ['Run']).map((label) => {
+            const command = demoCommand(label, host?.vmid ?? 100, host?.kind ?? 'vm', params);
+            return {
+              label,
+              where:
+                runbookId === 'restart-container' ||
+                /guest|inside|growpart|pvresize|filesystem|fstrim|prune|vacuum|images|cache|volumes|logs|dry run/i.test(
+                  label,
+                )
+                  ? 'guest'
+                  : 'hypervisor',
+              ...(command ? { command } : {}),
+            };
+          }),
     dryRun: dry?.map((d) => ({ label: d.what, count: d.n, bytes: Math.round(d.gb * 1024 ** 3) })),
     risk: 'low',
     estimate: 90,
