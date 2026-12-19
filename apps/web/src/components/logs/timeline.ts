@@ -2,11 +2,19 @@ import type { LogLevel, LogLine, LogsView } from '@keepwatch/shared';
 
 const wallTime = /^\d{2}:\d{2}(?::\d{2})?$/;
 
-export function eventTime(value: string) {
+export function eventTime(value: string, today = new Date()) {
   if (wallTime.test(value)) return value;
   const ms = Date.parse(value);
   if (!Number.isFinite(ms)) return value;
-  return new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
+  const date = new Date(ms);
+  const time = date.toLocaleTimeString('en-GB', { hour12: false });
+  if (date.toDateString() === today.toDateString()) return time;
+  const day = date.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: date.getFullYear() !== today.getFullYear() ? 'numeric' : undefined,
+  });
+  return `${day} ${time}`;
 }
 
 function clock(value: number) {

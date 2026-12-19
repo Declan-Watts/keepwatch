@@ -24,6 +24,12 @@ describe('Orchard log timeline', () => {
     expect(bars[0]?.bounds.until).toBe('2026-04-11T00:15:00.000Z');
     expect(bars[1]?.bounds.since).toBe(bars[0]?.bounds.until);
   });
+  it('shows local dates on previous days and keeps today compact', () => {
+    const now = new Date(2026, 11, 10, 0, 1);
+    expect(eventTime(now.toISOString(), now)).toBe('00:01:00');
+    expect(eventTime(new Date(2026, 11, 9, 23, 59).toISOString(), now)).toBe('9 Dec 23:59:00');
+    expect(eventTime(new Date(2025, 11, 9).toISOString(), now)).toContain('2025');
+  });
   it('toggles individual levels, combines levels and recovers all', () => {
     const warn = toggleLevel(allLevels, 'warn');
     expect(warn).toEqual({ info: false, warn: true, error: false });
