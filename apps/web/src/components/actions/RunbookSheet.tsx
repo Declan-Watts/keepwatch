@@ -129,6 +129,8 @@ function Flow({
   };
   const planner = usePlanAction();
   const runner = useRunPlan();
+  // React Query's pending state can arrive after a second click. Claim the plan synchronously.
+  const submitted = useRef<string | null>(null);
   const plan = () => {
     const selected = planHost(runbook, hostId, values);
     if (!selected) {
@@ -226,9 +228,16 @@ function Flow({
           error={runner.error ? actionErrorText(runner.error) : null}
           backLabel={target.autoPlan ? 'Cancel' : 'Back'}
           onBack={target.autoPlan ? onClose : () => setStage({ kind: 'form' })}
-          onRun={() =>
-            runner.mutate(stage.plan.id, { onSuccess: (r) => setStage({ kind: 'run', runId: r.id, plan: stage.plan }) })
-          }
+          onRun={() => {
+            if (submitted.current === stage.plan.id) return;
+            submitted.current = stage.plan.id;
+            runner.mutate(stage.plan.id, {
+              onSuccess: (r) => setStage({ kind: 'run', runId: r.id, plan: stage.plan }),
+              onError: () => {
+                submitted.current = null;
+              },
+            });
+          }}
         />
       )}
 
@@ -594,7 +603,7 @@ function PlanStage({
         )}
       </div>
       <div className="sact">
-        <button type="button" className="btn soft" onClick={onBack}>
+        <button type="button" className="btn soft" disabled={busy} onClick={onBack}>
           {backLabel}
         </button>
         <button type="button" className="btn primary wide" disabled={Boolean(blocked) || busy} onClick={onRun}>
