@@ -132,12 +132,14 @@ export function LogsPage() {
   );
   const sample = Boolean(query.trim() || host);
   const counts = selection?.histogram.buckets[selection.index] ?? view?.totals;
-  const timeline = frozen ?? (view && logTimeline(view.histogram, levels));
+  const histogram = selection?.histogram ?? view?.histogram;
+  const timeline =
+    frozen ?? (histogram && Number.isFinite(Date.parse(histogram.start)) ? logTimeline(histogram, levels) : null);
   const options = new Map<string, string>();
   for (const h of hosts) options.set(alias(h.id), hostDisplayName(h));
   for (const l of merged) if (!options.has(l.hostId)) options.set(l.hostId, l.hostId);
   if (host && !options.has(host)) options.set(host, host);
-  const seconds = (view?.histogram.stepSeconds ?? 0) * (timeline?.bars.length ?? 0);
+  const seconds = (histogram?.stepSeconds ?? 0) * (timeline?.bars.length ?? 0);
   return (
     <Shell title="Logs">
       <div className="orch-log">
@@ -172,79 +174,77 @@ export function LogsPage() {
             Clear
           </button>
         </div>
-        {!view || !timeline || !counts ? (
-          <div className="tile empty">
+        {timeline && counts && histogram && (
+          <section className="kw-panel">
+            <div className="kw-heading">
+              <h3>{seconds === 86400 ? '24 hours' : seconds ? formatDuration(seconds) : 'Events'}</h3>
+              <small>
+                {selected
+                  ? `${selected.label} – ${selected.until}`
+                  : `${sample ? 'Filtered events' : 'All events'} · ${formatInterval(histogram.stepSeconds)}`}
+              </small>
+            </div>
+            <div className="olog-levels">
+              <button
+                type="button"
+                className={all ? 'btn primary' : 'btn soft'}
+                aria-pressed={all}
+                onClick={() => setLevels(allLevels)}
+              >
+                All {counts.info + counts.warn + counts.error}
+              </button>
+              {keys.map((key) => {
+                const active = !all && levels[key];
+                return (
+                  <button
+                    type="button"
+                    key={key}
+                    aria-pressed={active}
+                    className={active ? 'btn primary' : 'btn soft'}
+                    onClick={() => setLevels((prev) => toggleLevel(prev, key))}
+                  >
+                    {levelLabels[key]} {counts[key]}
+                  </button>
+                );
+              })}
+              {selected && (
+                <button className="btn soft" type="button" onClick={() => setSelection(null)}>
+                  <Icon name="x" size={14} />
+                  All hours
+                </button>
+              )}
+            </div>
+            {timeline.bars.length > 0 && (
+              <Histogram
+                timeline={timeline}
+                interval={interval}
+                onSelect={(index) => setSelection(index === null ? null : { index, histogram })}
+              />
+            )}
+          </section>
+        )}
+        {!view ? (
+          <div className="tile empty" role="status">
             <Hoot mood={logs.isLoading ? 'thinking' : 'sleepy'} size={56} />
             <b>{logs.isLoading ? 'Loading logs…' : 'Collecting logs'}</b>
             {!logs.isLoading && <small>Waiting for host log streams.</small>}
           </div>
         ) : (
-          <>
-            <section className="kw-panel">
-              <div className="kw-heading">
-                <h3>{seconds === 86400 ? '24 hours' : seconds ? formatDuration(seconds) : 'Events'}</h3>
-                <small>
-                  {selected
-                    ? `${selected.label} – ${selected.until}`
-                    : `${sample ? 'Filtered events' : 'All events'} · ${formatInterval(view.histogram.stepSeconds)}`}
-                </small>
-              </div>
-              <div className="olog-levels">
-                <button
-                  type="button"
-                  className={all ? 'btn primary' : 'btn soft'}
-                  aria-pressed={all}
-                  onClick={() => setLevels(allLevels)}
-                >
-                  All {counts.info + counts.warn + counts.error}
-                </button>
-                {keys.map((key) => {
-                  const active = !all && levels[key];
-                  return (
-                    <button
-                      type="button"
-                      key={key}
-                      aria-pressed={active}
-                      className={active ? 'btn primary' : 'btn soft'}
-                      onClick={() => setLevels((prev) => toggleLevel(prev, key))}
-                    >
-                      {levelLabels[key]} {counts[key]}
-                    </button>
-                  );
-                })}
-                {selected && (
-                  <button className="btn soft" type="button" onClick={() => setSelection(null)}>
-                    <Icon name="x" size={14} />
-                    All hours
-                  </button>
-                )}
-              </div>
-              {timeline.bars.length > 0 && (
-                <Histogram
-                  timeline={timeline}
-                  interval={interval}
-                  onSelect={(index) =>
-                    setSelection(index === null ? null : { index, histogram: selection?.histogram ?? view.histogram })
-                  }
-                />
-              )}
-            </section>
-            <LogList
-              lines={merged}
-              emptyLabel={
-                host && !debounced.trim() && !selected && all
-                  ? `No logs received from ${options.get(host)} in the retained history. Check that this host has a log source configured.`
-                  : undefined
-              }
-              title={sample || selected || !all ? 'Matching events' : 'Recent events'}
-              query={query}
-              onFilterHost={(id) => update('host', id)}
-              more={logs.hasNextPage}
-              loadingMore={logs.isFetchingNextPage}
-              onLoadMore={() => void logs.fetchNextPage()}
-              onReset={clear}
-            />
-          </>
+          <LogList
+            lines={merged}
+            emptyLabel={
+              host && !debounced.trim() && !selected && all
+                ? `No logs received from ${options.get(host)} in the retained history. Check that this host has a log source configured.`
+                : undefined
+            }
+            title={sample || selected || !all ? 'Matching events' : 'Recent events'}
+            query={query}
+            onFilterHost={(id) => update('host', id)}
+            more={logs.hasNextPage}
+            loadingMore={logs.isFetchingNextPage}
+            onLoadMore={() => void logs.fetchNextPage()}
+            onReset={clear}
+          />
         )}
       </div>
     </Shell>
