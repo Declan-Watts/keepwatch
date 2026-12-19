@@ -74,15 +74,17 @@ export function actions(set: DemoSet = 'typical'): ActionsView {
         why: SHORT_WHY[id] ?? r.why,
         risk,
         targets:
-          id === 'grow-disk' || id === 'free-space'
-            ? ['devbox']
-            : id === 'update-containers'
-              ? ['media']
-              : id === 'start-guest'
+          id === 'apply-pending'
+            ? L.pending.map((p) => p.host)
+            : id === 'grow-disk' || id === 'free-space'
+              ? ['devbox']
+              : id === 'update-containers'
                 ? ['media']
-                : id === 'power-schedule'
-                  ? ['media', 'devbox', 'home']
-                  : ['edge', 'media', 'devbox', 'home', 'games'],
+                : id === 'start-guest'
+                  ? ['media']
+                  : id === 'power-schedule'
+                    ? ['media', 'devbox', 'home']
+                    : ['edge', 'media', 'devbox', 'home', 'games'],
         params:
           id === 'grow-disk'
             ? [{ key: 'size', label: 'New size', kind: 'size', unit: 'GB', default: 1000, min: 750, required: true }]
@@ -318,6 +320,8 @@ export function plan(
   if (runbookId === 'cloud-backup') return cloudPlan(hostId, set, params);
   if (runbookId === 'power-schedule') return powerSchedulePlan(hostId, params);
   const L = demoLab[set];
+  const book = actions(set).runbooks.find((r) => r.id === runbookId);
+  const pending = runbookId === 'apply-pending' ? L.pending.find((p) => p.host === hostId) : undefined;
   const raw = L.runbooks.find((r) => IDS[r.id] === runbookId);
   const dry = (raw as { dry?: { what: string; n: number; gb: number }[] } | undefined)?.dry;
   const host = L.hosts.find((h) => h.id === hostId) as { vmid?: number; kind?: string } | undefined;
@@ -347,8 +351,10 @@ export function plan(
               ...(command ? { command } : {}),
             };
           }),
-    dryRun: dry?.map((d) => ({ label: d.what, count: d.n, bytes: Math.round(d.gb * 1024 ** 3) })),
-    risk: 'low',
+    dryRun: pending
+      ? [{ label: pending.change }]
+      : dry?.map((d) => ({ label: d.what, count: d.n, bytes: Math.round(d.gb * 1024 ** 3) })),
+    risk: book?.risk ?? 'low',
     estimate: 90,
     snapshot: (raw?.steps ?? []).some((s) => /snapshot/i.test(s)),
     expiresAt: '2026-12-10T22:10:00+13:00',

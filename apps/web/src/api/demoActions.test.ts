@@ -33,6 +33,17 @@ describe('browser demo actions', () => {
       ['Run on media', 'df -h'],
     ]);
   });
+  it('keeps the risk and names the selected pending change', () => {
+    const view = getDemoActions('typical');
+    for (const book of view.runbooks.filter((b) => b.id === 'apply-pending' || b.id === 'grow-disk')) {
+      for (const hostId of book.targets) {
+        const plan = planDemoAction('typical', { runbookId: book.id, hostId, params: {} });
+        expect(plan.risk).toBe(book.risk);
+        if (book.id === 'apply-pending')
+          expect(plan.dryRun?.[0]?.label).toBe(view.pending.find((p) => p.hostId === hostId)?.label);
+      }
+    }
+  });
   it('plans with commands and a fresh expiry, then runs to done with a rollback', () => {
     const plan = planDemoAction('typical', { runbookId: 'grow-disk', hostId: 'devbox', params: { size: 1000 } }, T0);
     expect(plan.steps[0]?.command).toContain('qm snapshot');
