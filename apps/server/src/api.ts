@@ -27,7 +27,7 @@ import {
   sessionSeconds,
 } from './auth';
 import { handleAgentReport } from './collectors/agent';
-import { appInput, appPatch } from './config';
+import { appInput, appPatch, httpUrl } from './config';
 import { handleMcpHttp } from './mcp';
 import { muteInput } from './mutes';
 import { scheduleInput } from './schedules';
@@ -245,8 +245,13 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
     const app = watch.patchApp(c.req.param('id'), body.data);
     return app ? c.json(app) : c.json(notFound, 404);
   });
-  api.post('/api/apps/suggestions/:id/accept', (c) => {
-    const app = watch.accept(c.req.param('id'));
+  api.post('/api/apps/suggestions/:id/accept', async (c) => {
+    const body = z.object({ url: httpUrl.optional() }).safeParse(c.req.raw.body ? await json(c.req.raw) : {});
+    if (!body.success) return c.json(invalid, 400);
+    const id = c.req.param('id');
+    const suggestion = watch.read().apps.suggestions.find((s) => s.id === id);
+    if (suggestion && !suggestion.url && !body.data.url) return c.json({ error: 'Enter an app URL' }, 400);
+    const app = watch.accept(id, body.data.url);
     return app ? c.json(app) : c.json(notFound, 404);
   });
   api.post('/api/apps/suggestions/:id/ignore', (c) =>

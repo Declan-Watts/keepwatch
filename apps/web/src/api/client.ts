@@ -262,14 +262,14 @@ export const apiClient = {
     );
   },
 
-  acceptSuggestion(id: string): Promise<ApiRoutes['POST /api/apps/suggestions/:id/accept']> {
+  acceptSuggestion(id: string, url?: string): Promise<ApiRoutes['POST /api/apps/suggestions/:id/accept']> {
     return withFallback(
       () =>
         fetchJson<ApiRoutes['POST /api/apps/suggestions/:id/accept']>(
           `/api/apps/suggestions/${encodeURIComponent(id)}/accept`,
-          { method: 'POST' },
+          { method: 'POST', body: JSON.stringify({ url }) },
         ),
-      () => acceptDemoSuggestion(id, currentDemoSet),
+      () => acceptDemoSuggestion(id, currentDemoSet, url),
     );
   },
 

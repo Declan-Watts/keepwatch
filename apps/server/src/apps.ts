@@ -20,12 +20,12 @@ export function configApps(apps: AppInput[]) {
   });
 }
 
-export function acceptSuggestion(suggestion: AppSuggestion): App {
+export function acceptSuggestion(suggestion: AppSuggestion & { url: string }): App {
   return makeApp(
     {
       name: suggestion.name,
       group: 'Discovered',
-      urls: suggestion.url ? [{ kind: 'lan', url: suggestion.url }] : [],
+      urls: [{ kind: suggestion.source === 'dns' ? 'public' : 'lan', url: suggestion.url }],
       hostId: suggestion.hostId,
       port: suggestion.port,
       auth: 'unknown',

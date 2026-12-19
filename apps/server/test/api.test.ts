@@ -128,9 +128,18 @@ test('saves launcher edits and suggestion decisions across restarts, and switche
     ).toBe(400);
     const model = await get(api, 'GET /api/apps');
     const [accept, ignore] = model.suggestions;
+    expect(
+      (await api.request(`/api/apps/suggestions/${accept?.id}/accept`, payload('POST', { url: 'javascript:alert(1)' })))
+        .status,
+    ).toBe(400);
+    expect(accept?.url).toBe('http://192.168.20.179:5580');
     const accepted = await api.request(`/api/apps/suggestions/${accept?.id}/accept`, { method: 'POST' });
     expect(accepted.status).toBe(200);
-    expect(await accepted.json()).toMatchObject({ name: accept?.name, source: accept?.source });
+    expect(await accepted.json()).toMatchObject({
+      name: accept?.name,
+      source: accept?.source,
+      urls: [{ kind: 'lan', url: accept?.url }],
+    });
     expect((await api.request(`/api/apps/suggestions/${accept?.id}/accept`, { method: 'POST' })).status).toBe(200);
     const ignored = await api.request(`/api/apps/suggestions/${ignore?.id}/ignore`, { method: 'POST' });
     expect(await ignored.json()).toEqual({ ok: true });

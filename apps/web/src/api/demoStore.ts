@@ -203,20 +203,17 @@ export function createDemoApp(input: CreateAppInput, set: DemoSet): App {
   return created;
 }
 
-export function acceptDemoSuggestion(id: string, set: DemoSet): App {
+export function acceptDemoSuggestion(id: string, set: DemoSet, address?: string): App {
   const base = fixturesApi.apps(set);
   const sugg = base.suggestions.find((s) => s.id === id);
   if (!sugg) {
     throw new Error(`Suggestion not found: ${id}`);
   }
   const ov = overlays[set];
+  const url = sugg.url || address;
+  if (!url) throw new Error('Enter an app URL');
   ov.ignoredSuggestions.add(id);
-
-  const host = fixturesApi.hosts(set).find((h) => h.id === sugg.hostId);
   const isDns = sugg.source === 'dns';
-  const url =
-    sugg.url ??
-    (isDns ? `https://${sugg.name}` : `http://${host?.ip ?? '192.168.20.1'}${sugg.port ? `:${sugg.port}` : ''}`);
 
   const app: App = {
     id: `accepted-${sugg.id}`,
