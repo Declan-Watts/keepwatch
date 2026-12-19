@@ -21,6 +21,14 @@ import {
 } from '../lib/backupCoverage';
 import { formatBytes, formatDuration, formatUsageParts, pct } from '../lib/format';
 
+const backupStatus: Record<BackupItem['status'], string> = {
+  ok: 'Healthy',
+  warn: 'Warning',
+  crit: 'Critical',
+  down: 'Down',
+  unknown: 'Unknown',
+};
+
 const tabs = [
   ['coverage', 'Coverage'],
   ['jobs', 'Jobs'],
@@ -203,7 +211,7 @@ function ItemSheet({
         </div>
         <div>
           <dt>Reported status</dt>
-          <dd>{item.status}</dd>
+          <dd>{backupStatus[item.status]}</dd>
         </div>
         <div>
           <dt>Last good</dt>
@@ -420,7 +428,7 @@ function RedundancyWarning({ nas, items }: { nas?: HostDetail; items: BackupItem
         </span>
         {worst && (
           <span>
-            {worst.slot ?? worst.model} · {worst.badSectors ? `${worst.badSectors} bad` : worst.status}
+            {worst.slot ?? worst.model} · {worst.badSectors ? `${worst.badSectors} bad` : backupStatus[worst.status]}
           </span>
         )}
         <Icon name="chev" size={15} />
@@ -447,7 +455,7 @@ function RedundancyWarning({ nas, items }: { nas?: HostDetail; items: BackupItem
               <small>{[d.model, d.tempC != null ? `${d.tempC} °C` : ''].filter(Boolean).join(' · ')}</small>
             </span>
             <span className={d.badSectors ? 'kw-cover-gap' : 'kw-cover-muted'}>
-              {d.badSectors != null ? `${d.badSectors} bad` : d.status}
+              {d.badSectors != null ? `${d.badSectors} bad` : backupStatus[d.status]}
             </span>
           </div>
         ))}
