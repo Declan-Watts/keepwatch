@@ -82,7 +82,7 @@ function Coverage({ data, cloud, open }: { data: BackupsView; cloud: CloudBackup
             </button>
             <button
               type="button"
-              title="No local or off-site copy reported, including unknown coverage"
+              title="No local or off-site copy reported, excluding unknown coverage"
               aria-pressed={gapsOnly}
               onClick={() => setGapsOnly(true)}
             >
@@ -123,7 +123,7 @@ function Coverage({ data, cloud, open }: { data: BackupsView; cloud: CloudBackup
             <span>Cloud</span>
           </div>
         ) : (
-          <p>{items.length ? 'Every item has coverage.' : 'No backup items reported yet.'}</p>
+          <p>{items.length ? 'No confirmed gaps in coverage.' : 'No backup items reported yet.'}</p>
         )}
         {groups.map(([group, list]) => (
           <section key={group} className="kw-source">

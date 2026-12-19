@@ -11,7 +11,8 @@ export function nightHistory(nights: string) {
     .map((v) => (v === '1' ? 'copy' : v === '0' ? 'none' : 'unknown'));
 }
 
-export const uncovered = (item: BackupItem) => !item.cloud && item.localCopies.length === 0;
+export const uncovered = (item: BackupItem) =>
+  item.status !== 'unknown' && !item.cloud && item.localCopies.length === 0;
 export function itemLabel(item: BackupItem) {
   if (item.vmid == null) return item.name;
   return `${item.name} · ${item.group === 'Containers' ? 'LXC' : 'VM'} ${item.vmid}`;
