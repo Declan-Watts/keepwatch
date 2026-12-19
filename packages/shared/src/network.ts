@@ -149,6 +149,8 @@ export interface LogLine {
 
 export interface LogsView {
   lines: LogLine[];
+  /** All matching lines by severity before picking levels, time buckets or pages. */
+  totals: Record<LogLevel, number>;
   /** Counts per bucket, oldest first, over the query window. */
   histogram: { start: string; stepSeconds: number; buckets: { info: number; warn: number; error: number }[] };
   /** True when more lines exist than returned. */
@@ -160,6 +162,8 @@ export interface LogsQuery {
   q?: string;
   host?: string;
   level?: LogLevel;
+  /** Exact levels, sent as a comma-separated list. */
+  levels?: LogLevel[];
   /** Inclusive start and exclusive end of a selected histogram bucket, in ISO 8601. */
   since?: string;
   until?: string;

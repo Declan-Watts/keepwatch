@@ -1090,6 +1090,7 @@ export function buildLogsQueryParams(query: LogsQuery): URLSearchParams {
   const q = query.q?.trim();
   if (q) params.set('q', q);
   if (query.host) params.set('host', query.host);
+  if (query.levels?.length) params.set('levels', query.levels.join(','));
   if (query.level) params.set('level', query.level);
   for (const key of ['since', 'until', 'before', 'beforeId'] as const) {
     if (query[key]) params.set(key, query[key]);

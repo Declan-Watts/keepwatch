@@ -83,6 +83,10 @@ export class LogStore {
     // A chart covers the entire search, independent of the selected bucket and paging cursor.
     const chartWhere = where.join(' AND ');
     const chartArgs = [...args];
+    if (query.levels?.length) {
+      where.push(`level IN (${query.levels.map(() => '?').join(',')})`);
+      args.push(...query.levels.map((level) => RANK[level]));
+    }
     if (query.since) {
       where.push('ts >= ?');
       args.push(Date.parse(query.since));
@@ -106,18 +110,21 @@ export class LogStore {
     const step = 1800;
     const start = now - windowHours * 3_600_000;
     const buckets = Array.from({ length: (windowHours * 3600) / step }, () => ({ info: 0, warn: 0, error: 0 }));
+    const totals = { info: 0, warn: 0, error: 0 };
     const counts = this.db
       .query<{ b: number; level: number; n: number }, (number | string)[]>(
-        `SELECT (ts - ?) / ? AS b, level, COUNT(*) AS n FROM logs
-         WHERE ts >= ? AND ts < ? AND ${chartWhere} GROUP BY b, level`,
+        `SELECT CASE WHEN ts >= ? AND ts < ? THEN (ts - ?) / ? ELSE -1 END AS b, level, COUNT(*) AS n
+         FROM logs WHERE ${chartWhere} GROUP BY b, level`,
       )
-      .all(start, step * 1000, start, now, ...chartArgs);
+      .all(start, now, start, step * 1000, ...chartArgs);
     for (const { b, level, n } of counts) {
       const bucket = buckets[b];
       const name = levels[level];
+      if (name) totals[name] += n;
       if (bucket && name) bucket[name] += n;
     }
     return {
+      totals,
       lines: rows.slice(0, limit).map((r) => ({
         id: r.id,
         time: new Date(r.ts).toISOString(),

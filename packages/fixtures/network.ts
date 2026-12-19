@@ -178,13 +178,16 @@ export function logs(set: DemoSet = 'typical', query: LogsQuery = {}): LogsView 
   );
   const start = Date.parse(L.now.iso) - 86_400_000;
   const buckets = Array.from({ length: 48 }, () => ({ info: 0, warn: 0, error: 0 }));
+  const totals = { info: 0, warn: 0, error: 0 };
   for (const line of matches) {
+    totals[line.level]++;
     const bucket = buckets[Math.floor((Date.parse(line.time) - start) / 1_800_000)];
     if (bucket) bucket[line.level]++;
   }
   const lines = matches
     .filter(
-      ({ time, id }) =>
+      ({ time, id, level }) =>
+        (!query.levels?.length || query.levels.includes(level)) &&
         (!query.since || time >= query.since) &&
         (!query.until || time < query.until) &&
         (!query.before || time < query.before || (time === query.before && query.beforeId && id < query.beforeId)),
@@ -192,6 +195,7 @@ export function logs(set: DemoSet = 'typical', query: LogsQuery = {}): LogsView 
     .sort((a, b) => b.time.localeCompare(a.time) || b.id.localeCompare(a.id));
   const limit = Math.min(query.limit ?? 200, 500);
   return {
+    totals,
     lines: lines.slice(0, limit),
     histogram: { start: new Date(start).toISOString(), stepSeconds: 1800, buckets },
     more: lines.length > limit,

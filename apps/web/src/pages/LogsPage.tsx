@@ -3,7 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { networkApiClient } from '../api/networkClient';
-import { useHosts, useLogs } from '../api/queries';
+import { useHosts } from '../api/queries';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { LogList } from '../components/logs/LogList';
@@ -11,7 +11,6 @@ import { allLevels, logTimeline, mergeLogPages, toggleLevel } from '../component
 import { Shell } from '../components/Shell';
 import { useAppContext } from '../context/AppContext';
 import { formatDuration, formatInterval, hostDisplayName } from '../lib/format';
-import { countLogLevels, filterLogLines, minLevelParam } from '../lib/network';
 
 const levelLabels = { info: 'Info', warn: 'Warn', error: 'Error' } as const;
 const keys = Object.keys(levelLabels) as LogLevel[];
@@ -109,14 +108,11 @@ export function LogsPage() {
   const alias = (host: string) => (mode === 'demo' && host === 'router' ? 'gateway' : host);
   const host = alias(selectedHost);
   const base: LogsQuery = { q: debounced.trim() || undefined, host: host || undefined, limit: 200 };
-  const minimum = minLevelParam(levels);
+  const all = levels.info && levels.warn && levels.error;
   // Keep the exact server window while drilling down, even if the clock advances or a page refetches.
   const frozen = selection && logTimeline(selection.histogram, levels);
   const selected = frozen?.bars[selection?.index ?? 0];
-  const request = { ...base, level: minimum, ...selected?.bounds };
-  // Narrow high-severity queries on the server so they also find older events.
-  // The API supports a minimum severity. The client handles exact combinations.
-  const broad = useLogs(base, { enabled: !!minimum });
+  const request = { ...base, levels: all ? undefined : keys.filter((key) => levels[key]), ...selected?.bounds };
   const logs = useInfiniteQuery({
     queryKey: ['logs', 'pages', mode, demoSet, request],
     initialPageParam: {} as Pick<LogsQuery, 'before' | 'beforeId'>,
@@ -135,15 +131,12 @@ export function LogsPage() {
     [logs.data],
   );
   const sample = Boolean(query.trim() || host);
-  const matches = filterLogLines(merged, { q: query, host, levels });
-  const overview = minimum && broad.data?.status === 'ready' ? mergeLogPages([broad.data.data.lines, merged]) : merged;
-  const counts = countLogLevels(overview);
+  const counts = selection?.histogram.buckets[selection.index] ?? view?.totals;
   const timeline = frozen ?? (view && logTimeline(view.histogram, levels));
   const options = new Map<string, string>();
   for (const h of hosts) options.set(alias(h.id), hostDisplayName(h));
-  for (const l of overview) if (!options.has(l.hostId)) options.set(l.hostId, l.hostId);
+  for (const l of merged) if (!options.has(l.hostId)) options.set(l.hostId, l.hostId);
   if (host && !options.has(host)) options.set(host, host);
-  const all = levels.info && levels.warn && levels.error;
   const seconds = (view?.histogram.stepSeconds ?? 0) * (timeline?.bars.length ?? 0);
   return (
     <Shell title="Logs">
@@ -179,7 +172,7 @@ export function LogsPage() {
             Clear
           </button>
         </div>
-        {!view || !timeline ? (
+        {!view || !timeline || !counts ? (
           <div className="tile empty">
             <Hoot mood={logs.isLoading ? 'thinking' : 'sleepy'} size={56} />
             <b>{logs.isLoading ? 'Loading logs…' : 'Collecting logs'}</b>
@@ -203,7 +196,7 @@ export function LogsPage() {
                   aria-pressed={all}
                   onClick={() => setLevels(allLevels)}
                 >
-                  All {overview.length}
+                  All {counts.info + counts.warn + counts.error}
                 </button>
                 {keys.map((key) => {
                   const active = !all && levels[key];
@@ -237,9 +230,8 @@ export function LogsPage() {
               )}
             </section>
             <LogList
-              lines={matches}
-              nearby={overview}
-              title={sample || selected || !all ? 'Matching events' : 'Sampled events'}
+              lines={merged}
+              title={sample || selected || !all ? 'Matching events' : 'Recent events'}
               query={query}
               onFilterHost={(id) => update('host', id)}
               more={logs.hasNextPage}

@@ -199,6 +199,7 @@ test('log store dedupes by id, filters, pages, caps and buckets by level', () =>
     expect(all.lines[0]?.message).toBe('hello 100% done');
     expect(all.more).toBe(false);
     expect(store.query({ level: 'warn' }, now).lines.map(({ id }) => id)).toEqual(['2', '3']);
+    expect(store.query({ levels: ['info'], limit: 2 }, now).lines.map((l) => l.id)).toEqual(['1', '4']);
     expect(store.query({ host: 'b' }, now).lines.map(({ id }) => id)).toEqual(['2']);
     expect(store.query({ q: '100%' }, now).lines.map(({ id }) => id)).toEqual(['1']);
     expect(store.query({ q: '_' }, now).lines).toEqual([]);
@@ -256,6 +257,13 @@ test('log bars find older lines and page through equal timestamps without crossi
       })),
       now,
     );
+    store.add(
+      [{ id: 'old', hostId: 'a', time: ago(1500), message: 'early warning', source: 'test', level: 'warn' }],
+      now,
+    );
+    const warnings = store.query({ levels: ['warn', 'error'] }, now);
+    expect(warnings.lines.map((l) => l.id)).toEqual(['old']);
+    expect(warnings.totals).toEqual({ info: 406, warn: 1, error: 0 });
     const search = { host: 'a', q: 'target' };
     const { histogram, lines } = store.query(search, now);
     expect(lines.every((l) => l.time === ago(30))).toBe(true);
