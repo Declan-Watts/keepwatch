@@ -56,7 +56,7 @@ test('rules carry evidence for outages, disk thresholds, pending changes, and ba
     ['Invented VM changes pending', 'warn'],
     ['Data lacks redundancy', 'warn'],
     ['Invented site down', 'crit'],
-    ['Invented VM never backed up', 'warn'],
+    ['No successful backup recorded for Invented VM', 'warn'],
   ]);
   expect(findings.find(({ id }) => id === 'check:probe:down')?.hostId).toBe('vm');
   expect(findings.every(({ basedOn, link }) => basedOn.length > 0 && link !== undefined)).toBe(true);

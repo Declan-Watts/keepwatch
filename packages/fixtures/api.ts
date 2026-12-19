@@ -405,7 +405,7 @@ export function backups(set: DemoSet = 'typical'): BackupsView {
 const SHORT: Record<string, string> = {
   'a-disk2': 'Disk 2 wearing out',
   'a-exposed': '2 sites, no login',
-  'a-games-backup': 'Never backed up',
+  'a-games-backup': 'No successful backup recorded for games',
   'a-media-down': 'media is down',
 };
 
