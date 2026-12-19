@@ -162,7 +162,7 @@ export function logs(set: DemoSet = 'typical', query: LogsQuery = {}): LogsView 
   const L = demoLab[set];
   const all: LogLine[] = L.logs.map((l, i) => ({
     id: `log${i}`,
-    time: l.t,
+    time: new Date(`${L.now.iso.slice(0, 11)}${l.t}${L.now.iso.slice(19)}`).toISOString(),
     hostId: l.host,
     source: l.src,
     level: l.level === 'error' ? 'error' : l.level === 'warn' ? 'warn' : 'info',
@@ -170,16 +170,30 @@ export function logs(set: DemoSet = 'typical', query: LogsQuery = {}): LogsView 
   }));
   const q = query.q?.trim().toLowerCase();
   const min = query.level ? RANK[query.level] : 0;
-  const lines = all.filter(
+  const matches = all.filter(
     (l) =>
       RANK[l.level] >= min &&
       (!query.host || l.hostId === query.host) &&
       (!q || `${l.hostId} ${l.source} ${l.message}`.toLowerCase().includes(q)),
   );
+  const start = Date.parse(L.now.iso) - 86_400_000;
+  const buckets = Array.from({ length: 48 }, () => ({ info: 0, warn: 0, error: 0 }));
+  for (const line of matches) {
+    const bucket = buckets[Math.floor((Date.parse(line.time) - start) / 1_800_000)];
+    if (bucket) bucket[line.level]++;
+  }
+  const lines = matches
+    .filter(
+      ({ time, id }) =>
+        (!query.since || time >= query.since) &&
+        (!query.until || time < query.until) &&
+        (!query.before || time < query.before || (time === query.before && query.beforeId && id < query.beforeId)),
+    )
+    .sort((a, b) => b.time.localeCompare(a.time) || b.id.localeCompare(a.id));
   const limit = Math.min(query.limit ?? 200, 500);
   return {
     lines: lines.slice(0, limit),
-    histogram: { stepSeconds: 1800, buckets: L.logHist.map((b) => ({ info: b.info, warn: b.warn, error: b.error })) },
+    histogram: { start: new Date(start).toISOString(), stepSeconds: 1800, buckets },
     more: lines.length > limit,
   };
 }

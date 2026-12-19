@@ -239,3 +239,37 @@ test('log store prunes old lines without new ones arriving', () => {
     store.close();
   }
 });
+
+test('log bars find older lines and page through equal timestamps without crossing a boundary', () => {
+  const now = Date.parse('2026-12-11T00:00:00Z');
+  const store = new LogStore('', true);
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  try {
+    store.add(
+      Array.from({ length: 406 }, (_, i) => ({
+        id: String(i),
+        hostId: i === 0 ? 'b' : 'a',
+        level: 'info' as const,
+        time: ago(i < 204 ? 60 : 30),
+        source: 'test',
+        message: i === 1 ? 'other' : 'target',
+      })),
+      now,
+    );
+    const search = { host: 'a', q: 'target' };
+    const { histogram, lines } = store.query(search, now);
+    expect(lines.every((l) => l.time === ago(30))).toBe(true);
+    expect(histogram.buckets.at(-2)?.info).toBe(202);
+    const bucket = { ...search, since: ago(60), until: ago(30) };
+    const first = store.query(bucket, now + 1000);
+    const last = first.lines.at(-1);
+    const next = store.query({ ...bucket, before: last?.time, beforeId: last?.id }, now + 2000);
+    expect(first.more).toBe(true);
+    expect(next.more).toBe(false);
+    const rows = [...first.lines, ...next.lines];
+    expect(new Set(rows.map((l) => l.id)).size).toBe(202);
+    expect(rows.every((l) => l.time === ago(60))).toBe(true);
+  } finally {
+    store.close();
+  }
+});

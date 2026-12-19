@@ -1,5 +1,4 @@
-import { demoLab } from '@keepwatch/fixtures';
-import type { LogLevel, LogsQuery } from '@keepwatch/shared';
+import type { LogLevel, LogsQuery, LogsView } from '@keepwatch/shared';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -86,7 +85,8 @@ export function LogsPage() {
   const selectedHost = params.get('host') ?? '';
   const [debounced, setDebounced] = useState(query);
   const [levels, setLevels] = useState(allLevels);
-  const [interval, setIntervalIndex] = useState<number | null>(null);
+  const [selection, setSelection] = useState<{ index: number; histogram: LogsView['histogram'] } | null>(null);
+  const interval = selection?.index ?? null;
   const { data: hosts = [] } = useHosts();
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query), 200);
@@ -98,30 +98,33 @@ export function LogsPage() {
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
-    setIntervalIndex(null);
+    setSelection(null);
   }
   function clear() {
     setParams({}, { replace: true });
     setDebounced('');
     setLevels(allLevels);
-    setIntervalIndex(null);
+    setSelection(null);
   }
   const alias = (host: string) => (mode === 'demo' && host === 'router' ? 'gateway' : host);
   const host = alias(selectedHost);
   const base: LogsQuery = { q: debounced.trim() || undefined, host: host || undefined, limit: 200 };
   const minimum = minLevelParam(levels);
-  const request = { ...base, level: minimum };
+  // Keep the exact server window while drilling down, even if the clock advances or a page refetches.
+  const frozen = selection && logTimeline(selection.histogram, levels);
+  const selected = frozen?.bars[selection?.index ?? 0];
+  const request = { ...base, level: minimum, ...selected?.bounds };
   // Narrow high-severity queries on the server so they also find older events.
   // The API supports a minimum severity. The client handles exact combinations.
   const broad = useLogs(base, { enabled: !!minimum });
   const logs = useInfiniteQuery({
     queryKey: ['logs', 'pages', mode, demoSet, request],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => networkApiClient.getLogs({ ...request, before: pageParam }),
+    initialPageParam: {} as Pick<LogsQuery, 'before' | 'beforeId'>,
+    queryFn: ({ pageParam }) => networkApiClient.getLogs({ ...request, ...pageParam }),
     getNextPageParam: (page, _pages, previous) => {
       if (page.status !== 'ready' || !page.data.more) return;
-      const cursor = page.data.lines.at(-1)?.time;
-      return cursor && cursor !== previous ? cursor : undefined;
+      const last = page.data.lines.at(-1);
+      if (last && last.id !== previous.beforeId) return { before: last.time, beforeId: last.id };
     },
     staleTime: 10000,
   });
@@ -135,9 +138,7 @@ export function LogsPage() {
   const matches = filterLogLines(merged, { q: query, host, levels });
   const overview = minimum && broad.data?.status === 'ready' ? mergeLogPages([broad.data.data.lines, merged]) : merged;
   const counts = countLogLevels(overview);
-  const end = mode === 'demo' ? demoLab[demoSet].now.iso.slice(11, 19) : logs.dataUpdatedAt;
-  const timeline = view ? logTimeline(view.histogram, matches, end, sample, levels) : null;
-  const selected = interval != null ? timeline?.bars[interval] : undefined;
+  const timeline = frozen ?? (view && logTimeline(view.histogram, levels));
   const options = new Map<string, string>();
   for (const h of hosts) options.set(alias(h.id), hostDisplayName(h));
   for (const l of overview) if (!options.has(l.hostId)) options.set(l.hostId, l.hostId);
@@ -192,7 +193,7 @@ export function LogsPage() {
                 <small>
                   {selected
                     ? `${selected.label} – ${selected.until}`
-                    : `${sample ? 'Sample' : 'All events'} · ${formatInterval(view.histogram.stepSeconds)}`}
+                    : `${sample ? 'Filtered events' : 'All events'} · ${formatInterval(view.histogram.stepSeconds)}`}
                 </small>
               </div>
               <div className="olog-levels">
@@ -219,18 +220,24 @@ export function LogsPage() {
                   );
                 })}
                 {selected && (
-                  <button className="btn soft" type="button" onClick={() => setIntervalIndex(null)}>
+                  <button className="btn soft" type="button" onClick={() => setSelection(null)}>
                     <Icon name="x" size={14} />
                     All hours
                   </button>
                 )}
               </div>
               {timeline.bars.length > 0 && (
-                <Histogram timeline={timeline} interval={interval} onSelect={setIntervalIndex} />
+                <Histogram
+                  timeline={timeline}
+                  interval={interval}
+                  onSelect={(index) =>
+                    setSelection(index === null ? null : { index, histogram: selection?.histogram ?? view.histogram })
+                  }
+                />
               )}
             </section>
             <LogList
-              lines={selected?.items ?? matches}
+              lines={matches}
               nearby={overview}
               title={sample || selected || !all ? 'Matching events' : 'Sampled events'}
               query={query}

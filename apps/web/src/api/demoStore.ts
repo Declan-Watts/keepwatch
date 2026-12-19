@@ -285,15 +285,5 @@ export function runDemoProbe(set: DemoSet): { started: boolean } {
 
 export function getDemoLogs(set: DemoSet, query: LogsQuery = {}): LogsView {
   const normalizedHost = query.host === 'router' ? 'gateway' : query.host;
-  const view = fixturesNetwork.logs(set, { ...query, host: normalizedHost });
-  const before = query.before;
-  if (!before) return view;
-  const idx = view.lines.findIndex((l) => l.time === before);
-  const sliced = idx >= 0 ? view.lines.slice(idx + 1) : view.lines.filter((l) => l.time < before);
-  const limit = Math.min(query.limit ?? 200, 500);
-  return {
-    lines: sliced.slice(0, limit),
-    histogram: view.histogram,
-    more: sliced.length > limit,
-  };
+  return fixturesNetwork.logs(set, { ...query, host: normalizedHost });
 }

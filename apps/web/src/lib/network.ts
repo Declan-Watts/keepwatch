@@ -1091,7 +1091,9 @@ export function buildLogsQueryParams(query: LogsQuery): URLSearchParams {
   if (q) params.set('q', q);
   if (query.host) params.set('host', query.host);
   if (query.level) params.set('level', query.level);
-  if (query.before) params.set('before', query.before);
+  for (const key of ['since', 'until', 'before', 'beforeId'] as const) {
+    if (query[key]) params.set(key, query[key]);
+  }
   if (query.limit != null && Number.isFinite(query.limit) && query.limit > 0) {
     params.set('limit', String(Math.min(Math.round(query.limit), 500)));
   }
