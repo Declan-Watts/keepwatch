@@ -14,3 +14,6 @@ keepwatch.yaml
 .env
 .env.*
 secrets/
+
+# Local browser screenshots and QA reports
+qa/out/
