@@ -344,6 +344,12 @@ export function drifts(set: DemoSet = 'typical'): Drift[] {
     id: d.id,
     hostId: d.host,
     metric: d.metric,
+    history:
+      d.id === 'd-devbox-disk'
+        ? { id: d.host, metric: 'diskPct' }
+        : d.id === 'd-edge-latency'
+          ? { id: 'm-proxy', metric: 'latencyMs' }
+          : undefined,
     unit: d.unit,
     direction: d.dir === 'better' ? 'better' : 'worse',
     now: d.now,

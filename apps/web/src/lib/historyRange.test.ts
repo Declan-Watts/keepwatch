@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { metricRange } from '@keepwatch/fixtures/api';
+import { drifts, metricRange } from '@keepwatch/fixtures/api';
 import { bandOf, chartBounds, historyRanges, trimBand } from './historyRange';
 import { historyWindow } from './historyWindow';
 
@@ -23,6 +23,17 @@ describe('history ranges', () => {
   it('has no band for plain series and no bounds without samples', () => {
     expect(bandOf({ stepSeconds: 3600, values: [1] })).toBeUndefined();
     expect(chartBounds([null, null], { min: [1, 2], max: [3, 4] })).toBeUndefined();
+  });
+  it('resolves disk and latency trends to the right range sources', () => {
+    const sources = drifts().flatMap((d) => d.history ?? []);
+    expect(sources).toEqual([
+      { id: 'devbox', metric: 'diskPct' },
+      { id: 'm-proxy', metric: 'latencyMs' },
+    ]);
+    for (const { id, metric } of sources)
+      for (const range of historyRanges) {
+        expect(metricRange(id, metric, range).values.some((v) => v != null)).toBe(true);
+      }
   });
   it('gives the browser demo a full range that ends at the fixture reading', () => {
     const year = metricRange('pve', 'diskPct', '1y');

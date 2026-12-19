@@ -970,7 +970,7 @@ export class Keepwatch {
     for (const host of details) {
       if (!host.history?.diskPct) continue;
       const drift = linearDrift(host.id, 'diskPct', 'Disk used', '%', host.history.diskPct, 95);
-      if (drift) drifts.push(drift);
+      if (drift) drifts.push({ ...drift, history: { id: host.id, metric: 'diskPct' } });
     }
     for (const monitor of monitors) {
       if (!monitor.hostId) continue;
@@ -981,7 +981,7 @@ export class Keepwatch {
         ' ms',
         this.history.series(monitor.id, 'latencyMs', DAY, 30, at),
       );
-      if (drift) drifts.push(drift);
+      if (drift) drifts.push({ ...drift, history: { id: monitor.id, metric: 'latencyMs' } });
     }
     const collected = [...this.statuses.values()].every(
       ({ id, status }) => status === 'disabled' || this.collection.has(id),
