@@ -113,6 +113,8 @@ test('saves launcher edits and suggestion decisions across restarts, and switche
       '/api/apps',
       payload('POST', {
         name: 'Synthetic portal',
+        hostId: 'home',
+        port: 444,
         pinned: true,
         urls: [{ kind: 'lan', url: 'https://portal.example.test' }],
       }),
@@ -120,6 +122,13 @@ test('saves launcher edits and suggestion decisions across restarts, and switche
     expect(response.status).toBe(201);
     const created = (await response.json()) as ApiRoutes['POST /api/apps'];
     expect(created).toMatchObject({ name: 'Synthetic portal', pinned: true, source: 'config' });
+    const urls = [
+      { kind: 'lan', url: 'https://new.example.test' },
+      { kind: 'public', url: 'https://public.example.test' },
+    ];
+    expect(
+      (await api.request(`/api/apps/${created.id}`, payload('PATCH', { urls, hostId: null, port: null }))).status,
+    ).toBe(200);
     const edited = await api.request(`/api/apps/${created.id}`, payload('PATCH', { name: 'Renamed portal' }));
     expect(await edited.json()).toMatchObject({ name: 'Renamed portal', pinned: true });
     expect(
@@ -151,10 +160,10 @@ test('saves launcher edits and suggestion decisions across restarts, and switche
 
     const restored = new Keepwatch(config);
     try {
-      expect(restored.read().apps.apps.find(({ id }) => id === created.id)).toMatchObject({
-        name: 'Renamed portal',
-        pinned: true,
-      });
+      const savedApp = restored.read().apps.apps.find(({ id }) => id === created.id);
+      expect(savedApp?.hostId).toBeUndefined();
+      expect(savedApp?.port).toBeUndefined();
+      expect(savedApp).toMatchObject({ urls, name: 'Renamed portal', pinned: true });
       expect(restored.read().apps.apps.some(({ id }) => id === `accepted-${accept?.id}`)).toBe(true);
       expect(restored.read().apps.suggestions.map(({ id }) => id)).not.toContain(ignore?.id);
     } finally {

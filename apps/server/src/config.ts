@@ -100,7 +100,13 @@ export const appInput = appFields.extend({
 });
 export const appPatch = appFields
   .pick({ name: true, group: true, urls: true })
-  .extend({ pinned: z.boolean() })
+  .extend({
+    pinned: z.boolean(),
+    hostId: appFields.shape.hostId.nullable(),
+    port: appFields.shape.port.nullable(),
+    note: appFields.shape.note,
+    urls: appFields.shape.urls.min(1),
+  })
   .partial();
 
 const ssh = z.object({
