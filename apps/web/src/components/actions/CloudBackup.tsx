@@ -34,8 +34,30 @@ export function useCloudBackup(): CloudBackupControls {
   return { runner, open, sheet };
 }
 
-export function CloudSwitch({ item, cloud }: { item: BackupItem; cloud: CloudBackupControls }) {
+export function CloudSwitch({
+  item,
+  cloud,
+  onDetails,
+}: {
+  item: BackupItem;
+  cloud: CloudBackupControls;
+  onDetails?: () => void;
+}) {
   const state = cloudSwitchState(item, cloud.runner);
+  if (!state.usable) {
+    if (!onDetails) return <small>{state.hint}</small>;
+    return (
+      <button
+        type="button"
+        className="kw-cloud-help"
+        title={state.title}
+        aria-label={`Cloud backup for ${item.name} · ${state.hint}. Show details`}
+        onClick={onDetails}
+      >
+        {item.cloudReady ? 'Details' : 'Set up'}
+      </button>
+    );
+  }
   return (
     <span className="sw-wrap" title={state.title}>
       <button
@@ -43,13 +65,11 @@ export function CloudSwitch({ item, cloud }: { item: BackupItem; cloud: CloudBac
         className={`sw${item.cloud ? ' on' : ''}`}
         role="switch"
         aria-checked={item.cloud}
-        aria-label={`Cloud backup for ${item.name}${state.hint ? ` (${state.hint.toLowerCase()})` : ''}`}
-        disabled={!state.usable}
+        aria-label={`Cloud backup for ${item.name}`}
         onClick={() => cloud.open(item, switchMode(item.cloud))}
       >
         <i />
       </button>
-      {state.hint && <span className="sw-hint">{state.hint}</span>}
     </span>
   );
 }

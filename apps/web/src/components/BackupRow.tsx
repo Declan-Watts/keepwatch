@@ -61,7 +61,7 @@ export function BackupRow({ item, cloud, open }: { item: BackupItem; cloud: Clou
       </button>
       <span className="kw-cloud-tools">
         <SyncNow item={item} cloud={cloud} />
-        <CloudSwitch item={item} cloud={cloud} />
+        <CloudSwitch item={item} cloud={cloud} onDetails={() => open(item)} />
       </span>
     </div>
   );

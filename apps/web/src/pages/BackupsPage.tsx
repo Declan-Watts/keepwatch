@@ -218,7 +218,18 @@ function ItemSheet({
       </dl>
       <NightStrip item={item} />
       <small>14 nights → today{item.note && ` · ${item.note}`}</small>
-      {!state.usable && <p>{state.title}</p>}
+      {!item.cloudReady ? (
+        <section>
+          <h3>Set up cloud backup</h3>
+          <p>
+            In <code>keepwatch.yaml</code>, enable <code>cloud_backup</code> and set the rclone runner and remote. Add{' '}
+            <code>{item.id}</code> under <code>items</code> with its source folder on the runner.
+          </p>
+          <p>Restart Keepwatch, then return here to preview the sync and approve it.</p>
+        </section>
+      ) : (
+        !state.usable && <p>{state.title}</p>
+      )}
       {state.usable && (
         <div className="sact">
           <button
