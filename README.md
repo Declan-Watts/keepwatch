@@ -108,8 +108,12 @@ where its copies live. Optional cloud backups use rclone and show a dry run befo
 
 ### Actions and schedules
 
-Review pending requests and inspect the commands in a plan before approving a run. The weekly view
-shows guest power schedules in the lab's time zone.
+Review pending requests and inspect the commands in a plan before approving a run. With actions enabled
+and an owner login, **Update containers** lists Compose projects on the selected Docker VM through the
+guest agent. Choosing a project lets you preview the update.
+
+The weekly view shows guest power schedules in the lab's time zone. Use **Edit schedule** to change
+the days and times, then preview and approve the change. A paused schedule stays paused.
 
 | Actions | Schedules |
 | --- | --- |
