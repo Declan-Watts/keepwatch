@@ -289,12 +289,19 @@ export async function scanHost(config: ScanHost, run: Run, now: Date, previous?:
       remainingBytes -= Buffer.byteLength(result.stdout);
       if (remainingBytes < 0) throw new Error('Scan output limit reached');
       if (result.code !== 0 && result.code !== 12) throw new Error('Scan failed');
-      const { packages, osPackages, risks } = parsePackages(result.stdout);
+      const { packages, osPackages, osFamily, risks } = parsePackages(result.stdout);
       if (!packages || (target.kind === 'host' && !osPackages)) {
         scan.targets.push(failed(target, prior, 'No supported package inventory detected'));
         continue;
       }
-      scan.targets.push({ ...summary, checkedAt: attemptedAt, packages, risks, eol: result.code === 12 });
+      scan.targets.push({
+        ...summary,
+        checkedAt: attemptedAt,
+        packages,
+        risks,
+        os: target.kind === 'host' ? (scan.os ?? osFamily) : osFamily,
+        eol: result.code === 12,
+      });
     } catch {
       scan.targets.push(failed(target, prior, 'Package scan failed or returned incomplete data'));
     }

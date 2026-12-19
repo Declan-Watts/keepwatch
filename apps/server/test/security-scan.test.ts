@@ -115,6 +115,10 @@ test('one DB refresh and one local scan per running image, with versions, EOL, r
   expect(calls.find((a) => a[1] === 'fs')).not.toContain('--exit-on-eol');
   expect(calls.flat().join(' ')).not.toMatch(/\b(pull|upgrade|install|restart|exec)\b/);
   const findings = scanFindings(scan, 'a');
+  const eol = findings.find((f) => f.id.endsWith(':eol'));
+  expect(eol?.title).toContain('container images · Debian');
+  expect(eol?.basedOn[0]).toContain('Debian · image');
+  expect(eol?.title).not.toContain('GNU/Linux 13');
   expect(findings.find((f) => f.id.endsWith('reboot'))?.basedOn.join(' ')).toContain('6.14.1');
   expect(findings.map((f) => f.severity)).toEqual(['warn', 'warn', 'crit', 'info']);
   expect(findings[2]).toMatchObject({ link: { page: 'security', id: host.host_id }, notificationRevision: 'a' });

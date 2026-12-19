@@ -19,7 +19,11 @@ export function coverageWarnings(scan: SecurityScan, now = Date.now()) {
     ...scan.warnings,
     ...scan.targets.flatMap((t) => [
       ...(t.error ? [`${t.label} · ${t.error}${t.checkedAt ? '. Showing earlier results.' : ''}`] : []),
-      ...(t.eol ? [`${t.label} · Operating system support has ended.`] : []),
+      ...(t.eol
+        ? [
+            `${t.label} · Support ended for ${t.os ?? (t.kind === 'host' ? scan.os : undefined) ?? 'an unidentified OS'}.`,
+          ]
+        : []),
     ]),
   ];
 }

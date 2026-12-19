@@ -29,6 +29,8 @@ export interface ScanTarget {
   containers?: string[];
   checkedAt?: string;
   packages: number;
+  /** Host release or the OS package family identified inside this image. */
+  os?: string;
   eol?: boolean;
   /** When set, any retained results are from a previous check. */
   error?: string;

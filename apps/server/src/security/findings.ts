@@ -51,7 +51,18 @@ export function scanFindings(scan: SecurityScan, revision: string) {
       ...errors.slice(0, 3).map((t) => `${t.label} · ${t.error}`),
     ]);
   const eol = scan.targets.filter((t) => t.eol);
-  if (eol.length) add('eol', 'warn', 'OS support has ended', eol.map((t) => t.label).slice(0, 3));
+  if (eol.length) {
+    const os = (t: ScanTarget) => t.os ?? (t.kind === 'host' ? scan.os : undefined) ?? 'OS not reported';
+    const names = [...new Set(eol.map(os))];
+    const scope = eol.every((t) => t.kind === 'image') ? ' in container images' : '';
+    const label = names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ');
+    add(
+      'eol',
+      'warn',
+      `Support ended${scope} · ${label}`,
+      eol.slice(0, 3).map((t) => `${os(t)} · ${t.kind} · ${t.label}`),
+    );
+  }
   if (scan.reboot)
     add('reboot', 'warn', 'Reboot required after updates', [
       scan.os ?? hostId,
