@@ -231,6 +231,11 @@ export function LogsPage() {
             </section>
             <LogList
               lines={merged}
+              emptyLabel={
+                host && !debounced.trim() && !selected && all
+                  ? `No logs received from ${options.get(host)} in the retained history. Check that this host has a log source configured.`
+                  : undefined
+              }
               title={sample || selected || !all ? 'Matching events' : 'Recent events'}
               query={query}
               onFilterHost={(id) => update('host', id)}
