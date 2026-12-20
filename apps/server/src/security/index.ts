@@ -4,14 +4,18 @@ import { join } from 'node:path';
 import type { CollectorStatus, Finding, HostSummary, SecurityScan, SecurityView } from '@keepwatch/shared';
 import type { Collector, CollectorContext } from '../collectors/types';
 import { DAY } from '../time';
+import { runAudits } from './audits';
 import type { ScanHost } from './config';
-import { incomplete, markChanges, scanFindings } from './findings';
+import { incomplete, markAuditChanges, markChanges, scanFindings } from './findings';
 import { runner } from './runner';
 import { scanHost } from './scan';
 
 const dayMs = DAY * 1000;
 const key = (host: ScanHost) => createHash('sha256').update(JSON.stringify(host)).digest('hex');
-type Saved = { scan: SecurityScan; revision: string; findings: Finding[] };
+type Saved = { scan: SecurityScan; revision: string; auditRevision: string; findings: Finding[] };
+/** Audits get their own budget so a slow package scan cannot starve them, inside a cap that keeps a run under a day. */
+const auditBudget = 2 * 3600_000;
+const runBudget = 22 * 3600_000;
 
 /** Separate from metrics so normal snapshots and agent heartbeats never serialize the package lists. */
 export class SecurityChecks implements Collector {
@@ -31,15 +35,24 @@ export class SecurityChecks implements Collector {
     this.db = new Database(memory ? ':memory:' : join(dataDir, 'security.db'), { strict: true });
     this.db.exec(`PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS latest (host TEXT PRIMARY KEY, config TEXT, revision TEXT, report TEXT)`);
+    const columns = this.db.query<{ name: string }, []>('PRAGMA table_info(latest)').all();
+    if (!columns.some((c) => c.name === 'audit_revision'))
+      this.db.exec('ALTER TABLE latest ADD COLUMN audit_revision TEXT');
     for (const host of hosts) {
       const row = this.db
-        .query<{ revision: string; report: string }, [string, string]>(
-          'SELECT revision, report FROM latest WHERE host=? AND config=?',
+        .query<{ revision: string; audit_revision: string | null; report: string }, [string, string]>(
+          'SELECT revision, audit_revision, report FROM latest WHERE host=? AND config=?',
         )
         .get(host.host_id, key(host));
       if (!row) continue;
       const scan = JSON.parse(row.report) as SecurityScan;
-      this.saved.set(host.host_id, { scan, revision: row.revision, findings: scanFindings(scan, row.revision) });
+      const auditRevision = row.audit_revision ?? row.revision;
+      this.saved.set(host.host_id, {
+        scan,
+        revision: row.revision,
+        auditRevision,
+        findings: scanFindings(scan, row.revision, auditRevision),
+      });
     }
   }
 
@@ -119,12 +132,30 @@ export class SecurityChecks implements Collector {
         index === 0 ? now : new Date(now.getTime() + (Date.now() - started)),
         previous?.scan,
       );
+      if (host.audit) {
+        const left = Math.min(auditBudget, started + runBudget - Date.now());
+        const checks = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, left))]);
+        scan.audits = await runAudits(
+          host.audit,
+          this.runFor(host, checks),
+          this.runFor({ ...host, ssh: undefined }, checks),
+          scan.attemptedAt,
+          previous?.scan.audits,
+        );
+      }
       signal.throwIfAborted();
       const revision = !previous || markChanges(scan, previous.scan) ? scan.attemptedAt : previous.revision;
+      const auditRevision =
+        !previous || markAuditChanges(scan, previous.scan) ? scan.attemptedAt : previous.auditRevision;
       this.db
-        .query('INSERT OR REPLACE INTO latest VALUES (?, ?, ?, ?)')
-        .run(host.host_id, key(host), revision, JSON.stringify(scan));
-      this.saved.set(host.host_id, { scan, revision, findings: scanFindings(scan, revision) });
+        .query('INSERT OR REPLACE INTO latest (host, config, revision, report, audit_revision) VALUES (?, ?, ?, ?, ?)')
+        .run(host.host_id, key(host), revision, JSON.stringify(scan), auditRevision);
+      this.saved.set(host.host_id, {
+        scan,
+        revision,
+        auditRevision,
+        findings: scanFindings(scan, revision, auditRevision),
+      });
     }
     return this.summary();
   }

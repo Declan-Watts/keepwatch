@@ -145,6 +145,14 @@
 .kw-severity.risk-HIGH {
   color: var(--warn);
 }
+.kw-audit-check {
+  display: grid;
+  grid-template-columns: 75px minmax(0, 1fr) auto;
+}
+.kw-audit-check .kw-pressure {
+  display: inline-block;
+  margin-left: 8px;
+}
 .kw-advisories {
   display: flex;
   flex-wrap: wrap;
