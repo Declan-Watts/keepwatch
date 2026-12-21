@@ -286,7 +286,12 @@ export interface BackupItem {
   sizeBytes?: number;
   /** Where copies live: e.g. ["sas pool"]; empty = no local copy. */
   localCopies: string[];
-  cloud: boolean;
+  /** Off-site coverage. Null means a copy may exist but its retention is unconfirmed. */
+  cloud: boolean | null;
+  /** Keepwatch's daily sync switch, independent of any copy reported by another collector. */
+  cloudSync?: boolean;
+  /** Most recent successful Keepwatch sync, even when daily sync has since been disabled. */
+  cloudLastGood?: string;
   lastGood?: string;
   status: Status;
   /** Last 14 nights, oldest first: '1' copied, '0' not. */

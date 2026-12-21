@@ -102,8 +102,10 @@ outside probe checks which ports answer from the internet.
 ### Backups and cloud backup
 
 Compare backup history across shares and VMs, night by night. **No copy** shows confirmed gaps.
-Items with unknown coverage remain visible under **All items**. Select **Set up** for cloud backup
-instructions. Cloud backups use rclone and show a dry run before you approve a transfer.
+Items with unknown coverage remain visible under **All items**. Turning off daily sync leaves the
+remote copy in place. Keepwatch shows the last successful sync and marks off-site coverage unknown
+unless a collector still reports a copy. Select **Set up** for cloud backup instructions.
+Cloud backups use rclone and show a dry run before you approve a transfer.
 
 ![Backup coverage with nightly history and local and off-site copies](docs/screenshots/backups.png)
 

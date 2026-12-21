@@ -25,6 +25,9 @@ describe('backup coverage', () => {
     const unknown = { ...item, status: 'unknown' as const, localCopies: [], cloud: false };
     expect(coverageGroups([unknown], true, 'source')).toEqual([]);
     expect(coverageGroups([unknown], false, 'source')).toHaveLength(1);
+    const paused = { ...item, localCopies: [], cloud: null, cloudSync: false, cloudLastGood: '2026-12-10T09:00:00Z' };
+    expect(coverageGroups([paused], true, 'source')).toEqual([]);
+    expect(coverageGroups([paused], false, 'source')).toHaveLength(1);
   });
   it('only attributes cloud copies to an unambiguous destination', () => {
     const { items, destinations } = backups();

@@ -305,8 +305,24 @@ export class CloudBackup {
     return { enabled: this.enabled(id), lastRun: this.runs(id, 1)[0], lastGood: good?.finished_at };
   }
 
-  /** Overlay on the collected backups: `cloud` per item and one job row per cloud run. */
+  /** A sync switch controls future transfers. Only a successful sync or a collector can report a copy. */
   apply(view: BackupsView): BackupsView {
+    // Run history is bounded. Keep the switch record as evidence of past activity even after jobs age out.
+    const switches = new Map(
+      this.closed
+        ? []
+        : this.db
+            .query<{ id: string; enabled: number }, []>('SELECT id, enabled FROM items')
+            .all()
+            .map(({ id, enabled }) => [id, enabled === 1] as const),
+    );
+    const lastGood = new Map<string, string>();
+    if (!this.closed) {
+      const successes = this.db.query<{ item: string; finished_at: string }, []>(
+        'SELECT item, finished_at FROM runs WHERE id IN (SELECT MAX(id) FROM runs WHERE ok = 1 GROUP BY item)',
+      );
+      for (const row of successes.all()) lastGood.set(row.item, row.finished_at);
+    }
     const jobs = this.runs(undefined, 50).map(
       (run, index): BackupJob => ({
         id: `cloud:${run.startedAt}:${index}`,
@@ -323,7 +339,13 @@ export class CloudBackup {
       ...view,
       items: view.items.map((item) => {
         const ready = Boolean(this.config.enabled && this.config.runner && this.item(item.id));
-        return { ...item, cloud: this.enabled(item.id) || item.cloud, ...(ready ? { cloudReady: true } : {}) };
+        const cloudSync = ready && switches.get(item.id) === true;
+        const cloudLastGood = lastGood.get(item.id);
+        // Stopping sync leaves the remote alone. We cannot verify that an old copy is still there.
+        let cloud = item.cloud;
+        if (cloudSync && cloudLastGood) cloud = true;
+        else if (!cloud && (switches.has(item.id) || cloudLastGood)) cloud = null;
+        return { ...item, cloud, cloudSync, cloudLastGood, ...(ready ? { cloudReady: true } : {}) };
       }),
       jobs: [...jobs, ...view.jobs],
     };

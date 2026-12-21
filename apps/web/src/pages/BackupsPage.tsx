@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useBackups, useHostDetail, useHosts } from '../api/queries';
 import { type CloudBackupControls, CloudSwitch, useCloudBackup } from '../components/actions/CloudBackup';
-import { cloudSwitchState } from '../components/actions/cloudSwitch';
+import { cloudSwitchState, syncEnabled } from '../components/actions/cloudSwitch';
 import { BackupRow, lastGood, locations, NightStrip } from '../components/BackupRow';
 import { Icon } from '../components/Icon';
 import { PageState } from '../components/PageState';
@@ -19,7 +19,7 @@ import {
   storedAt,
   uncovered,
 } from '../lib/backupCoverage';
-import { formatBytes, formatDuration, formatUsageParts, pct } from '../lib/format';
+import { formatBytes, formatDuration, formatTimeAgo, formatUsageParts, pct } from '../lib/format';
 
 const backupStatus: Record<BackupItem['status'], string> = {
   ok: 'Healthy',
@@ -170,6 +170,8 @@ function ItemSheet({
     },
   };
   const state = cloudSwitchState(item, cloud.runner);
+  const enabled = syncEnabled(item);
+  const coverage = item.cloud ? 'Reported' : item.cloud === null || item.status === 'unknown' ? 'Unknown' : 'None';
 
   return (
     <Sheet open onClose={close} ariaLabel={itemLabel(item)} className="kw-backup-detail">
@@ -193,7 +195,7 @@ function ItemSheet({
         <span>
           <Icon name="cloud" />
           <b>{target?.name ?? 'Off-site'}</b>
-          <small>{item.cloud ? 'On' : 'Off'}</small>
+          <small>{coverage}</small>
         </span>
       </div>
       <div className="kw-act-heading">
@@ -207,8 +209,18 @@ function ItemSheet({
         </div>
         <div>
           <dt>Off-site</dt>
-          <dd>{item.cloud ? 'On' : 'Off'}</dd>
+          <dd>{coverage}</dd>
         </div>
+        <div>
+          <dt>Daily cloud sync</dt>
+          <dd>{enabled ? 'On' : 'Off'}</dd>
+        </div>
+        {item.cloudLastGood && (
+          <div>
+            <dt>Last successful cloud sync</dt>
+            <dd title={item.cloudLastGood}>{formatTimeAgo(item.cloudLastGood)}</dd>
+          </div>
+        )}
         <div>
           <dt>Reported status</dt>
           <dd>{backupStatus[item.status]}</dd>
@@ -243,10 +255,10 @@ function ItemSheet({
           <button
             type="button"
             className="btn primary"
-            onClick={() => control.open(item, item.cloud ? 'run-now' : 'enable')}
+            onClick={() => control.open(item, enabled ? 'run-now' : 'enable')}
           >
-            <Icon name={item.cloud ? 'sync' : 'cloudUp'} size={17} />
-            {item.cloud ? 'Sync now' : 'Cloud backup'}
+            <Icon name={enabled ? 'sync' : 'cloudUp'} size={17} />
+            {enabled ? 'Sync now' : 'Cloud backup'}
           </button>
         </div>
       )}

@@ -2,7 +2,14 @@ import type { BackupItem } from '@keepwatch/shared';
 import { type ReactNode, useState } from 'react';
 import { useActions } from '../../api/queries';
 import { Icon } from '../Icon';
-import { type CloudMode, cloudRunner, cloudSheetTarget, cloudSwitchState, switchMode } from './cloudSwitch';
+import {
+  type CloudMode,
+  cloudRunner,
+  cloudSheetTarget,
+  cloudSwitchState,
+  switchMode,
+  syncEnabled,
+} from './cloudSwitch';
 import { RunbookSheet, type SheetTarget } from './RunbookSheet';
 
 export interface CloudBackupControls {
@@ -44,6 +51,7 @@ export function CloudSwitch({
   onDetails?: () => void;
 }) {
   const state = cloudSwitchState(item, cloud.runner);
+  const enabled = syncEnabled(item);
   if (!state.usable) {
     if (!onDetails) return <small>{state.hint}</small>;
     return (
@@ -62,11 +70,11 @@ export function CloudSwitch({
     <span className="sw-wrap" title={state.title}>
       <button
         type="button"
-        className={`sw${item.cloud ? ' on' : ''}`}
+        className={`sw${enabled ? ' on' : ''}`}
         role="switch"
-        aria-checked={item.cloud}
+        aria-checked={enabled}
         aria-label={`Cloud backup for ${item.name}`}
-        onClick={() => cloud.open(item, switchMode(item.cloud))}
+        onClick={() => cloud.open(item, switchMode(enabled))}
       >
         <i />
       </button>
@@ -76,7 +84,7 @@ export function CloudSwitch({
 
 /** Small "Sync now" icon button for a switched-on item. */
 export function SyncNow({ item, cloud }: { item: BackupItem; cloud: CloudBackupControls }) {
-  if (!item.cloud || !cloudSwitchState(item, cloud.runner).usable) return null;
+  if (!syncEnabled(item) || !cloudSwitchState(item, cloud.runner).usable) return null;
   return (
     <button
       type="button"

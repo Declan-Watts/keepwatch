@@ -34,6 +34,12 @@ describe('cloud switch', () => {
       hint: 'Unavailable',
       title: 'Runner not running',
     });
+    expect(cloudSwitchState({ cloud: true, cloudSync: false, cloudReady: true }, ok).title).toBe(
+      'Turn cloud backup on',
+    );
+    expect(cloudSwitchState({ cloud: null, cloudSync: true, cloudReady: true }, ok).title).toBe(
+      'Turn cloud backup off',
+    );
     expect(cloudSwitchState({ cloud: true, cloudReady: true }, ok)).toEqual({
       usable: true,
       title: 'Turn cloud backup off',

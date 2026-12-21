@@ -78,7 +78,12 @@ test('server demo: the cloud switch flow flips items, adds jobs and resets on a 
     expect((await json<OverviewView>('/api/overview')).offsite.covered).toBe(covered + 1);
 
     expect((await runCloud('disable')).result).toBe('Off · cloud copy kept');
-    expect(await item('b-archive')).toMatchObject({ cloud: false });
+    expect(await item('b-archive')).toMatchObject({
+      cloud: null,
+      cloudSync: false,
+      cloudLastGood: after.jobs[0]?.time,
+    });
+    expect((await json<OverviewView>('/api/overview')).offsite.covered).toBe(covered);
 
     await runCloud('enable');
     expect(await item('b-archive')).toMatchObject({ cloud: true });

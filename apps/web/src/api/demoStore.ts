@@ -75,10 +75,8 @@ export function setDemoCloud(set: DemoSet, itemId: string, on: boolean, job?: Ba
   if (job) clouds[set].jobs.unshift(job);
 }
 
-const withCloud = (set: DemoSet, item: BackupItem): BackupItem => ({
-  ...item,
-  cloud: clouds[set].on.get(item.id) ?? item.cloud,
-});
+const withCloud = (set: DemoSet, item: BackupItem) =>
+  fixturesApi.demoCloudItem(item, clouds[set].on.get(item.id), clouds[set].jobs);
 
 /** Browser-demo mutes per set, kept for this page load only, like the server demo's. Ends are checked on every read. */
 const mutes: Record<DemoSet, Mute[]> = {

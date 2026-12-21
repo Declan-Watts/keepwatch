@@ -239,7 +239,26 @@ describe('cloud-backup runbook', () => {
 });
 
 describe('store, overlay and pre-approval', () => {
-  test('apply marks enabled items cloud and adds job rows', () => {
+  test('a switch alone cannot confirm a copy, and the last success can predate the visible job list', () => {
+    const cloud = cloudStore();
+    const item = 'nas:photos';
+    const view: BackupsView = {
+      items: [{ id: item, name: 'Photos', group: 'NAS', localCopies: [], cloud: false, status: 'ok', nights: '' }],
+      jobs: [],
+      destinations: [],
+    };
+    cloud.setEnabled(item, true);
+    expect(cloud.apply(view).items[0]).toMatchObject({ cloud: null, cloudSync: true });
+    const time = '2026-12-01T09:00:00.000Z';
+    cloud.record({ item, startedAt: time, finishedAt: time, ok: true });
+    cloud.setEnabled(item, false);
+    for (let i = 0; i < 50; i++) cloud.record({ item: 'other', startedAt: time, finishedAt: time, ok: true });
+    const result = cloud.apply(view);
+    expect(result.jobs).toHaveLength(50);
+    expect(result.items[0]).toMatchObject({ cloud: null, cloudSync: false, cloudLastGood: time });
+  });
+
+  test('apply marks successful active syncs as covered and adds job rows', () => {
     const cloud = cloudStore();
     cloud.setEnabled('backup:pve:qemu:101', true);
     cloud.record({
@@ -420,13 +439,36 @@ describe('through the action engine', () => {
 
   test('owner toggle on: dry run, switch on, first sync; toggle off keeps the copy', async () => {
     const { cloud, f, engine } = engineLab();
+    const view: BackupsView = {
+      items: [
+        {
+          id: 'backup:pve:qemu:101',
+          name: 'VM',
+          group: 'VMs',
+          localCopies: [],
+          cloud: false,
+          status: 'crit',
+          nights: '',
+        },
+      ],
+      jobs: [],
+      destinations: [],
+    };
+    expect(cloud.apply(view).items[0]).toMatchObject({ cloud: false, cloudSync: false });
     const on = await toggle(engine, 'backup:pve:qemu:101', true);
     expect(on.requestedBy).toBe('owner');
     expect(await settled(engine, on.id)).toMatchObject({ status: 'done', result: 'On · 1.6 GB synced' });
     expect(cloud.enabled('backup:pve:qemu:101')).toBe(true);
+    const lastGood = cloud.status('backup:pve:qemu:101').lastGood;
+    expect(lastGood).toBeDefined();
+    expect(cloud.apply(view).items[0]).toMatchObject({ cloud: true, cloudSync: true, cloudLastGood: lastGood });
     const off = await toggle(engine, 'backup:pve:qemu:101', false);
     expect(await settled(engine, off.id)).toMatchObject({ status: 'done', result: 'Off · cloud copy kept' });
     expect(cloud.enabled('backup:pve:qemu:101')).toBe(false);
+    expect(cloud.apply(view).items[0]).toMatchObject({ cloud: null, cloudSync: false, cloudLastGood: lastGood });
+    // Independent evidence from the collector still counts with daily sync off.
+    const reported = cloud.apply({ ...view, items: view.items.map((item) => ({ ...item, cloud: true })) });
+    expect(reported.items[0]).toMatchObject({ cloud: true, cloudSync: false });
     expect(f.execs.filter((line) => line.includes('rclone'))).toEqual([`120: ${DRY_101}`, `120: ${SYNC_101}`]);
     await expect(toggle(engine, 'nas:secrets', true)).rejects.toThrow('Not a cloud backup item');
     await engine.close();

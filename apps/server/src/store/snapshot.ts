@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { DemoSet } from '@keepwatch/fixtures';
 import { agents as demoAgents, demoSchedules } from '@keepwatch/fixtures/actions';
 import {
+  demoCloudItem,
   metricRange as demoMetricRange,
   security as demoSecurity,
   mutes as demoStartMutes,
@@ -845,7 +846,7 @@ export class Keepwatch {
       } = demoSnapshot(this.set);
       const apps = mergeApps(this.configured, fixture, this.history, []);
       const { on, jobs } = this.demoCloud;
-      const withCloud = (item: BackupItem): BackupItem => ({ ...item, cloud: on.get(item.id) ?? item.cloud });
+      const withCloud = (item: BackupItem) => demoCloudItem(item, on.get(item.id), jobs);
       const items = backups.items.map(withCloud);
       return {
         overview: {

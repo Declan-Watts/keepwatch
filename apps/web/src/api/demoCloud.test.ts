@@ -78,7 +78,12 @@ describe('browser demo cloud backup', () => {
     expect(off.steps.map((s) => s.label)).toEqual(['Stop syncing, keep cloud copy']);
     const offRun = runDemoPlan(SET, off.id, T0);
     expect(getDemoRun(SET, offRun.id, T0 + DEMO_STEP_MS).result).toBe('Off · cloud copy kept');
-    expect(getDemoBackups(SET).items.find((b) => b.id === item.id)?.cloud).toBe(false);
+    expect(getDemoBackups(SET).items.find((b) => b.id === item.id)).toMatchObject({
+      cloud: null,
+      cloudSync: false,
+      cloudLastGood: after.jobs[0]?.time,
+    });
+    expect(getDemoOverview(SET).offsite.covered).toBe(before);
   });
 
   it('refuses the wrong runner and unknown items', () => {

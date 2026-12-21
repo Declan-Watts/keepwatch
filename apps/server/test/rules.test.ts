@@ -39,6 +39,17 @@ test('rules carry evidence for outages, disk thresholds, pending changes, and ba
     [
       { id: 'item', name: 'Invented VM', group: 'VMs', localCopies: [], cloud: false, status: 'crit', nights: '0' },
       {
+        id: 'paused',
+        name: 'Sync stopped',
+        group: 'VMs',
+        localCopies: [],
+        cloud: null,
+        cloudSync: false,
+        cloudLastGood: '2026-12-10T09:00:00Z',
+        status: 'crit',
+        nights: '0',
+      },
+      {
         id: 'unknown',
         name: 'Unknown inventory',
         group: 'VMs',
