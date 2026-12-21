@@ -240,6 +240,16 @@ const base = (audits: AuditSource[]): SecurityScan => ({
   audits,
 });
 
+test('medium Lynis warnings stay visible in Security without creating a notification or Needs you finding', () => {
+  const scan = base([{ tool: 'lynis', checkedAt: now, ...parseLynis(lynis) }]);
+  expect(markAuditChanges(scan, base([]))).toBe(false);
+  expect(scanFindings(scan, now)).toEqual([]);
+  expect(scan.audits?.[0]?.checks[0]?.severity).toBe('MEDIUM');
+  const high = base([{ tool: 'lynis', checkedAt: now, checks: [{ id: 'a', title: 'A', severity: 'HIGH' }] }]);
+  expect(markAuditChanges(high, scan)).toBe(true);
+  expect(scanFindings(high, now).some((f) => f.id.endsWith(':hardening'))).toBe(true);
+});
+
 test('serious hardening results become one finding and new exposure notifies', () => {
   const ports = portChecks(parseNmap(nmap));
   const scan = base([
@@ -253,7 +263,7 @@ test('serious hardening results become one finding and new exposure notifies', (
     notificationRevision: now,
   });
   expect(finding?.basedOn).toContain('Lynis hardening index 59/100');
-  expect(finding?.basedOn[0]).toBe('2 issues to review');
+  expect(finding?.basedOn[0]).toBe('1 issue to review');
   const web = base([{ tool: 'nuclei', checkedAt: now, checks: parseNuclei(nuclei) }]);
   expect(scanFindings(web, now).find((f) => f.id.endsWith(':hardening'))?.basedOn[0]).toBe('1 issue to review');
 

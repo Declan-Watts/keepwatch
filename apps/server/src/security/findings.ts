@@ -129,15 +129,12 @@ export function scanFindings(scan: SecurityScan, revision: string, auditRevision
       ].filter(Boolean),
     );
   }
-  // Lynis warnings and Nuclei matches (confirmed exposures) count from medium. Other tools from high.
-  const fromMedium = new Set<AuditTool>(['lynis', 'nuclei']);
+  // Only confirmed web exposures count from medium. Routine hardening advice stays in Security.
   const serious = (scan.audits ?? []).flatMap((source) =>
     source.checks
       .filter(
         (c) =>
-          c.severity === 'CRITICAL' ||
-          c.severity === 'HIGH' ||
-          (fromMedium.has(source.tool) && c.severity === 'MEDIUM'),
+          c.severity === 'CRITICAL' || c.severity === 'HIGH' || (source.tool === 'nuclei' && c.severity === 'MEDIUM'),
       )
       .map((check) => ({ source, check })),
   );

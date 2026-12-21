@@ -152,9 +152,10 @@ severity and above run, and those tagged `intrusive`, `dos`, `fuzz`, `bruteforce
 150 requests per second across all targets. Templates refresh before each run, with a two-minute limit.
 Scan only machines you own or are authorised to test.
 
-**Needs you** groups high and critical results into one finding per host. It also includes medium results
-from Lynis and Nuclei. New high or critical results trigger a notification when notifications are enabled.
-Low results stay on the Hardening tab.
+**Needs you** groups high and critical results into one finding per host. Medium web exposures from
+Nuclei also count. With notifications enabled, a new finding can alert once. New high or critical
+results can trigger another alert while the finding remains open. Medium Lynis warnings and other
+lower-priority hardening advice stay on the **Hardening** tab.
 
 ### Set up
 
