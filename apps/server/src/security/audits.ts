@@ -9,7 +9,11 @@ import { z } from 'zod';
 import type { ScanHost } from './config';
 import type { Run } from './runner';
 
-type Audit = NonNullable<ScanHost['audit']>;
+type Audit = NonNullable<ScanHost['audit']> & { docker?: ScanHost['docker'] };
+
+function helperTools(audit: Audit): AuditTool[] {
+  return audit.docker === false ? ['lynis'] : ['lynis', 'docker-bench'];
+}
 const maxChecks = 400;
 const clip = (text: string, max = 300) => text.replace(/\s+/g, ' ').trim().slice(0, max);
 const risks = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'] as const;
@@ -339,7 +343,7 @@ export async function runAudits(
       const result = await host(['nc', '-d', '-U', '/run/keepwatch-audit.sock']);
       if (result.code !== 0) throw new Error('Helper failed');
       const report = helperSchema.parse(JSON.parse(result.stdout));
-      for (const tool of ['lynis', 'docker-bench'] as const) {
+      for (const tool of helperTools(audit)) {
         const source = report.sources.find((s) => s.tool === tool);
         sources.push(
           !source || source.error
@@ -348,7 +352,7 @@ export async function runAudits(
         );
       }
     } catch {
-      for (const tool of ['lynis', 'docker-bench'] as const)
+      for (const tool of helperTools(audit))
         sources.push(failed(tool, previous, 'Audit helper unavailable. Check the keepwatch-audit socket.'));
     }
   }

@@ -177,6 +177,11 @@ Low results stay on the Hardening tab.
    `sudo systemctl daemon-reload` and `sudo systemctl enable --now keepwatch-audit.socket`.
    The helper runs as root with a read-only filesystem and without mount, module or raw I/O capabilities. It reads
    no input and returns only parsed results. A run takes about 10 minutes. Lynis sees a private `/tmp`.
+
+   On hosts without Docker, set `docker: false` so Keepwatch expects only Lynis from the helper.
+   The helper skips Docker Bench when the local Docker socket is absent. It runs separately from
+   Keepwatch and never reads its configuration. To skip Docker Bench on a host with Docker installed,
+   also set `Environment=KEEPWATCH_AUDIT_DOCKER=0` in the helper service's `[Service]` section.
 3. Add `audit` to the host. Each address must be a single IPv4 or IPv6 literal. Hostnames, ranges and scoped IPv6 are rejected.
    Audits run after the package scan with their own two-hour limit:
 

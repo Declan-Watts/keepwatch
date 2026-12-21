@@ -136,7 +136,7 @@ export class SecurityChecks implements Collector {
         const left = Math.min(auditBudget, started + runBudget - Date.now());
         const checks = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, left))]);
         scan.audits = await runAudits(
-          host.audit,
+          { ...host.audit, docker: host.docker },
           this.runFor(host, checks),
           this.runFor({ ...host, ssh: undefined }, checks),
           scan.attemptedAt,

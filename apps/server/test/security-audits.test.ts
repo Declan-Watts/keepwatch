@@ -195,6 +195,21 @@ test('runs the helper on the host and network checks from the server', async () 
   expect(sources.every((s) => s.checkedAt === now)).toBe(true);
 });
 
+test('docker false excludes Docker Bench from helper results and failures', async () => {
+  const audit = { helper: true, docker: false, addresses: [], web: false };
+  const lynisOnly = ok(JSON.stringify({ sources: [{ tool: 'lynis', score: 59, checks: [] }] }));
+  for (const host of [fake([]), fake([], { nc: lynisOnly })]) {
+    const sources = await runAudits(audit, host, fake([]), now);
+    expect(sources.map((s) => s.tool)).toEqual(['lynis']);
+    expect(incomplete(base(sources))).toBe(false);
+  }
+  const failed = await runAudits(audit, fake([], { nc: { code: 1, stdout: '' } }), fake([]), now);
+  expect(failed.map((s) => s.tool)).toEqual(['lynis']);
+  expect(incomplete(base(failed))).toBe(true);
+  const expected = await runAudits({ ...audit, docker: 'socket' }, fake([], { nc: lynisOnly }), fake([]), now);
+  expect(expected[1]).toMatchObject({ tool: 'docker-bench', error: 'Not reported by the audit helper' });
+});
+
 test('failed checks keep earlier results and skip dependent web checks', async () => {
   const previous: AuditSource[] = [
     { tool: 'lynis', checkedAt: now, score: 61, checks: [{ id: 'a', title: 'A', severity: 'MEDIUM', changed: true }] },

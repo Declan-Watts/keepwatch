@@ -4,6 +4,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,9 +65,14 @@ if (import.meta.main) {
     [
       { tool: 'lynis', check: lynis, error: 'Lynis audit failed. Check that Lynis is installed.' },
       { tool: 'docker-bench', check: dockerBench, error: 'Docker Bench failed. Check the install and Docker.' },
-    ].map(({ tool, check, error }) =>
-      check(dir).catch((): AuditSource => ({ tool: tool as AuditSource['tool'], error, checks: [] })),
-    ),
+    ]
+      .filter(
+        ({ tool }) =>
+          tool !== 'docker-bench' || (process.env.KEEPWATCH_AUDIT_DOCKER !== '0' && existsSync('/var/run/docker.sock')),
+      )
+      .map(({ tool, check, error }) =>
+        check(dir).catch((): AuditSource => ({ tool: tool as AuditSource['tool'], error, checks: [] })),
+      ),
   );
   await Bun.write(Bun.stdout, JSON.stringify({ sources }));
 }
