@@ -27,7 +27,7 @@ import {
   sessionSeconds,
 } from './auth';
 import { handleAgentReport } from './collectors/agent';
-import { appInput, appPatch, httpUrl } from './config';
+import { appCreate, appPatch, httpUrl } from './config';
 import { handleMcpHttp } from './mcp';
 import { muteInput } from './mutes';
 import { scheduleInput } from './schedules';
@@ -236,7 +236,7 @@ export function createApi(watch: Keepwatch, dist = webRoot, now = Date.now) {
   api.get('/api/services', (c) => c.json(watch.read().services));
   api.get('/api/apps', (c) => c.json(watch.read().apps));
   api.post('/api/apps', async (c) => {
-    const body = appInput.safeParse(await json(c.req.raw));
+    const body = appCreate.safeParse(await json(c.req.raw));
     return body.success ? c.json(watch.addApp(body.data), 201) : c.json(invalid, 400);
   });
   api.patch('/api/apps/:id', async (c) => {

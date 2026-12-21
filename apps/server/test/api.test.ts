@@ -103,6 +103,22 @@ test('serves metric history over a chosen range, and rejects unknown ranges and 
   }
 });
 
+test('manual launcher creation requires an address while YAML still permits addressless apps', async () => {
+  const config = parseConfig('apps: [{name: Inventory}]');
+  expect(config.apps[0]?.urls).toEqual([]);
+  const watch = new Keepwatch(config, { memory: true });
+  const api = createApi(watch);
+  try {
+    const before = await get(api, 'GET /api/apps');
+    for (const input of [{ name: 'Missing' }, { name: 'Empty', urls: [] }]) {
+      expect((await api.request('/api/apps', payload('POST', input))).status).toBe(400);
+    }
+    expect((await get(api, 'GET /api/apps')).apps).toEqual(before.apps);
+  } finally {
+    await watch.close();
+  }
+});
+
 test('saves launcher edits and suggestion decisions across restarts, and switches demo sets', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'keepwatch-apps-'));
   const config = parseConfig(`server: {data_dir: ${dir}}`);
