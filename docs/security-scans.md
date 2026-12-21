@@ -183,7 +183,9 @@ Low results stay on the Hardening tab.
    Keepwatch and never reads its configuration. To skip Docker Bench on a host with Docker installed,
    also set `Environment=KEEPWATCH_AUDIT_DOCKER=0` in the helper service's `[Service]` section.
 3. Add `audit` to the host. Each address must be a single IPv4 or IPv6 literal. Hostnames, ranges and scoped IPv6 are rejected.
-   Audits run after the package scan with their own two-hour limit:
+   Audits run after each host's package checks and have a two-hour limit per host. All hosts and
+   both phases share a 22-hour daily limit. If it expires, Coverage marks the checks that could
+   not finish and keeps earlier results. A fully filtered port report is also inconclusive.
 
    ```yaml
    - host_id: pve:qemu:122
