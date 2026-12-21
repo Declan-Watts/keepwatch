@@ -1,4 +1,4 @@
-import type { ScanTarget, SecurityScan } from '@keepwatch/shared';
+import { type ScanTarget, type SecurityScan, scanTargetOs } from '@keepwatch/shared';
 import { z } from 'zod';
 import { runningApps } from './apps';
 import { archLike, archPackages, archReboot, archUpdates, RootLogin } from './arch';
@@ -165,7 +165,8 @@ async function archHost(run: Run, scan: SecurityScan, previous?: SecurityScan): 
 function failed(target: Target, previous: SecurityScan | undefined, error: string): ScanTarget {
   const { path: _path, ...summary } = target;
   const last = previous?.targets.find((t) => t.kind === target.kind && t.id === target.id);
-  return { packages: 0, risks: [], ...last, ...summary, error };
+  const retained = previous && last ? { ...last, os: scanTargetOs(previous, last) } : { packages: 0, risks: [] };
+  return { ...retained, ...summary, error };
 }
 
 /** Each source can fail independently. Retain last known issues until a successful check replaces them. */

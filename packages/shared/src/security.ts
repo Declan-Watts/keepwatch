@@ -55,6 +55,13 @@ export interface SecurityScan {
   warnings: string[];
 }
 
+/** Older results have no per-target OS. Only a successful check in this scan can use its host release. */
+export function scanTargetOs(scan: SecurityScan, target: ScanTarget) {
+  if (target.os) return target.os;
+  if (target.kind === 'host' && !target.error && target.checkedAt === scan.attemptedAt) return scan.os;
+  return undefined;
+}
+
 export interface SecurityView {
   enabled: boolean;
   running: boolean;

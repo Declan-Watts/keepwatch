@@ -1,4 +1,4 @@
-import type { Risk, SecurityScan } from '@keepwatch/shared';
+import { type Risk, type SecurityScan, scanTargetOs } from '@keepwatch/shared';
 
 const priorities: Risk[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'];
 
@@ -19,11 +19,7 @@ export function coverageWarnings(scan: SecurityScan, now = Date.now()) {
     ...scan.warnings,
     ...scan.targets.flatMap((t) => [
       ...(t.error ? [`${t.label} · ${t.error}${t.checkedAt ? '. Showing earlier results.' : ''}`] : []),
-      ...(t.eol
-        ? [
-            `${t.label} · Support ended for ${t.os ?? (t.kind === 'host' ? scan.os : undefined) ?? 'an unidentified OS'}.`,
-          ]
-        : []),
+      ...(t.eol ? [`${t.label} · Support ended for ${scanTargetOs(scan, t) ?? 'an unidentified OS'}.`] : []),
     ]),
   ];
 }

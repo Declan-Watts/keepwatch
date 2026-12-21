@@ -1,4 +1,11 @@
-import type { Finding, PackageRisk, ScanTarget, SecurityScan, Severity } from '@keepwatch/shared';
+import {
+  type Finding,
+  type PackageRisk,
+  type ScanTarget,
+  type SecurityScan,
+  type Severity,
+  scanTargetOs,
+} from '@keepwatch/shared';
 
 export function incomplete(scan: SecurityScan) {
   return scan.warnings.length > 0 || scan.targets.some((target) => target.error);
@@ -52,7 +59,7 @@ export function scanFindings(scan: SecurityScan, revision: string) {
     ]);
   const eol = scan.targets.filter((t) => t.eol);
   if (eol.length) {
-    const os = (t: ScanTarget) => t.os ?? (t.kind === 'host' ? scan.os : undefined) ?? 'OS not reported';
+    const os = (t: ScanTarget) => scanTargetOs(scan, t) ?? 'OS not reported';
     const names = [...new Set(eol.map(os))];
     const scope = eol.every((t) => t.kind === 'image') ? ' in container images' : '';
     const label = names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ');

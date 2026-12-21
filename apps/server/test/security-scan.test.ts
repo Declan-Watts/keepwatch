@@ -131,6 +131,30 @@ test('one DB refresh and one local scan per running image, with versions, EOL, r
   expect(markChanges(scan, changed)).toBe(false);
 });
 
+test('a failed package check after an upgrade keeps the original OS for legacy host results', async () => {
+  const config = { ...host, docker: false, apps: [] };
+  const first = await scanHost(config, fake(), now);
+  const target = first.targets[0];
+  if (!target) throw new Error('Missing host result');
+  delete target.os;
+  target.eol = true;
+  const upgraded: Run = async (args) => {
+    if (args[0] === 'cat') return ok('PRETTY_NAME="Debian GNU/Linux 14"');
+    return args[0] === 'trivy' ? failure : fake()(args);
+  };
+  const later = new Date(now.getTime() + 86400_000);
+  const retained = await scanHost(config, upgraded, later, first);
+  expect(retained.os).toBe('Debian GNU/Linux 14');
+  expect(retained.targets[0]).toMatchObject({ os: first.os, error: 'No current advisory database', eol: true });
+  const title = () => scanFindings(retained, 'a').find((f) => f.id.endsWith(':eol'))?.title;
+  expect(title()).toBe('Support ended · Debian GNU/Linux 13');
+  // A saved legacy failure may already have lost the OS from the last successful scan.
+  if (retained.targets[0]) delete retained.targets[0].os;
+  expect(title()).toBe('Support ended · OS not reported');
+  const retry = await scanHost(config, upgraded, new Date(later.getTime() + 86400_000), retained);
+  expect(retry.targets[0]?.os).toBeUndefined();
+});
+
 test('boot kernel metadata is optional and only accepts kernel image names in /boot', async () => {
   expect(await bootKernel(async () => failure)).toBeUndefined();
   expect(await bootKernel(async () => ok('/outside/vmlinuz-6.14.1'))).toBeUndefined();
