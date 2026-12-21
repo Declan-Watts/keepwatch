@@ -193,15 +193,17 @@ test('probeFindings flags open sites without a login and forwards nothing answer
   expect(findings.every((f) => f.source === 'probe' && f.link?.page === 'network')).toBe(true);
 });
 
-test('probeFindings judges a TCP/UDP pair once and groups quiet forwards into one finding', () => {
+test('probeFindings ignores stale UDP results and groups only quiet TCP forwards', () => {
   const quiet = { state: 'no-answer' as const, at: '2026-10-15T11:00:00.000Z', detail: ['No answer from outside'] };
   const findings = probeFindings(
     view([
+      forward({ id: 'udp-only', externalPort: 9987, protocol: 'udp', probe: quiet }),
+      forward({ id: 'a-udp', externalPort: 27015, protocol: 'udp', probe: probeResults(workerResult)[443] }),
       forward({ id: 'a-tcp', externalPort: 27015, probe: quiet }),
-      forward({ id: 'a-udp', externalPort: 27015, protocol: 'udp', probe: quiet }),
       forward({ id: 'b', externalPort: 25565, probe: quiet }),
     ]),
   );
+  expect(findings[0]?.link?.id).toBe('a-tcp');
   expect(findings.map((f) => [f.id, f.title, f.basedOn])).toEqual([
     ['probe:no-answer', '2 forwards answer nothing', ['Outside probe', '25565, 27015']],
   ]);
