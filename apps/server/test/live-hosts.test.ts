@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { HostDetail } from '@keepwatch/shared';
+import type { HostDetail, ServiceSummary } from '@keepwatch/shared';
+import { type AgentReport, mapAgentReports } from '../src/collectors/agent';
 import { mergeLiveHosts, mergeLiveServices } from '../src/store/live-hosts';
 
 const GB = 1024 ** 3;
@@ -105,5 +106,59 @@ test('paired containers keep agent ports and Beszel stats in either order and le
     );
     expect(result.map((s) => s.id)).toEqual(['vm:web', 'vm:proc:web', 'other:web']);
     expect(result[0]).toMatchObject({ source: 'agent', cpuPct: 0, memoryBytes: 123, image: 'web:1' });
+  }
+});
+
+test('stale agent containers defer to Beszel without reintroducing loopback ports in either order', () => {
+  const now = Date.parse('2026-10-15T11:00:00Z');
+  const report: AgentReport = {
+    hostId: 'vm',
+    at: new Date(now).toISOString(),
+    agent: '0.1.0',
+    intervalSeconds: 60,
+    containers: [
+      {
+        id: 'abc',
+        name: 'web',
+        image: 'web:old',
+        state: 'running',
+        ports: [
+          { port: 80, protocol: 'tcp' },
+          { port: 9000, protocol: 'tcp', ip: '127.0.0.1' },
+        ],
+      },
+    ],
+  };
+  const beszel: ServiceSummary = {
+    id: 'b:web',
+    hostId: 'b',
+    name: 'web',
+    source: 'beszel',
+    image: 'web:new',
+    state: 'exited',
+    ports: [{ port: 9000, protocol: 'tcp' }],
+  };
+  const ids = new Map([['b', 'vm']]);
+  for (const age of [0, 10 * 60_000]) {
+    const agent = mapAgentReports([{ report, receivedAt: now - age }], [], now).services ?? [];
+    expect(agent).toHaveLength(1);
+    const fresh = age === 0;
+    if (!fresh) {
+      expect(agent[0]?.state).toBe('unknown');
+      expect(agent[0]?.image).toBeUndefined();
+    }
+    for (const rows of [
+      [...agent, beszel],
+      [beszel, ...agent],
+    ]) {
+      const services = mergeLiveServices(rows, ids);
+      expect(services).toHaveLength(1);
+      expect(services[0]).toMatchObject({
+        hostId: 'vm',
+        state: fresh ? 'running' : 'exited',
+        image: fresh ? 'web:old' : 'web:new',
+        ports: [{ port: 80, protocol: 'tcp' }],
+      });
+    }
   }
 });
