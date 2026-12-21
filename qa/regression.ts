@@ -1,5 +1,8 @@
 /** Browser tests against a fresh in-memory demo. Run after building apps/web. */
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { type Browser, chromium, type Page } from 'playwright';
 import { createApi } from '../apps/server/src/api';
 import { parseConfig } from '../apps/server/src/config';
@@ -207,6 +210,26 @@ async function backups(page: Page, watch: Keepwatch) {
   assert.doesNotMatch((await page.getByRole('dialog').textContent()) ?? '', /\bcrit\b/);
 }
 
+async function missingTargets(base: string) {
+  const dir = await mkdtemp(join(tmpdir(), 'keepwatch-verify-'));
+  try {
+    const config = join(dir, 'config.yaml');
+    const out = join(dir, 'report.md');
+    const hosts = [{ host_id: 'missing-ssh', ssh: 'unreachable.example.test' }];
+    await writeFile(config, JSON.stringify({ collectors: { security: { hosts } } }));
+    const command = [process.execPath, 'qa/verify-data.ts', '--base', base, '--config', config, '--out', out];
+    const check = Bun.spawn([...command, '--local', 'missing-local'], { stdout: 'ignore', stderr: 'inherit' });
+    assert.equal(await check.exited, 1);
+    const report = await readFile(out, 'utf8');
+    assert.match(report, /missing-local .*--local .*Host ID missing from API .*Skipped .*MISMATCH/);
+    assert.match(report, /missing-ssh .*SSH .*Host ID missing from API .*Skipped .*note/);
+    assert(!report.includes('unreachable.example.test'));
+    console.log('Missing local and SSH host reporting passed');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 async function run(browser: Browser, phone: boolean) {
   const watch = new Keepwatch(parseConfig('mode: demo'), { memory: true });
   const store = seedLogs(watch);
@@ -244,6 +267,7 @@ async function run(browser: Browser, phone: boolean) {
     if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
   });
   try {
+    if (!phone) await missingTargets(baseURL);
     for (const check of [logs, apps, actions, charts, backups]) {
       await check(page, watch, phone);
       assert.deepEqual(errors, []);

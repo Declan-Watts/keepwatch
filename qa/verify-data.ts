@@ -268,10 +268,14 @@ async function main() {
   const cfg = args.config ? parseConfig(await readFile(expand(args.config), 'utf8')) : undefined;
   const targets = new Map<string, string | null>();
   for (const host of cfg?.collectors.security.hosts ?? []) if (host.ssh) targets.set(host.host_id, host.ssh);
-  if (args.local) targets.set(args.local, null);
+  if (args.local !== undefined) targets.set(args.local, null);
   for (const [id, target] of targets) {
     const h = detailed.find((x) => x.id === id);
-    if (!h) continue;
+    if (!h) {
+      const local = target === null;
+      add(id || '(empty)', local ? '--local' : 'SSH', 'Host ID missing from API', 'Skipped', local ? false : 'note');
+      continue;
+    }
     try {
       compare(h, await truth(target));
     } catch {
