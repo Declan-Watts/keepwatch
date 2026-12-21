@@ -18,10 +18,12 @@ const keys = Object.keys(levelLabels) as LogLevel[];
 function Histogram({
   timeline,
   interval,
+  disabled,
   onSelect,
 }: {
   timeline: ReturnType<typeof logTimeline>;
   interval: number | null;
+  disabled: boolean;
   onSelect: (interval: number | null) => void;
 }) {
   const { bars, peak } = timeline;
@@ -39,6 +41,7 @@ function Histogram({
               title={label}
               aria-label={label}
               aria-pressed={interval === i}
+              disabled={disabled}
               tabIndex={i === Math.min(index, bars.length - 1) ? 0 : -1}
               onClick={() => onSelect(i === interval ? null : i)}
               onFocus={() => setIndex(i)}
@@ -218,6 +221,7 @@ export function LogsPage() {
               <Histogram
                 timeline={timeline}
                 interval={interval}
+                disabled={query !== debounced}
                 onSelect={(index) => setSelection(index === null ? null : { index, histogram })}
               />
             )}
