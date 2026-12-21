@@ -66,6 +66,9 @@ Arch-based hosts are detected automatically and need no extra keys. See
 | `hosts[].docker` | bool or `socket` | `true` | Check running Docker images directly, skip Docker, or use the isolated image helper. |
 | `hosts[].apps` | list | empty | Up to 32 named checks, each with a unique `name` and absolute `path` on that host. |
 | `hosts[].app_roots` | paths | empty | Up to 16 parent directories for discovery of running projects. Local Linux hosts only. |
+| `hosts[].audit.helper` | bool | `false` | Run Lynis and Docker Bench through the [hardening helper](security-scans.md#hardening-and-exposure-checks). |
+| `hosts[].audit.addresses` | list | empty | Up to 4 IP addresses of this host that the Keepwatch server scans with nmap. No hostnames or ranges. |
+| `hosts[].audit.web` | bool | `true` | Run safe Nuclei templates against the web ports nmap finds. |
 
 ### `collectors.proxmox`
 

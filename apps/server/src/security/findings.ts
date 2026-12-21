@@ -1,14 +1,19 @@
-import {
-  type Finding,
-  type PackageRisk,
-  type ScanTarget,
-  type SecurityScan,
-  type Severity,
-  scanTargetOs,
-} from '@keepwatch/shared';
+import type { AuditTool, Finding, PackageRisk, Risk, ScanTarget, SecurityScan, Severity } from '@keepwatch/shared';
+import { scanTargetOs } from '@keepwatch/shared';
+
+export const toolName: Record<AuditTool, string> = {
+  lynis: 'Lynis',
+  'docker-bench': 'Docker Bench',
+  nmap: 'Open ports',
+  nuclei: 'Web check',
+};
 
 export function incomplete(scan: SecurityScan) {
-  return scan.warnings.length > 0 || scan.targets.some((target) => target.error);
+  return (
+    scan.warnings.length > 0 ||
+    scan.targets.some((target) => target.error) ||
+    !!scan.audits?.some((source) => source.error)
+  );
 }
 
 const alertKey = (t: ScanTarget, r: PackageRisk, id: string) =>
@@ -36,27 +41,50 @@ export function markChanges(scan: SecurityScan, previous: SecurityScan) {
   return notify;
 }
 
+const risks: Risk[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'];
+
+/** New or more severe hardening results since the last successful run of each tool. Failed runs keep that baseline. */
+export function markAuditChanges(scan: SecurityScan, previous: SecurityScan) {
+  let notify = false;
+  for (const source of scan.audits ?? []) {
+    const last = previous.audits?.find((s) => s.tool === source.tool);
+    if (source.error) continue;
+    // First success: no baseline to mark against, but serious results still notify.
+    if (!last?.checkedAt) {
+      if (source.checks.some((c) => c.severity === 'HIGH' || c.severity === 'CRITICAL')) notify = true;
+      continue;
+    }
+    const seen = new Map(last.checks.map((c) => [c.id, risks.indexOf(c.severity)]));
+    for (const check of source.checks) {
+      const before = seen.get(check.id);
+      if (before !== undefined && risks.indexOf(check.severity) >= before) continue;
+      check.changed = true;
+      if (check.severity === 'HIGH' || check.severity === 'CRITICAL') notify = true;
+    }
+  }
+  return notify;
+}
+
 /** Build this once per scan. The normal snapshot loop must not repeatedly walk the advisory inventory. */
-export function scanFindings(scan: SecurityScan, revision: string) {
+export function scanFindings(scan: SecurityScan, revision: string, auditRevision = revision) {
   const { hostId } = scan;
   const findings: Finding[] = [];
   const add = (suffix: string, severity: Severity, title: string, basedOn: string[]) =>
     findings.push({
       id: `security:${encodeURIComponent(hostId)}:${suffix}`,
       hostId,
-      notificationRevision: suffix === 'advisories' ? revision : undefined,
+      notificationRevision: suffix === 'advisories' ? revision : suffix === 'hardening' ? auditRevision : undefined,
       title,
       severity,
       basedOn,
       source: 'rule',
       link: { page: 'security', id: hostId },
     });
-  const errors = scan.targets.filter((t) => t.error);
-  if (incomplete(scan))
-    add('coverage', 'warn', 'Security scan incomplete', [
-      ...scan.warnings,
-      ...errors.slice(0, 3).map((t) => `${t.label} · ${t.error}`),
-    ]);
+  const errors = [
+    ...scan.targets.filter((t) => t.error).map((t) => `${t.label} · ${t.error}`),
+    ...(scan.audits ?? []).filter((s) => s.error).map((s) => `${toolName[s.tool]} · ${s.error}`),
+  ];
+  if (incomplete(scan)) add('coverage', 'warn', 'Security scan incomplete', [...scan.warnings, ...errors.slice(0, 3)]);
   const eol = scan.targets.filter((t) => t.eol);
   if (eol.length) {
     const os = (t: ScanTarget) => scanTargetOs(scan, t) ?? 'OS not reported';
@@ -110,6 +138,31 @@ export function scanFindings(scan: SecurityScan, revision: string) {
         security.length
           ? `${security.length} ${scan.packageManager === 'pacman' ? 'pacman' : 'APT'} security updates`
           : '',
+      ].filter(Boolean),
+    );
+  }
+  // Lynis warnings and Nuclei matches (confirmed exposures) count from medium. Other tools from high.
+  const fromMedium = new Set<AuditTool>(['lynis', 'nuclei']);
+  const serious = (scan.audits ?? []).flatMap((source) =>
+    source.checks
+      .filter(
+        (c) =>
+          c.severity === 'CRITICAL' ||
+          c.severity === 'HIGH' ||
+          (fromMedium.has(source.tool) && c.severity === 'MEDIUM'),
+      )
+      .map((check) => ({ source, check })),
+  );
+  if (serious.length) {
+    const lynis = scan.audits?.find((s) => s.tool === 'lynis')?.score;
+    add(
+      'hardening',
+      serious.some(({ check }) => check.severity === 'CRITICAL') ? 'crit' : 'warn',
+      'Hardening and exposure issues',
+      [
+        `${serious.length} ${serious.length === 1 ? 'issue' : 'issues'} to review`,
+        ...serious.slice(0, 2).map(({ source, check }) => `${toolName[source.tool]} · ${check.title}`),
+        lynis === undefined ? '' : `Lynis hardening index ${lynis}/100`,
       ].filter(Boolean),
     );
   }

@@ -37,6 +37,29 @@ export interface ScanTarget {
   risks: PackageRisk[];
 }
 
+/** Host hardening (Lynis, Docker Bench) and network exposure (nmap, Nuclei) checks. */
+export type AuditTool = 'lynis' | 'docker-bench' | 'nmap' | 'nuclei';
+
+export interface AuditCheck {
+  /** Stable per tool, for example a Lynis test ID or `tcp/5432@192.0.2.10`. */
+  id: string;
+  title: string;
+  severity: Risk;
+  detail?: string;
+  /** New since the previous successful check. */
+  changed?: boolean;
+}
+
+export interface AuditSource {
+  tool: AuditTool;
+  checkedAt?: string;
+  /** When set, any retained checks are from a previous run. */
+  error?: string;
+  /** Lynis hardening index, 0 to 100. */
+  score?: number;
+  checks: AuditCheck[];
+}
+
 export interface SecurityScan {
   hostId: string;
   attemptedAt: string;
@@ -52,6 +75,7 @@ export interface SecurityScan {
   updatesAt?: string;
   updates: PackageUpdate[];
   targets: ScanTarget[];
+  audits?: AuditSource[];
   warnings: string[];
 }
 
