@@ -33,6 +33,30 @@ describe('browser demo actions', () => {
       ['Run on media', 'df -h'],
     ]);
   });
+  it('pairs demo commands with their execution locations for VM startup, Compose and disk checks', () => {
+    const start = planDemoAction('incident', { runbookId: 'start-guest', hostId: 'media', params: {} });
+    expect(start.steps.slice(0, 2)).toEqual([
+      { label: 'Raise RAM to 12 GB', where: 'hypervisor', command: 'qm set 104 --memory 12288' },
+      { label: 'Start the VM', where: 'hypervisor', command: 'qm start 104' },
+    ]);
+    for (const set of ['typical', 'incident'] as const) {
+      const update = planDemoAction(set, {
+        runbookId: 'update-containers',
+        hostId: 'media',
+        params: { project: 'requests' },
+      });
+      expect(update.steps.slice(1, 3)).toEqual([
+        { label: 'Pull new images', where: 'guest', command: 'docker compose -p requests pull' },
+        { label: 'Recreate containers', where: 'guest', command: 'docker compose -p requests up -d' },
+      ]);
+      const grow = planDemoAction(set, { runbookId: 'grow-disk', hostId: 'devbox', params: { size: 1100 } });
+      expect(grow.steps.at(-1)).toEqual({
+        label: 'Check free space',
+        where: 'guest',
+        command: 'df -B1 --output=avail /',
+      });
+    }
+  });
   it('keeps the risk and names the selected pending change', () => {
     const view = getDemoActions('typical');
     for (const book of view.runbooks.filter((b) => b.id === 'apply-pending' || b.id === 'grow-disk')) {

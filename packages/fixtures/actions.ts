@@ -9,6 +9,7 @@ import type {
   AgentsView,
   Approval,
   AssistantView,
+  PlanStep,
   PowerSchedule,
   Runbook,
   RunbookId,
@@ -314,29 +315,85 @@ function cloudPlan(hostId: string, set: DemoSet, params: ActionPlan['params']): 
   };
 }
 
-/** What each demo step would run, shown in the plan preview (invented, never executed). */
-function demoCommand(label: string, vmid: number, kind: string, params: ActionPlan['params']): string | undefined {
+/** Display-only steps. Execution location and command belong to the action, independently of its wording. */
+function demoSteps(
+  id: RunbookId,
+  hostId: string,
+  vmid: number,
+  kind: string,
+  params: ActionPlan['params'],
+): PlanStep[] {
   const pve = kind === 'lxc' ? 'pct' : 'qm';
-  const commands: Record<string, string> = {
-    'Snapshot the VM': `${pve} snapshot ${vmid} kw-20261210-214000-a1b2`,
-    'Resize disk in Proxmox': `qm resize ${vmid} scsi0 ${params.size ?? 1000}G`,
-    'growpart inside the guest': 'growpart /dev/sda 3',
-    'pvresize + lvextend': 'pvresize /dev/sda3; lvextend -l +100%FREE /dev/vg0/root',
-    'Grow the filesystem': 'resize2fs /dev/vg0/root',
-    'Check free space': 'df -B1 --output=avail /',
-    'Shut down gracefully': `${pve} shutdown ${vmid} --timeout 120`,
-    'Start with new hardware': `${pve} start ${vmid}`,
-    'Trim disks (fstrim)': 'fstrim -av',
-    'Dry run: list what goes': "docker system df --format '{{json .}}'",
-    'Remove dangling images': 'docker image prune -af --filter until=168h',
-    'Prune build cache': 'docker builder prune -af',
-    'Vacuum logs to 7 days': 'journalctl --vacuum-time=7d',
-    'Pull new images': `docker compose -p ${params.project ?? 'media'} pull`,
-    'Recreate containers': `docker compose -p ${params.project ?? 'media'} up -d`,
-    Restart: `docker restart ${params.container ?? ''}`,
-    'Set RAM': `${pve} set ${vmid} --memory 12288`,
+  const snapshot: PlanStep = {
+    label: 'Snapshot the VM',
+    where: 'hypervisor',
+    command: `${pve} snapshot ${vmid} kw-20261210-214000-a1b2`,
   };
-  return commands[label];
+  const compose = `docker compose -p ${params.project ?? 'media'}`;
+  switch (id) {
+    case 'start-guest':
+      return [
+        { label: 'Raise RAM to 12 GB', where: 'hypervisor', command: `${pve} set ${vmid} --memory 12288` },
+        { label: 'Start the VM', where: 'hypervisor', command: `${pve} start ${vmid}` },
+        { label: 'Wait for 7 containers', where: 'guest' },
+        { label: 'Check Plex answers', where: 'keepwatch' },
+      ];
+    case 'apply-pending':
+      return [
+        snapshot,
+        { label: 'Shut down gracefully', where: 'hypervisor', command: `${pve} shutdown ${vmid} --timeout 120` },
+        { label: 'Start with new hardware', where: 'hypervisor', command: `${pve} start ${vmid}` },
+        { label: 'Trim disks (fstrim)', where: 'guest', command: 'fstrim -av' },
+        { label: 'Check services answer', where: 'keepwatch' },
+      ];
+    case 'grow-disk':
+      return [
+        snapshot,
+        {
+          label: 'Resize disk in Proxmox',
+          where: 'hypervisor',
+          command: `qm resize ${vmid} scsi0 ${params.size ?? 1000}G`,
+        },
+        { label: 'growpart inside the guest', where: 'guest', command: 'growpart /dev/sda 3' },
+        {
+          label: 'pvresize + lvextend',
+          where: 'guest',
+          command: 'pvresize /dev/sda3; lvextend -l +100%FREE /dev/vg0/root',
+        },
+        { label: 'Grow the filesystem', where: 'guest', command: 'resize2fs /dev/vg0/root' },
+        { label: 'Check free space', where: 'guest', command: 'df -B1 --output=avail /' },
+      ];
+    case 'free-space':
+      return [
+        { label: 'Dry run: list what goes', where: 'guest', command: "docker system df --format '{{json .}}'" },
+        { label: 'Remove dangling images', where: 'guest', command: 'docker image prune -af --filter until=168h' },
+        { label: 'Prune build cache', where: 'guest', command: 'docker builder prune -af' },
+        { label: 'Remove unused preview volumes', where: 'guest' },
+        { label: 'Vacuum logs to 7 days', where: 'guest', command: 'journalctl --vacuum-time=7d' },
+      ];
+    case 'update-containers':
+      return [
+        snapshot,
+        { label: 'Pull new images', where: 'guest', command: `${compose} pull` },
+        { label: 'Recreate containers', where: 'guest', command: `${compose} up -d` },
+        { label: 'Wait for health checks', where: 'guest' },
+        { label: 'Keep or roll back', where: 'keepwatch' },
+      ];
+    case 'restart-container':
+      return [
+        { label: 'Pick a container', where: 'keepwatch' },
+        { label: 'Restart', where: 'guest', command: `docker restart ${params.container ?? ''}` },
+        { label: 'Check it answers', where: 'guest' },
+      ];
+    case 'run-command':
+      return (Array.isArray(params.hosts) && params.hosts.length ? params.hosts : [hostId]).map((host) => ({
+        label: `Run on ${host}`,
+        where: 'guest',
+        command: String(params.command ?? ''),
+      }));
+    default:
+      return [{ label: 'Run', where: 'keepwatch' }];
+  }
 }
 
 /** Shared by the demo server and the offline browser demo. Commands are display text only. */
@@ -359,33 +416,13 @@ export function plan(
     runbookId,
     hostId,
     params,
-    steps:
-      runbookId === 'run-command'
-        ? (Array.isArray(params.hosts) && params.hosts.length ? params.hosts : [hostId]).map((id) => ({
-            label: `Run on ${id}`,
-            where: 'guest',
-            command: String(params.command ?? ''),
-          }))
-        : (raw?.steps ?? ['Run']).map((label) => {
-            const command = demoCommand(label, host?.vmid ?? 100, host?.kind ?? 'vm', params);
-            return {
-              label,
-              where:
-                runbookId === 'restart-container' ||
-                /guest|inside|growpart|pvresize|filesystem|fstrim|prune|vacuum|images|cache|volumes|logs|dry run/i.test(
-                  label,
-                )
-                  ? 'guest'
-                  : 'hypervisor',
-              ...(command ? { command } : {}),
-            };
-          }),
+    steps: demoSteps(runbookId, hostId, host?.vmid ?? 100, host?.kind ?? 'vm', params),
     dryRun: pending
       ? [{ label: pending.change }]
       : dry?.map((d) => ({ label: d.what, count: d.n, bytes: Math.round(d.gb * 1024 ** 3) })),
     risk: book?.risk ?? 'low',
     estimate: 90,
-    snapshot: (raw?.steps ?? []).some((s) => /snapshot/i.test(s)),
+    snapshot: book?.snapshot ?? false,
     expiresAt: '2026-12-10T22:10:00+13:00',
   };
 }
