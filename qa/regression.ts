@@ -35,6 +35,7 @@ function seedLogs(watch: Keepwatch) {
 }
 
 async function logs(page: Page) {
+  await page.clock.install();
   await page.goto('/logs');
   const bars = page.locator('.olog-bars button');
   const events = page.locator('.olog-event');
@@ -58,6 +59,20 @@ async function logs(page: Page) {
   await page.getByRole('button', { name: 'Load more' }).click();
   await events.nth(205).waitFor();
   assert.equal(new Set(await events.locator('code').allTextContents()).size, 206);
+  // Stop the clock so even a slow CI worker can attempt the click before the debounce fires.
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  try {
+    await page.getByRole('searchbox', { name: 'Search logs' }).fill('no-such-event');
+    assert(await bars.first().isDisabled());
+    await bars.first().evaluate((bar) => (bar as HTMLButtonElement).click());
+    await page.clock.fastForward(201);
+  } finally {
+    await page.clock.resume();
+  }
+  await page.getByText('No matching lines', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'All 0', exact: true }).waitFor();
+  assert.equal(await page.locator('.olog-bars [aria-pressed="true"]').count(), 0);
+  assert(await bars.first().isEnabled());
   await page.goto('/logs?host=edge');
   await page.getByText(/No logs received from edge/).waitFor();
 }

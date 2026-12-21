@@ -9,7 +9,7 @@ bun run --cwd apps/web build
 bun qa/regression.ts
 ```
 
-The regression script starts its own loopback demo with in-memory storage and blocks external browser requests. It runs a desktop light session and a mobile dark session. It checks all 48 log intervals, keyboard navigation, timestamp ties across pages, app and schedule edits, Compose project selection, duplicate approval clicks, host chart ranges, CPU readings, backup coverage and setup, and the desktop theme control. Each session discards its data on exit. Guest commands and backup transfers are simulated.
+The regression script starts its own loopback demo with in-memory storage and blocks external browser requests. It runs a desktop light session and a mobile dark session. It checks all 48 log intervals, searches during the debounce window, keyboard navigation, timestamp ties across pages, app and schedule edits, Compose project selection, duplicate approval clicks, host chart ranges, CPU readings, backup coverage and setup, and the desktop theme control. Each session discards its data on exit. Guest commands and backup transfers are simulated.
 
 ## Checking an existing instance
 
