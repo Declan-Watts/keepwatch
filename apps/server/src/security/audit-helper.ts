@@ -50,7 +50,7 @@ async function lynis(dir: string): Promise<AuditSource> {
 async function dockerBench(dir: string): Promise<AuditSource> {
   const log = join(dir, 'bench.log');
   // The script exits non-zero when checks warn. Only a missing JSON report counts as failure.
-  // 5.7 runs each container's own `ps` through `docker exec`. Never execute container binaries as root.
+  // At Docker Bench 154869da6418, check 5.7 runs each container's own `ps`. Recheck this exclusion on upgrades.
   await run(
     '/bin/bash',
     [join(bench, 'docker-bench-security.sh'), '-b', '-n', '10', '-e', 'check_5_7', '-l', log],

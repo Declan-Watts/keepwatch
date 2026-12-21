@@ -161,12 +161,16 @@ lower-priority hardening advice stay on the **Hardening** tab.
 
 1. On the Keepwatch server install nmap from your distribution and a verified Nuclei release in
    `/usr/local/bin` or `~/.local/bin`. Run `nuclei -ut` once to download the templates.
-2. For the helper, install Lynis from your distribution on the host. Install Docker Bench, pinned to a
-   reviewed commit, as `/usr/local/lib/keepwatch-audit/docker-bench`. Docker Bench identifies the daemon by the
+2. For the helper, install Lynis from your distribution on the host. On Docker hosts, install
+   [Docker Bench at commit `154869da6418089decf7e1ab0cfca0e1cdfc5c49`](https://github.com/docker/docker-bench-security/commit/154869da6418089decf7e1ab0cfca0e1cdfc5c49)
+   as `/usr/local/lib/keepwatch-audit/docker-bench`. The helper's check numbers refer to this revision.
+
+   Docker Bench identifies the daemon by the
    newest process whose command line matches `dockerd`, which a process in a container can imitate. In
    `get_command_line_args` in `functions/helper_lib.sh`, read the daemon's PID from
    `systemctl show -p MainPID --value docker.service` for `dockerd`, and use `pgrep -u 0 -f -n` for other names. The helper skips check 5.7,
-   which runs each container's own `ps`. Build the helper on a trusted machine:
+   which runs each container's own `ps` in this revision. Review the exclusions again before upgrading.
+   Build the helper on a trusted machine.
 
    ```sh
    bun build apps/server/src/security/audit-helper.ts --compile --minify --outfile dist/keepwatch-audit
@@ -178,6 +182,10 @@ lower-priority hardening advice stay on the **Hardening** tab.
    `sudo systemctl daemon-reload` and `sudo systemctl enable --now keepwatch-audit.socket`.
    The helper runs as root with a read-only filesystem and without mount, module or raw I/O capabilities. It reads
    no input and returns only parsed results. A run takes about 10 minutes. Lynis sees a private `/tmp`.
+
+   A scheduled run on a Linux host returned a Lynis 3.1.6 hardening score and Docker Bench results
+   with the supplied service's `ProtectSystem=strict` and `PrivateTmp=yes` settings. The Docker Bench
+   installation included the process lookup changes above.
 
    On hosts without Docker, set `docker: false` so Keepwatch expects only Lynis from the helper.
    The helper skips Docker Bench when the local Docker socket is absent. It runs separately from
