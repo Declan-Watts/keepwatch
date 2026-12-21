@@ -123,6 +123,9 @@ export function parseNmap(xml: string): OpenPort[] {
       tls: attr(service, 'tunnel') === 'ssl' || /https|ssl/.test(attr(service, 'name') ?? ''),
     });
   }
+  // A host assumed up can still be unreachable. Only an explicit closed result can clear an empty inventory.
+  if (!ports.length && !/<(?:extraports|state)\b[^>]*\bstate="closed"/.test(xml))
+    throw new Error('Inconclusive port report');
   return ports;
 }
 
@@ -365,7 +368,7 @@ export async function runAudits(
   sources.push(
     scanned
       ? { tool: 'nmap', checkedAt: now, checks: portChecks(ports) }
-      : failed('nmap', previous, 'Port scan failed. Check that nmap is installed on the Keepwatch server.'),
+      : failed('nmap', previous, 'Port scan failed or was inconclusive. Check host reachability and scan coverage.'),
   );
   if (!audit.web) return sources;
   const urls = webTargets(ports);

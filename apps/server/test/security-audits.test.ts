@@ -101,6 +101,37 @@ test('nmap ports rank databases above ordinary services and find web targets', (
   expect(nmapArgs('192.0.2.10')).not.toContain('--open');
 });
 
+test('an inconclusive report retains the last port and web results without repeating alerts on recovery', async () => {
+  const audit = { helper: false, addresses: ['192.0.2.10'], web: true };
+  const previous: AuditSource[] = [
+    { tool: 'nmap', checkedAt: now, checks: portChecks(parseNmap(nmap)) },
+    { tool: 'nuclei', checkedAt: now, checks: parseNuclei(nuclei) },
+  ];
+  for (const states of [
+    '<extraports state="filtered" count="65535"/>',
+    '<port protocol="tcp" portid="443"><state state="filtered"/></port>',
+  ]) {
+    const report = nmap.replace(/<ports>.*<\/ports>/s, `<ports>${states}</ports>`);
+    const calls: string[][] = [];
+    const retained = await runAudits(
+      audit,
+      fake([]),
+      fake(calls, { nmap: ok(report) }),
+      '2026-12-18T03:00:00.000Z',
+      previous,
+    );
+    expect(calls).toHaveLength(1);
+    expect(retained.every((source) => source.error && source.checkedAt === now)).toBe(true);
+    expect(retained.map((source) => source.checks)).toEqual(previous.map((source) => source.checks));
+    expect(markAuditChanges(base(previous), base(retained))).toBe(false);
+  }
+  const mixed = nmap.replace(
+    /<ports>.*<\/ports>/s,
+    '<ports><extraports state="filtered" count="4"/><extraports state="closed" count="1"/></ports>',
+  );
+  expect(parseNmap(mixed)).toEqual([]);
+});
+
 test('nmap never treats the address as an option', () => {
   const args = nmapArgs('192.0.2.10');
   expect(args.at(-2)).toBe('--');
