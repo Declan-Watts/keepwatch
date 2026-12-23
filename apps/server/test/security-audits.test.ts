@@ -101,6 +101,37 @@ test('nmap ports rank databases above ordinary services and find web targets', (
   expect(nmapArgs('192.0.2.10')).not.toContain('--open');
 });
 
+test('an inconclusive report retains the last port and web results without repeating alerts on recovery', async () => {
+  const audit = { helper: false, addresses: ['192.0.2.10'], web: true };
+  const previous: AuditSource[] = [
+    { tool: 'nmap', checkedAt: now, checks: portChecks(parseNmap(nmap)) },
+    { tool: 'nuclei', checkedAt: now, checks: parseNuclei(nuclei) },
+  ];
+  for (const states of [
+    '<extraports state="filtered" count="65535"/>',
+    '<port protocol="tcp" portid="443"><state state="filtered"/></port>',
+  ]) {
+    const report = nmap.replace(/<ports>.*<\/ports>/s, `<ports>${states}</ports>`);
+    const calls: string[][] = [];
+    const retained = await runAudits(
+      audit,
+      fake([]),
+      fake(calls, { nmap: ok(report) }),
+      '2026-12-18T03:00:00.000Z',
+      previous,
+    );
+    expect(calls).toHaveLength(1);
+    expect(retained.every((source) => source.error && source.checkedAt === now)).toBe(true);
+    expect(retained.map((source) => source.checks)).toEqual(previous.map((source) => source.checks));
+    expect(markAuditChanges(base(previous), base(retained))).toBe(false);
+  }
+  const mixed = nmap.replace(
+    /<ports>.*<\/ports>/s,
+    '<ports><extraports state="filtered" count="4"/><extraports state="closed" count="1"/></ports>',
+  );
+  expect(parseNmap(mixed)).toEqual([]);
+});
+
 test('nmap never treats the address as an option', () => {
   const args = nmapArgs('192.0.2.10');
   expect(args.at(-2)).toBe('--');
@@ -164,6 +195,21 @@ test('runs the helper on the host and network checks from the server', async () 
   expect(sources.every((s) => s.checkedAt === now)).toBe(true);
 });
 
+test('docker false excludes Docker Bench from helper results and failures', async () => {
+  const audit = { helper: true, docker: false, addresses: [], web: false };
+  const lynisOnly = ok(JSON.stringify({ sources: [{ tool: 'lynis', score: 59, checks: [] }] }));
+  for (const host of [fake([]), fake([], { nc: lynisOnly })]) {
+    const sources = await runAudits(audit, host, fake([]), now);
+    expect(sources.map((s) => s.tool)).toEqual(['lynis']);
+    expect(incomplete(base(sources))).toBe(false);
+  }
+  const failed = await runAudits(audit, fake([], { nc: { code: 1, stdout: '' } }), fake([]), now);
+  expect(failed.map((s) => s.tool)).toEqual(['lynis']);
+  expect(incomplete(base(failed))).toBe(true);
+  const expected = await runAudits({ ...audit, docker: 'socket' }, fake([], { nc: lynisOnly }), fake([]), now);
+  expect(expected[1]).toMatchObject({ tool: 'docker-bench', error: 'Not reported by the audit helper' });
+});
+
 test('failed checks keep earlier results and skip dependent web checks', async () => {
   const previous: AuditSource[] = [
     { tool: 'lynis', checkedAt: now, score: 61, checks: [{ id: 'a', title: 'A', severity: 'MEDIUM', changed: true }] },
@@ -194,6 +240,16 @@ const base = (audits: AuditSource[]): SecurityScan => ({
   audits,
 });
 
+test('medium Lynis warnings stay visible in Security without creating a notification or Needs you finding', () => {
+  const scan = base([{ tool: 'lynis', checkedAt: now, ...parseLynis(lynis) }]);
+  expect(markAuditChanges(scan, base([]))).toBe(false);
+  expect(scanFindings(scan, now)).toEqual([]);
+  expect(scan.audits?.[0]?.checks[0]?.severity).toBe('MEDIUM');
+  const high = base([{ tool: 'lynis', checkedAt: now, checks: [{ id: 'a', title: 'A', severity: 'HIGH' }] }]);
+  expect(markAuditChanges(high, scan)).toBe(true);
+  expect(scanFindings(high, now).some((f) => f.id.endsWith(':hardening'))).toBe(true);
+});
+
 test('serious hardening results become one finding and new exposure notifies', () => {
   const ports = portChecks(parseNmap(nmap));
   const scan = base([
@@ -207,7 +263,7 @@ test('serious hardening results become one finding and new exposure notifies', (
     notificationRevision: now,
   });
   expect(finding?.basedOn).toContain('Lynis hardening index 59/100');
-  expect(finding?.basedOn[0]).toBe('2 issues to review');
+  expect(finding?.basedOn[0]).toBe('1 issue to review');
   const web = base([{ tool: 'nuclei', checkedAt: now, checks: parseNuclei(nuclei) }]);
   expect(scanFindings(web, now).find((f) => f.id.endsWith(':hardening'))?.basedOn[0]).toBe('1 issue to review');
 

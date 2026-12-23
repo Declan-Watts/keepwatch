@@ -31,6 +31,7 @@ export class SecurityChecks implements Collector {
     dataDir: string,
     memory: boolean,
     private readonly runFor = runner,
+    private readonly dailyDeadline = () => AbortSignal.timeout(runBudget),
   ) {
     this.db = new Database(memory ? ':memory:' : join(dataDir, 'security.db'), { strict: true });
     this.db.exec(`PRAGMA busy_timeout=5000;
@@ -121,22 +122,34 @@ export class SecurityChecks implements Collector {
 
   async run({ signal, now }: CollectorContext) {
     const started = Date.now();
+    const daily = this.dailyDeadline();
+    const budget = Math.min(2 * 3600_000, Math.floor((20 * 3600_000) / this.hosts.length));
     for (const [index, host] of this.hosts.entries()) {
       signal.throwIfAborted();
       const previous = this.saved.get(host.host_id);
-      const budget = Math.min(2 * 3600_000, Math.floor((20 * 3600_000) / this.hosts.length));
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(budget)]);
-      const scan = await scanHost(
-        host,
-        this.runFor(host, deadline),
-        index === 0 ? now : new Date(now.getTime() + (Date.now() - started)),
-        previous?.scan,
-      );
+      const at = index === 0 ? now : new Date(now.getTime() + (Date.now() - started));
+      const deadline = AbortSignal.any([signal, daily, AbortSignal.timeout(budget)]);
+      const result = deadline.aborted
+        ? undefined
+        : await scanHost(host, this.runFor(host, deadline), at, previous?.scan);
+      signal.throwIfAborted();
+      const scan: SecurityScan = result ?? {
+        ...previous?.scan,
+        hostId: host.host_id,
+        attemptedAt: at.toISOString(),
+        targets: previous?.scan.targets ?? [],
+        warnings: [],
+        updates: previous?.scan.updates ?? [],
+      };
+      if (deadline.aborted) {
+        const reason = daily.aborted ? 'Daily security scan time limit reached' : 'Package check time limit reached';
+        scan.warnings = [reason];
+        scan.targets = scan.targets.map((target) => (!result || target.error ? { ...target, error: reason } : target));
+      }
       if (host.audit) {
-        const left = Math.min(auditBudget, started + runBudget - Date.now());
-        const checks = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, left))]);
+        const checks = AbortSignal.any([signal, daily, AbortSignal.timeout(auditBudget)]);
         scan.audits = await runAudits(
-          host.audit,
+          { ...host.audit, docker: host.docker, signal: checks },
           this.runFor(host, checks),
           this.runFor({ ...host, ssh: undefined }, checks),
           scan.attemptedAt,

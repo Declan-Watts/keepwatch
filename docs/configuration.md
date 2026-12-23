@@ -63,7 +63,7 @@ Arch-based hosts are detected automatically and need no extra keys. See
 | `hosts` | list | *required when enabled* | Up to 32 unique hosts and SSH destinations. |
 | `hosts[].host_id` | text | *required* | Exact Keepwatch host ID for the findings. |
 | `hosts[].ssh` | text | local | SSH alias, address or `user@host`. Only one host may be local. |
-| `hosts[].docker` | bool or `socket` | `true` | Check running Docker images directly, skip Docker, or use the isolated image helper. |
+| `hosts[].docker` | bool or `socket` | `true` | Check running Docker images directly or through the isolated image helper with `socket`. Set `false` to skip image checks and exclude Docker Bench from coverage. |
 | `hosts[].apps` | list | empty | Up to 32 named checks, each with a unique `name` and absolute `path` on that host. |
 | `hosts[].app_roots` | paths | empty | Up to 16 parent directories for discovery of running projects. Local Linux hosts only. |
 | `hosts[].audit.helper` | bool | `false` | Run Lynis and Docker Bench through the [hardening helper](security-scans.md#hardening-and-exposure-checks). |

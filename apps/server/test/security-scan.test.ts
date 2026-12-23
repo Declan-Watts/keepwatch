@@ -197,6 +197,54 @@ test('stale advisory data, stale package indexes and unsupported inventories are
   expect(partial.targets[1]?.error).toBeUndefined();
 });
 
+test('the daily deadline covers packages and audits, preserves earlier results and skips later work', async () => {
+  const daily = new AbortController();
+  let expire = false;
+  const calls: string[] = [];
+  const audit = { helper: true, addresses: ['192.0.2.1'], web: true };
+  const hosts = [host, { ...host, host_id: 'second', docker: false, audit }];
+  const checks = new SecurityChecks(
+    hosts,
+    '',
+    true,
+    (target, signal) => async (args) => {
+      signal.throwIfAborted();
+      calls.push(target.host_id);
+      if (expire) {
+        daily.abort();
+        signal.throwIfAborted();
+      }
+      if (args[0] === 'nc') return ok(JSON.stringify({ sources: [{ tool: 'lynis', checks: [], score: 70 }] }));
+      if (args[0] === 'nmap') return failure;
+      return fake()(args);
+    },
+    () => daily.signal,
+  );
+  try {
+    await checks.run(ctx);
+    const previous = checks.view(false).hosts[1]?.scan;
+    expect(previous?.targets[0]?.packages).toBe(1042);
+    expect(previous?.audits?.[0]?.score).toBe(70);
+    expire = true;
+    calls.length = 0;
+    const result = await checks.run({ ...ctx, now: new Date(now.getTime() + 86400_000) });
+    expect(result.warning).toContain('2 of 2');
+    expect(calls).toEqual([host.host_id]);
+    const scans = checks.view(false).hosts.map((h) => h.scan);
+    for (const scan of scans) {
+      expect(scan?.warnings).toEqual(['Daily security scan time limit reached']);
+      expect(scan?.targets[0]?.packages).toBe(1042);
+      expect(scan?.targets[0]?.error).toContain('time limit');
+    }
+    expect(scans[1]?.targets[0]?.checkedAt).toBe(previous?.targets[0]?.checkedAt);
+    expect(scans[1]?.audits?.map((s) => s.tool)).toEqual(['lynis', 'nmap', 'nuclei']);
+    expect(scans[1]?.audits?.every((s) => s.error === 'Security audit time limit reached')).toBe(true);
+    expect(scans[1]?.audits?.[0]?.score).toBe(70);
+  } finally {
+    checks.close();
+  }
+});
+
 test('scan survives restart, resumes its 24-hour schedule and joins live findings without rescanning on reads', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'kw-security-'));
   const config = parseConfig(

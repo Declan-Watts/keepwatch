@@ -9,7 +9,11 @@ import { z } from 'zod';
 import type { ScanHost } from './config';
 import type { Run } from './runner';
 
-type Audit = NonNullable<ScanHost['audit']>;
+type Audit = NonNullable<ScanHost['audit']> & { docker?: ScanHost['docker']; signal?: AbortSignal };
+
+function helperTools(audit: Audit): AuditTool[] {
+  return audit.docker === false ? ['lynis'] : ['lynis', 'docker-bench'];
+}
 const maxChecks = 400;
 const clip = (text: string, max = 300) => text.replace(/\s+/g, ' ').trim().slice(0, max);
 const risks = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'] as const;
@@ -123,6 +127,9 @@ export function parseNmap(xml: string): OpenPort[] {
       tls: attr(service, 'tunnel') === 'ssl' || /https|ssl/.test(attr(service, 'name') ?? ''),
     });
   }
+  // A host assumed up can still be unreachable. Only an explicit closed result can clear an empty inventory.
+  if (!ports.length && !/<(?:extraports|state)\b[^>]*\bstate="closed"/.test(xml))
+    throw new Error('Inconclusive port report');
   return ports;
 }
 
@@ -328,25 +335,28 @@ export async function runAudits(
   now: string,
   previous?: AuditSource[],
   /** Path to a file listing the reviewed Nuclei templates. */
-  templates: () => Promise<string> = safeTemplateList,
+  templates: () => Promise<string> = () => safeTemplateList(undefined, audit.signal),
 ) {
   const sources: AuditSource[] = [];
+  const unavailable = (tool: AuditTool, error: string) =>
+    failed(tool, previous, audit.signal?.aborted ? 'Security audit time limit reached' : error);
   if (audit.helper) {
     try {
+      audit.signal?.throwIfAborted();
       const result = await host(['nc', '-d', '-U', '/run/keepwatch-audit.sock']);
       if (result.code !== 0) throw new Error('Helper failed');
       const report = helperSchema.parse(JSON.parse(result.stdout));
-      for (const tool of ['lynis', 'docker-bench'] as const) {
+      for (const tool of helperTools(audit)) {
         const source = report.sources.find((s) => s.tool === tool);
         sources.push(
           !source || source.error
-            ? failed(tool, previous, source?.error ?? 'Not reported by the audit helper')
+            ? unavailable(tool, source?.error ?? 'Not reported by the audit helper')
             : { ...source, checkedAt: now },
         );
       }
     } catch {
-      for (const tool of ['lynis', 'docker-bench'] as const)
-        sources.push(failed(tool, previous, 'Audit helper unavailable. Check the keepwatch-audit socket.'));
+      for (const tool of helperTools(audit))
+        sources.push(unavailable(tool, 'Audit helper unavailable. Check the keepwatch-audit socket.'));
     }
   }
   if (!audit.addresses.length) return sources;
@@ -355,6 +365,7 @@ export async function runAudits(
   let scanned = true;
   for (const address of audit.addresses) {
     try {
+      audit.signal?.throwIfAborted();
       const result = await local(nmapArgs(address));
       if (result.code !== 0) throw new Error('nmap failed');
       ports.push(...parseNmap(result.stdout));
@@ -365,16 +376,17 @@ export async function runAudits(
   sources.push(
     scanned
       ? { tool: 'nmap', checkedAt: now, checks: portChecks(ports) }
-      : failed('nmap', previous, 'Port scan failed. Check that nmap is installed on the Keepwatch server.'),
+      : unavailable('nmap', 'Port scan failed or was inconclusive. Check host reachability and scan coverage.'),
   );
   if (!audit.web) return sources;
   const urls = webTargets(ports);
-  if (!scanned) sources.push(failed('nuclei', previous, 'Skipped because the port scan failed'));
+  if (!scanned) sources.push(unavailable('nuclei', 'Skipped because the port scan failed'));
   else if (!urls.length) sources.push({ tool: 'nuclei', checkedAt: now, checks: [] });
   else
     try {
       // Template refresh is best effort. A stale set still finds known issues. New templates are filtered again.
       await local(['nuclei', '-ut', '-silent', '-nc']).catch(() => undefined);
+      audit.signal?.throwIfAborted();
       const list = await templates();
       const result = await local(nucleiArgs(urls, list)).finally(() =>
         rm(dirname(list), { recursive: true, force: true }).catch(() => undefined),
@@ -382,15 +394,16 @@ export async function runAudits(
       if (result.code !== 0) throw new Error('nuclei failed');
       sources.push({ tool: 'nuclei', checkedAt: now, checks: parseNuclei(result.stdout) });
     } catch {
-      sources.push(failed('nuclei', previous, 'Web check failed. Check that Nuclei and its templates are installed.'));
+      sources.push(unavailable('nuclei', 'Web check failed. Check that Nuclei and its templates are installed.'));
     }
   return sources;
 }
 
 /** Filters the local template checkout into a list file Nuclei loads with `-t`. */
-export async function safeTemplateList(root = join(homedir(), 'nuclei-templates')) {
+export async function safeTemplateList(root = join(homedir(), 'nuclei-templates'), signal?: AbortSignal) {
   const safe: string[] = [];
   for await (const file of new Glob('http/**/*.yaml').scan({ cwd: root, absolute: true })) {
+    signal?.throwIfAborted();
     try {
       if (isSafeTemplate(parse(await Bun.file(file).text()))) safe.push(file);
     } catch {}
