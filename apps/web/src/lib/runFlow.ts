@@ -98,7 +98,8 @@ export function paramDefaults(runbook: Runbook, hostId?: string): ParamValues {
 export function forHost(runbook: Runbook, values: ParamValues, hostId: string): ParamValues {
   const fresh = paramDefaults(runbook, hostId);
   const next = { ...values };
-  for (const p of runbook.params) if (p.hostOptions || p.kind === 'container') next[p.key] = fresh[p.key] ?? '';
+  for (const p of runbook.params)
+    if (p.hostOptions || p.kind === 'container' || p.key === 'project') next[p.key] = fresh[p.key] ?? '';
   return next;
 }
 

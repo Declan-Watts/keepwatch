@@ -49,11 +49,13 @@ export function ScheduleList({
   schedules = [],
   hostId,
   onNew,
+  onEdit,
   showEmpty = false,
 }: {
   schedules?: PowerSchedule[];
   hostId?: string;
   onNew?: () => void;
+  onEdit?: (schedule: PowerSchedule) => void;
   showEmpty?: boolean;
 }) {
   const { data: hosts = [] } = useHosts();
@@ -124,6 +126,17 @@ export function ScheduleList({
                 <span className={s.active ? 'kw-cover-good' : 'kw-cover-muted'}>{s.active ? 'Active' : 'Paused'}</span>
               </div>
               <PowerWeek window={s} compact />
+              {onEdit && (
+                <button
+                  type="button"
+                  className="kw-text"
+                  disabled={busy}
+                  onClick={() => onEdit(s)}
+                  aria-label={`Edit schedule for ${name}`}
+                >
+                  Edit schedule
+                </button>
+              )}
               {s.lastRun ? (
                 <small className={failed ? 'kw-note t-crit kw-bad' : ''}>
                   {failed && <Icon name="alert" size={15} />}

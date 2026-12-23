@@ -183,6 +183,11 @@ export interface PowerSchedule {
   lastRun?: ScheduleRun;
 }
 
+// Bind an edit to the window the owner saw, including its guest and schedule identity.
+export function scheduleVersion(s: PowerSchedule) {
+  return JSON.stringify([s.id, s.hostId, s.off, s.on, s.days]);
+}
+
 /* ----------------------------------------------------------- approvals */
 
 export interface Approval {
@@ -295,6 +300,8 @@ export interface AgentsView {
 
 export interface ActionRoutes {
   'GET /api/actions': ActionsView;
+  /** Body: {hostId}. Read-only Compose project names for the selected Docker VM. */
+  'POST /api/actions/compose-projects': string[];
   /** Body: { runbookId, hostId, params }. Builds a plan (incl. dry run); changes nothing. */
   'POST /api/actions/plan': ActionPlan;
   /** Body: { planId }. The owner approves their own plan by calling this. */

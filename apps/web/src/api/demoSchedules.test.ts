@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { scheduleVersion } from '@keepwatch/shared';
 import { DEMO_STEP_MS } from '../lib/runFlow';
 import { getDemoActions, getDemoRun, planDemoAction, runDemoPlan, updateDemoSchedule } from './demoActions';
 
@@ -28,6 +29,25 @@ describe('browser demo power schedules', () => {
     updateDemoSchedule('typical', id, 'delete');
     expect(saved()).toHaveLength(0);
     expect(getDemoActions('typical').runbooks.find((r) => r.id === 'power-schedule')?.targets).toContain('media');
+  });
+  it('edits a paused entry only after approval and preserves its history', () => {
+    const original = getDemoActions('incident', at).schedules?.[0];
+    if (!original) throw Error('Missing schedule');
+    updateDemoSchedule('incident', original.id, 'pause');
+    const plan = planDemoAction(
+      'incident',
+      { ...req, hostId: original.hostId, params: { ...req.params, previous: scheduleVersion(original) } },
+      at,
+    );
+    expect(getDemoActions('incident', at).schedules?.[0]?.off).toBe(original.off);
+    const run = runDemoPlan('incident', plan.id, at);
+    expect(getDemoRun('incident', run.id, at + DEMO_STEP_MS).status).toBe('done');
+    expect(getDemoActions('incident', at + DEMO_STEP_MS).schedules?.[0]).toMatchObject({
+      ...req.params,
+      id: original.id,
+      active: false,
+      lastRun: original.lastRun,
+    });
   });
   it('blocks a zero-length or malformed window', () => {
     for (const on of ['25:00', req.params.off]) {

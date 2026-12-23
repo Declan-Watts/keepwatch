@@ -16,6 +16,7 @@ const post = (data: unknown): RequestInit => ({
 });
 
 const mutating: [string, unknown][] = [
+  ['/api/actions/compose-projects', { hostId: 'pve:qemu:701' }],
   ['/api/actions/plan', { runbookId: 'snapshot', hostId: 'pve:qemu:701', params: {} }],
   ['/api/actions/run', { planId: 'plan-x' }],
   ['/api/actions/runs/run-x/rollback', {}],
@@ -68,7 +69,7 @@ collectors: {checks: {enabled: false}}`),
         headers: { 'Content-Type': 'application/json', cookie },
       });
       // Past the owner check: the engine answers (unknown host, plan, run or approval).
-      expect(response.status).toBe(404);
+      expect(response.status).toBe(path.endsWith('compose-projects') ? 400 : 404);
     }
   } finally {
     await watch.close();

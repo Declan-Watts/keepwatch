@@ -16,6 +16,58 @@ import {
 const T0 = Date.parse('2026-12-11T10:00:00Z');
 
 describe('browser demo actions', () => {
+  it('shows the requested container, disk size and command on each selected host', () => {
+    const restart = planDemoAction('typical', {
+      runbookId: 'restart-container',
+      hostId: 'media',
+      params: { container: 'plex' },
+    });
+    expect(restart.steps.map((s) => s.command)).toContain('docker restart plex');
+    const resize = planDemoAction('typical', { runbookId: 'grow-disk', hostId: 'devbox', params: { size: 1250 } });
+    expect(resize.steps.some((s) => s.command?.endsWith('1250G'))).toBe(true);
+    const params = { hosts: ['edge', 'media'], command: 'df -h' };
+    const run = planDemoAction('typical', { runbookId: 'run-command', hostId: 'edge', params });
+    expect(run.params).toEqual(params);
+    expect(run.steps.map((s) => [s.label, s.command])).toEqual([
+      ['Run on edge', 'df -h'],
+      ['Run on media', 'df -h'],
+    ]);
+  });
+  it('pairs demo commands with their execution locations for VM startup, Compose and disk checks', () => {
+    const start = planDemoAction('incident', { runbookId: 'start-guest', hostId: 'media', params: {} });
+    expect(start.steps.slice(0, 2)).toEqual([
+      { label: 'Raise RAM to 12 GB', where: 'hypervisor', command: 'qm set 104 --memory 12288' },
+      { label: 'Start the VM', where: 'hypervisor', command: 'qm start 104' },
+    ]);
+    for (const set of ['typical', 'incident'] as const) {
+      const update = planDemoAction(set, {
+        runbookId: 'update-containers',
+        hostId: 'media',
+        params: { project: 'requests' },
+      });
+      expect(update.steps.slice(1, 3)).toEqual([
+        { label: 'Pull new images', where: 'guest', command: 'docker compose -p requests pull' },
+        { label: 'Recreate containers', where: 'guest', command: 'docker compose -p requests up -d' },
+      ]);
+      const grow = planDemoAction(set, { runbookId: 'grow-disk', hostId: 'devbox', params: { size: 1100 } });
+      expect(grow.steps.at(-1)).toEqual({
+        label: 'Check free space',
+        where: 'guest',
+        command: 'df -B1 --output=avail /',
+      });
+    }
+  });
+  it('keeps the risk and names the selected pending change', () => {
+    const view = getDemoActions('typical');
+    for (const book of view.runbooks.filter((b) => b.id === 'apply-pending' || b.id === 'grow-disk')) {
+      for (const hostId of book.targets) {
+        const plan = planDemoAction('typical', { runbookId: book.id, hostId, params: {} });
+        expect(plan.risk).toBe(book.risk);
+        if (book.id === 'apply-pending')
+          expect(plan.dryRun?.[0]?.label).toBe(view.pending.find((p) => p.hostId === hostId)?.label);
+      }
+    }
+  });
   it('plans with commands and a fresh expiry, then runs to done with a rollback', () => {
     const plan = planDemoAction('typical', { runbookId: 'grow-disk', hostId: 'devbox', params: { size: 1000 } }, T0);
     expect(plan.steps[0]?.command).toContain('qm snapshot');

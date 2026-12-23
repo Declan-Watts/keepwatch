@@ -3,13 +3,16 @@ import {
   type ActionRun,
   type HostSummary,
   isContainer,
+  type PowerSchedule,
   type Runbook,
   type RunbookParam,
   type ServiceSummary,
+  scheduleVersion,
 } from '@keepwatch/shared';
+import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { actionErrorText } from '../../api/actionsClient';
+import { actionErrorText, actionsApi } from '../../api/actionsClient';
 import { useHosts, usePlanAction, useRun, useRunControl, useRunPlan, useServices } from '../../api/queries';
 import { formatBytes, formatDuration, hostDisplayName, hostGlyph } from '../../lib/format';
 import { readPowerWindow } from '../../lib/powerSchedule';
@@ -54,6 +57,7 @@ export interface SheetTarget {
   params?: ParamValues;
   /** Skip the form: plan at once and open on the preview. Back closes the sheet. */
   autoPlan?: boolean;
+  editSchedule?: PowerSchedule;
 }
 
 interface RunbookSheetProps {
@@ -75,7 +79,11 @@ function useNow(active: boolean): number {
 }
 
 export function RunbookSheet({ target, runbooks, enabled, onClose }: RunbookSheetProps) {
-  const runbook = target ? runbooks.find((r) => r.id === target.runbookId) : undefined;
+  const book = target ? runbooks.find((r) => r.id === target.runbookId) : undefined;
+  const runbook =
+    book && target?.editSchedule
+      ? { ...book, name: 'Edit power schedule', targets: [target.editSchedule.hostId], unavailable: undefined }
+      : book;
   return (
     <Sheet
       open={Boolean(target && runbook)}
@@ -121,6 +129,9 @@ function Flow({
   const [values, setValues] = useState<ParamValues>(() => ({
     ...paramDefaults(runbook, target.hostId ?? runbook.targets[0]),
     ...target.params,
+    ...(target.editSchedule
+      ? { off: target.editSchedule.off, on: target.editSchedule.on, days: target.editSchedule.days }
+      : {}),
   }));
   // A service or container picked for one host means nothing on another.
   const setHostId = (id: string) => {
@@ -129,6 +140,8 @@ function Flow({
   };
   const planner = usePlanAction();
   const runner = useRunPlan();
+  // React Query's pending state can arrive after a second click. Claim the plan synchronously.
+  const submitted = useRef<string | null>(null);
   const plan = () => {
     const selected = planHost(runbook, hostId, values);
     if (!selected) {
@@ -136,7 +149,14 @@ function Flow({
       return;
     }
     planner.mutate(
-      { runbookId: runbook.id, hostId: selected, params: planParams(runbook.params, values) },
+      {
+        runbookId: runbook.id,
+        hostId: selected,
+        params: {
+          ...planParams(runbook.params, values),
+          ...(target.editSchedule ? { previous: scheduleVersion(target.editSchedule) } : {}),
+        },
+      },
       {
         onSuccess: (p) => setStage({ kind: 'plan', plan: p }),
         // A failed auto plan falls back to the form, which shows the error.
@@ -226,9 +246,16 @@ function Flow({
           error={runner.error ? actionErrorText(runner.error) : null}
           backLabel={target.autoPlan ? 'Cancel' : 'Back'}
           onBack={target.autoPlan ? onClose : () => setStage({ kind: 'form' })}
-          onRun={() =>
-            runner.mutate(stage.plan.id, { onSuccess: (r) => setStage({ kind: 'run', runId: r.id, plan: stage.plan }) })
-          }
+          onRun={() => {
+            if (submitted.current === stage.plan.id) return;
+            submitted.current = stage.plan.id;
+            runner.mutate(stage.plan.id, {
+              onSuccess: (r) => setStage({ kind: 'run', runId: r.id, plan: stage.plan }),
+              onError: () => {
+                submitted.current = null;
+              },
+            });
+          }}
         />
       )}
 
@@ -272,11 +299,32 @@ function FormStage({
   onClose: () => void;
   onPlan: () => void;
 }) {
+  const discover = runbook.id === 'update-containers' && !runbook.params.some((p) => p.hostOptions) && !!hostId;
+  const projects = useQuery({
+    queryKey: ['compose-projects', hostId],
+    queryFn: () => actionsApi.composeProjects(hostId),
+    enabled: discover,
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 30_000,
+  });
+  const projectProblem = !discover
+    ? null
+    : projects.isPending
+      ? 'Loading Compose projects…'
+      : projects.isError
+        ? actionErrorText(projects.error)
+        : !projects.data.length
+          ? 'No supported Compose projects found on this host'
+          : !projects.data.includes(String(values.project))
+            ? 'Choose a Compose project'
+            : null;
   const multiHost = runbook.params.some((p) => p.kind === 'hosts');
   const power = runbook.id === 'power-schedule';
   const window = power ? readPowerWindow(values) : null;
   const problem =
     runbook.unavailable ??
+    projectProblem ??
     (!planHost(runbook, hostId, values) ? 'Pick an available host' : null) ??
     paramError(runbook.params, values) ??
     (power && !window ? 'Choose different off and on times' : null);
@@ -285,7 +333,11 @@ function FormStage({
   const field = (p: RunbookParam) => (
     <ParamField
       key={p.key}
-      param={p}
+      param={
+        discover && p.key === 'project'
+          ? { ...p, options: projects.data?.map((name) => ({ value: name, label: name })) }
+          : p
+      }
       value={values[p.key]}
       onChange={(v) => set(p.key, v)}
       targets={runbook.targets}
@@ -343,6 +395,11 @@ function FormStage({
                 </div>
               )}
               {runbook.params.map(field)}
+              {discover && !projects.isFetching && !projects.data?.length && (
+                <button type="button" className="kw-text" onClick={() => void projects.refetch()}>
+                  Reload projects
+                </button>
+              )}
             </div>
           </>
         )}
@@ -594,7 +651,7 @@ function PlanStage({
         )}
       </div>
       <div className="sact">
-        <button type="button" className="btn soft" onClick={onBack}>
+        <button type="button" className="btn soft" disabled={busy} onClick={onBack}>
           {backLabel}
         </button>
         <button type="button" className="btn primary wide" disabled={Boolean(blocked) || busy} onClick={onRun}>

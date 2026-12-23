@@ -9,6 +9,7 @@ import type {
   AgentsView,
   Approval,
   AssistantView,
+  PlanStep,
   PowerSchedule,
   Runbook,
   RunbookId,
@@ -74,32 +75,49 @@ export function actions(set: DemoSet = 'typical'): ActionsView {
         why: SHORT_WHY[id] ?? r.why,
         risk,
         targets:
-          id === 'grow-disk' || id === 'free-space'
-            ? ['devbox']
-            : id === 'update-containers'
-              ? ['media']
-              : id === 'start-guest'
+          id === 'apply-pending'
+            ? L.pending.map((p) => p.host)
+            : id === 'grow-disk' || id === 'free-space'
+              ? ['devbox']
+              : id === 'update-containers'
                 ? ['media']
-                : id === 'power-schedule'
-                  ? ['media', 'devbox', 'home']
-                  : ['edge', 'media', 'devbox', 'home', 'games'],
+                : id === 'start-guest'
+                  ? ['media']
+                  : id === 'power-schedule'
+                    ? ['media', 'devbox', 'home']
+                    : ['edge', 'media', 'devbox', 'home', 'games'],
         params:
-          id === 'grow-disk'
-            ? [{ key: 'size', label: 'New size', kind: 'size', unit: 'GB', default: 1000, min: 750, required: true }]
-            : id === 'restart-container'
-              ? [{ key: 'container', label: 'Container', kind: 'container', required: true }]
-              : id === 'run-command'
-                ? [
-                    { key: 'hosts', label: 'Hosts', kind: 'hosts', required: true },
-                    { key: 'command', label: 'Command', kind: 'text', required: true },
-                  ]
-                : id === 'power-schedule'
+          id === 'update-containers'
+            ? [
+                {
+                  key: 'project',
+                  label: 'Project',
+                  kind: 'select',
+                  required: true,
+                  hostOptions: {
+                    media: [
+                      { value: 'media', label: 'media' },
+                      { value: 'requests', label: 'requests' },
+                    ],
+                  },
+                },
+              ]
+            : id === 'grow-disk'
+              ? [{ key: 'size', label: 'New size', kind: 'size', unit: 'GB', default: 1000, min: 750, required: true }]
+              : id === 'restart-container'
+                ? [{ key: 'container', label: 'Container', kind: 'container', required: true }]
+                : id === 'run-command'
                   ? [
-                      { key: 'off', label: 'Off at', kind: 'time', required: true, default: '23:30' },
-                      { key: 'on', label: 'On at', kind: 'time', required: true, default: '07:00' },
-                      { key: 'days', label: 'Days', kind: 'days', required: true, default: WEEKDAYS.join(',') },
+                      { key: 'hosts', label: 'Hosts', kind: 'hosts', required: true },
+                      { key: 'command', label: 'Command', kind: 'text', required: true },
                     ]
-                  : [],
+                  : id === 'power-schedule'
+                    ? [
+                        { key: 'off', label: 'Off at', kind: 'time', required: true, default: '23:30' },
+                        { key: 'on', label: 'On at', kind: 'time', required: true, default: '07:00' },
+                        { key: 'days', label: 'Days', kind: 'days', required: true, default: WEEKDAYS.join(',') },
+                      ]
+                    : [],
         snapshot: r.steps.some((s) => /snapshot/i.test(s)),
       };
     });
@@ -157,6 +175,20 @@ export function demoSchedules(set: DemoSet = 'typical'): PowerSchedule[] {
     : [games];
 }
 
+export function demoScheduleTargets(view: ActionsView, schedules: PowerSchedule[]) {
+  const guests = new Set([
+    ...(view.runbooks.find((r) => r.id === 'power-schedule')?.targets ?? []),
+    ...(view.schedules ?? []).map((s) => s.hostId),
+  ]);
+  for (const s of schedules) guests.delete(s.hostId);
+  const runbooks = view.runbooks.map((book) =>
+    book.id !== 'power-schedule'
+      ? book
+      : { ...book, targets: [...guests], unavailable: guests.size ? book.unavailable : 'No eligible guests' },
+  );
+  return { ...view, runbooks, schedules };
+}
+
 /** "Every day", "Mon–Fri" or "Mon, Wed" for the demo plan preview. */
 function daysText(raw: ActionPlan['params'][string] | undefined): { days: string[]; label: string } {
   const picked = new Set((Array.isArray(raw) ? raw : String(raw ?? '').split(',')).map((d) => d.trim()));
@@ -182,10 +214,10 @@ function powerSchedulePlan(hostId: string, params: ActionPlan['params']): Action
     id: `plan-power-schedule-${hostId}`,
     runbookId: 'power-schedule',
     hostId,
-    params: { off, on, days },
+    params: { off, on, days, ...(typeof params.previous === 'string' ? { previous: params.previous } : {}) },
     steps: [
       {
-        label: 'Save power schedule',
+        label: params.previous ? 'Update power schedule' : 'Save power schedule',
         where: 'keepwatch',
         command: `Stop ${hostId} at ${off}, start at ${on}, ${label}`,
       },
@@ -283,31 +315,88 @@ function cloudPlan(hostId: string, set: DemoSet, params: ActionPlan['params']): 
   };
 }
 
-/** What each demo step would run, shown in the plan preview (invented, never executed). */
-function demoCommand(label: string, vmid: number, kind: string): string | undefined {
+/** Display-only steps. Execution location and command belong to the action, independently of its wording. */
+function demoSteps(
+  id: RunbookId,
+  hostId: string,
+  vmid: number,
+  kind: string,
+  params: ActionPlan['params'],
+): PlanStep[] {
   const pve = kind === 'lxc' ? 'pct' : 'qm';
-  const commands: Record<string, string> = {
-    'Snapshot the VM': `${pve} snapshot ${vmid} kw-20261210-214000-a1b2`,
-    'Resize disk in Proxmox': `qm resize ${vmid} scsi0 1000G`,
-    'growpart inside the guest': 'growpart /dev/sda 3',
-    'pvresize + lvextend': 'pvresize /dev/sda3; lvextend -l +100%FREE /dev/vg0/root',
-    'Grow the filesystem': 'resize2fs /dev/vg0/root',
-    'Check free space': 'df -B1 --output=avail /',
-    'Shut down gracefully': `${pve} shutdown ${vmid} --timeout 120`,
-    'Start with new hardware': `${pve} start ${vmid}`,
-    'Trim disks (fstrim)': 'fstrim -av',
-    'Dry run: list what goes': "docker system df --format '{{json .}}'",
-    'Remove dangling images': 'docker image prune -af --filter until=168h',
-    'Prune build cache': 'docker builder prune -af',
-    'Vacuum logs to 7 days': 'journalctl --vacuum-time=7d',
-    'Pull new images': 'docker compose -p media pull',
-    'Recreate containers': 'docker compose -p media up -d',
-    Restart: 'docker restart jellyfin',
+  const snapshot: PlanStep = {
+    label: 'Snapshot the VM',
+    where: 'hypervisor',
+    command: `${pve} snapshot ${vmid} kw-20261210-214000-a1b2`,
   };
-  return commands[label];
+  const compose = `docker compose -p ${params.project ?? 'media'}`;
+  switch (id) {
+    case 'start-guest':
+      return [
+        { label: 'Raise RAM to 12 GB', where: 'hypervisor', command: `${pve} set ${vmid} --memory 12288` },
+        { label: 'Start the VM', where: 'hypervisor', command: `${pve} start ${vmid}` },
+        { label: 'Wait for 7 containers', where: 'guest' },
+        { label: 'Check Plex answers', where: 'keepwatch' },
+      ];
+    case 'apply-pending':
+      return [
+        snapshot,
+        { label: 'Shut down gracefully', where: 'hypervisor', command: `${pve} shutdown ${vmid} --timeout 120` },
+        { label: 'Start with new hardware', where: 'hypervisor', command: `${pve} start ${vmid}` },
+        { label: 'Trim disks (fstrim)', where: 'guest', command: 'fstrim -av' },
+        { label: 'Check services answer', where: 'keepwatch' },
+      ];
+    case 'grow-disk':
+      return [
+        snapshot,
+        {
+          label: 'Resize disk in Proxmox',
+          where: 'hypervisor',
+          command: `qm resize ${vmid} scsi0 ${params.size ?? 1000}G`,
+        },
+        { label: 'growpart inside the guest', where: 'guest', command: 'growpart /dev/sda 3' },
+        {
+          label: 'pvresize + lvextend',
+          where: 'guest',
+          command: 'pvresize /dev/sda3; lvextend -l +100%FREE /dev/vg0/root',
+        },
+        { label: 'Grow the filesystem', where: 'guest', command: 'resize2fs /dev/vg0/root' },
+        { label: 'Check free space', where: 'guest', command: 'df -B1 --output=avail /' },
+      ];
+    case 'free-space':
+      return [
+        { label: 'Dry run: list what goes', where: 'guest', command: "docker system df --format '{{json .}}'" },
+        { label: 'Remove dangling images', where: 'guest', command: 'docker image prune -af --filter until=168h' },
+        { label: 'Prune build cache', where: 'guest', command: 'docker builder prune -af' },
+        { label: 'Remove unused preview volumes', where: 'guest' },
+        { label: 'Vacuum logs to 7 days', where: 'guest', command: 'journalctl --vacuum-time=7d' },
+      ];
+    case 'update-containers':
+      return [
+        snapshot,
+        { label: 'Pull new images', where: 'guest', command: `${compose} pull` },
+        { label: 'Recreate containers', where: 'guest', command: `${compose} up -d` },
+        { label: 'Wait for health checks', where: 'guest' },
+        { label: 'Keep or roll back', where: 'keepwatch' },
+      ];
+    case 'restart-container':
+      return [
+        { label: 'Pick a container', where: 'keepwatch' },
+        { label: 'Restart', where: 'guest', command: `docker restart ${params.container ?? ''}` },
+        { label: 'Check it answers', where: 'guest' },
+      ];
+    case 'run-command':
+      return (Array.isArray(params.hosts) && params.hosts.length ? params.hosts : [hostId]).map((host) => ({
+        label: `Run on ${host}`,
+        where: 'guest',
+        command: String(params.command ?? ''),
+      }));
+    default:
+      return [{ label: 'Run', where: 'keepwatch' }];
+  }
 }
 
-/** A demo plan for any runbook (free-space and cloud-backup carry a dry run; cloud-backup and power-schedule read params). */
+/** Shared by the demo server and the offline browser demo. Commands are display text only. */
 export function plan(
   runbookId: RunbookId,
   hostId: string,
@@ -317,6 +406,8 @@ export function plan(
   if (runbookId === 'cloud-backup') return cloudPlan(hostId, set, params);
   if (runbookId === 'power-schedule') return powerSchedulePlan(hostId, params);
   const L = demoLab[set];
+  const book = actions(set).runbooks.find((r) => r.id === runbookId);
+  const pending = runbookId === 'apply-pending' ? L.pending.find((p) => p.host === hostId) : undefined;
   const raw = L.runbooks.find((r) => IDS[r.id] === runbookId);
   const dry = (raw as { dry?: { what: string; n: number; gb: number }[] } | undefined)?.dry;
   const host = L.hosts.find((h) => h.id === hostId) as { vmid?: number; kind?: string } | undefined;
@@ -324,23 +415,14 @@ export function plan(
     id: `plan-${runbookId}-${hostId}`,
     runbookId,
     hostId,
-    params: {},
-    steps: (raw?.steps ?? ['Run']).map((label) => {
-      const command = demoCommand(label, host?.vmid ?? 100, host?.kind ?? 'vm');
-      return {
-        label,
-        where: /guest|inside|growpart|pvresize|filesystem|fstrim|prune|vacuum|images|cache|volumes|logs|dry run/i.test(
-          label,
-        )
-          ? 'guest'
-          : 'hypervisor',
-        ...(command ? { command } : {}),
-      };
-    }),
-    dryRun: dry?.map((d) => ({ label: d.what, count: d.n, bytes: Math.round(d.gb * 1024 ** 3) })),
-    risk: 'low',
+    params,
+    steps: demoSteps(runbookId, hostId, host?.vmid ?? 100, host?.kind ?? 'vm', params),
+    dryRun: pending
+      ? [{ label: pending.change }]
+      : dry?.map((d) => ({ label: d.what, count: d.n, bytes: Math.round(d.gb * 1024 ** 3) })),
+    risk: book?.risk ?? 'low',
     estimate: 90,
-    snapshot: (raw?.steps ?? []).some((s) => /snapshot/i.test(s)),
+    snapshot: book?.snapshot ?? false,
     expiresAt: '2026-12-10T22:10:00+13:00',
   };
 }

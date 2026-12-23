@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ActionPlan, ActionRun, PowerSchedule, ScheduleRun, Weekday } from '@keepwatch/shared';
+import { scheduleVersion } from '@keepwatch/shared';
 import { z } from 'zod';
 import type { ActionEngine } from './actions/engine';
 import { NOT_RUNNING, NOT_STOPPED } from './actions/runbooks/power';
@@ -196,7 +197,7 @@ export class PowerSchedules {
   private ticking = false;
   private closed = false;
   /** The one plan the tick is running right now: the only thing `preApproved` lets through. */
-  private armed?: { planId: string; scheduleId: string; action: PowerAction; hostId: string };
+  private armed?: { row: Row; planId: string; action: PowerAction };
   /** Why a due slot is waiting (guest busy), for the note if it ends up missed. */
   private readonly waiting = new Map<string, string>();
 
@@ -266,6 +267,23 @@ export class PowerSchedules {
     return this.mustGet(id);
   }
 
+  /** An approved edit changes future times only. Keep the id, paused state and previous runs intact. */
+  edit(input: ScheduleInput, previous: string): PowerSchedule {
+    const parsed = scheduleInput.safeParse(input);
+    if (!parsed.success) throw new ActionError('Invalid schedule');
+    const { hostId, off, on, days } = parsed.data;
+    const schedule = this.forHost(hostId);
+    if (!schedule || scheduleVersion(schedule) !== previous)
+      throw new ActionError('Schedule changed. Preview again.', 409);
+    this.db
+      .query(`UPDATE schedules SET off_at=?,on_at=?,days=?,active_since=?,handled_off=NULL,handled_on=NULL
+      WHERE id=? AND host_id=?`)
+      .run(off, on, parseDays(days).join(','), this.now().toISOString(), schedule.id, hostId);
+    this.waiting.delete(`${schedule.id}:off`);
+    this.waiting.delete(`${schedule.id}:on`);
+    return this.mustGet(schedule.id);
+  }
+
   /** Pause or resume. A resumed schedule picks up from now: slots it slept through never run. */
   setActive(id: string, active: boolean): PowerSchedule {
     const row = this.row(id);
@@ -305,6 +323,17 @@ export class PowerSchedules {
 
   /* ---------------------------------------------------------------------------------- engine rule */
 
+  private stillActive(row: Row) {
+    const current = this.row(row.id);
+    return (
+      current?.active === 1 &&
+      current.active_since === row.active_since &&
+      current.off_at === row.off_at &&
+      current.on_at === row.on_at &&
+      current.days === row.days
+    );
+  }
+
   /**
    * The engine rule: a schedule request starts at once only when it is the exact plan this tick is running, for the
    * matching stop/start of a schedule that is still active. Everything else waits as an Approval.
@@ -312,13 +341,8 @@ export class PowerSchedules {
   preApproved(plan: ActionPlan): boolean {
     const armed = this.armed;
     if (!armed || this.closed || plan.id !== armed.planId || plan.blockers?.length) return false;
-    const row = this.row(armed.scheduleId);
-    return (
-      row?.active === 1 &&
-      row.host_id === armed.hostId &&
-      plan.hostId === armed.hostId &&
-      plan.runbookId === RUNBOOK[armed.action]
-    );
+    const row = armed.row;
+    return this.stillActive(row) && plan.hostId === row.host_id && plan.runbookId === RUNBOOK[armed.action];
   }
 
   /* ------------------------------------------------------------------------------------------- tick */
@@ -370,11 +394,12 @@ export class PowerSchedules {
   }
 
   private async fire(engine: ScheduleEngine, row: Row, action: PowerAction, slot: Date, now: Date) {
+    if (!this.stillActive(row)) return;
     const key = `${row.id}:${action}`;
     const record = (status: ScheduleRun['status'], note?: string, runId?: string) => {
       this.waiting.delete(key);
       // Deleted (or shut down) while the plan was being made: nothing to record against.
-      if (!this.row(row.id)) return;
+      if (!this.stillActive(row)) return;
       this.handle(row.id, action, slot);
       this.record(row.id, { action, slot: slot.toISOString(), at: this.now().toISOString(), status, note, runId });
     };
@@ -389,8 +414,8 @@ export class PowerSchedules {
       if (plan.blockers?.includes(blocker)) return record('skipped', already);
       if (plan.blockers?.length) throw new ActionError(plan.blockers[0] ?? 'Plan is blocked', 400);
       // Paused or deleted while planning: this slot no longer runs.
-      if (this.row(row.id)?.active !== 1) return;
-      this.armed = { planId: plan.id, scheduleId: row.id, action, hostId: row.host_id };
+      if (!this.stillActive(row)) return;
+      this.armed = { row, planId: plan.id, action };
       let run: ActionRun;
       try {
         run = await engine.run(plan.id, 'schedule');

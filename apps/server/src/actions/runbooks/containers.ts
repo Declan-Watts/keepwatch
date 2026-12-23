@@ -270,13 +270,27 @@ const composeProject = z.object({ Name: z.string(), ConfigFiles: z.string() });
 const composeImage = z.object({ ID: z.string(), Repository: z.string(), Tag: z.string() });
 const composeContainer = z.object({ Name: z.string(), State: z.string() });
 
+const projectsFrom = (text: string | undefined) =>
+  jsonRows(text).flatMap((row) => {
+    const project = composeProject.safeParse(row).data;
+    if (!project || !NAME.test(project.Name) || project.Name.length > 128) return [];
+    const files = project.ConfigFiles.split(',').map((file) => file.trim());
+    return files.every((file) => PATH.test(file)) ? [{ name: project.Name, files }] : [];
+  });
+
+/** Offer only projects the existing planner can use. The browser never receives the guest's file paths. */
+export async function listComposeProjects(ctx: ActionContext, hostId: string) {
+  if (!dockerHosts(ctx).includes(hostId)) invalid('Select a running Docker VM');
+  const target = vmTarget(ctx, hostId);
+  if (!(await ctx.guest.available(target))) invalid(AGENT_OFF);
+  const result = await ctx.guest.run(target, COMPOSE_LS, 20_000);
+  if (result.exitCode !== 0 || result.truncated) invalid('Could not read Compose projects');
+  return [...new Set(projectsFrom(result.stdout).map((p) => p.name))].sort();
+}
+
 /** The project's compose files from `docker compose ls`, or undefined when it isn't there or looks odd. */
 export function composeFiles(text: string | undefined, project: string) {
-  const row = jsonRows(text)
-    .map((value) => composeProject.safeParse(value).data)
-    .find((value) => value?.Name === project);
-  const files = row?.ConfigFiles.split(',').map((file) => file.trim());
-  return files?.length && files.every((file) => PATH.test(file)) ? files : undefined;
+  return projectsFrom(text).find((row) => row.name === project)?.files;
 }
 
 /**

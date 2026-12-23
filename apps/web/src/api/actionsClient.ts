@@ -47,6 +47,10 @@ export const actionsApi = {
     );
   },
 
+  composeProjects(hostId: string): Promise<ActionRoutes['POST /api/actions/compose-projects']> {
+    return post('/api/actions/compose-projects', { hostId });
+  },
+
   plan(input: PlanRequest): Promise<ActionRoutes['POST /api/actions/plan']> {
     return withFallback(
       () => post('/api/actions/plan', input),

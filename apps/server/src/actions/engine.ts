@@ -30,6 +30,7 @@ import { limitProbes, type ProbeLimits } from './probe-limit';
 import { createProxmoxWriter, refusingWriter, rollbackTo, sleep } from './proxmox-writer';
 import { redact } from './redact';
 import { runbooks as allRunbooks } from './runbooks';
+import { listComposeProjects } from './runbooks/containers';
 import { describeDestination, NO_HOST_KEY, sameDestination } from './ssh-destination';
 import { createSshExec, readOnlyExec, sshTarget } from './ssh-exec';
 import { ActionStore } from './store';
@@ -71,7 +72,7 @@ export interface EngineDeps {
   audit?(line: LogLine): void;
   /** Demo: a simulated `cloud-backup` run finished `done`. Flips the demo switch; returns the run's result line. */
   demoCloud?(plan: ActionPlan, startedAt: string, finishedAt: string): string | undefined;
-  /** Demo: a simulated `power-schedule` run finished `done`. Saves the schedule; returns the run's result line. */
+  /** Demo schedule save step. A stale preview throws before the run can succeed. */
   demoSchedule?(plan: ActionPlan): string | undefined;
 }
 
@@ -265,6 +266,20 @@ export class ActionEngine {
     };
   }
 
+  async composeProjects(hostId: string) {
+    if (this.demo) {
+      const book = this.view().runbooks.find((r) => r.id === 'update-containers');
+      return book?.params[0]?.hostOptions?.[hostId]?.map((o) => o.value) ?? [];
+    }
+    if (!this.ownerLogin) throw new ActionError(NO_OWNER, 403);
+    this.mustBeEnabled();
+    this.mustBeFree([hostId]);
+    return listComposeProjects(
+      this.probeContext(() => {}),
+      hostId,
+    );
+  }
+
   get(runId: string): ActionRun | undefined {
     const active = this.active.get(runId)?.run;
     return active ? structuredClone(active) : this.store.run(runId);
@@ -370,12 +385,16 @@ export class ActionEngine {
   private demoPlanned(input: PlanInput): Omit<Planned, 'createdBy'> {
     const plan = demoPlan(input.runbookId, input.hostId, this.deps.demoSet(), input.params);
     let startedAt: string | undefined;
+    let scheduleResult: string | undefined;
     const steps = plan.steps.map(
-      (step): ExecStep => ({
+      (step, index): ExecStep => ({
         ...step,
         run: async (ctx) => {
           startedAt ??= this.iso();
           await sleep(this.demoStepMs, ctx.signal);
+          // A stale edit must fail the save step. Result formatting is best effort after success.
+          if (plan.runbookId === 'power-schedule' && index === plan.steps.length - 1)
+            scheduleResult = this.deps.demoSchedule?.(plan);
           ctx.log(`${step.label}: simulated`);
         },
       }),
@@ -383,7 +402,7 @@ export class ActionEngine {
     // Only a finished (done) run asks for its result: that is when a demo cloud sync flips the switch.
     const result = async () =>
       (plan.runbookId === 'cloud-backup' && this.deps.demoCloud?.(plan, startedAt ?? this.iso(), this.iso())) ||
-      (plan.runbookId === 'power-schedule' && this.deps.demoSchedule?.(plan)) ||
+      scheduleResult ||
       'Simulated · nothing changed';
     return { plan, steps, result, hosts: [] };
   }
