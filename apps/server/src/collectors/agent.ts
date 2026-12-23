@@ -293,15 +293,16 @@ function bindings(ports: { port: number; protocol: 'tcp' | 'udp'; ip?: string }[
   return [...seen.values()];
 }
 
-function services(report: AgentReport): ServiceSummary[] {
+function services(report: AgentReport, fresh: boolean): ServiceSummary[] {
   const { hostId } = report;
   const containers = (report.containers ?? []).map(
     (c): ServiceSummary => ({
       id: `${scope(hostId)}:${c.name}`,
       hostId,
       name: c.name,
-      image: c.image,
-      state: containerState[c.state.toLowerCase()] ?? 'unknown',
+      // Keep the filtered inventory, but let a current collector supply the image and state after a timeout.
+      image: fresh ? c.image : undefined,
+      state: fresh ? (containerState[c.state.toLowerCase()] ?? 'unknown') : 'unknown',
       ports: bindings(c.ports),
       source: 'agent',
     }),
@@ -451,9 +452,11 @@ export function mapAgentReports(
   const metrics: MetricSample[] = [];
   const edges: TopologyEdge[] = [];
   const stale: string[] = [];
+  const inventory: ServiceSummary[] = [];
   for (const { report, receivedAt } of entries) {
     const fresh = now - receivedAt <= report.intervalSeconds * 3000;
     if (!fresh) stale.push(report.hostId);
+    inventory.push(...services(report, fresh));
     const used = fresh ? usage(report, thresholds) : {};
     const full = fullest(used, thresholds);
     const tripped = fresh && full && full.check.status !== 'ok' ? full : undefined;
@@ -504,7 +507,7 @@ export function mapAgentReports(
   const reports = entries.map(({ report }) => report);
   return {
     hosts,
-    services: reports.flatMap(services),
+    services: inventory,
     network: { firewall: reports.flatMap((report) => firewall(report, hostFor)), edges },
     metrics,
     logs: logs.flatMap(({ hostId, line }) => {

@@ -262,6 +262,8 @@ export interface Monitor {
 }
 
 export interface Drift {
+  /** The source used by GET /api/metrics, when this trend has range history. */
+  history?: { id: string; metric: HistoryMetric };
   id: string;
   hostId: string;
   metric: string;

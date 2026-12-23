@@ -48,19 +48,21 @@ function HostChart({
   metric,
   range,
   fallback,
+  unit = '%',
   tone,
 }: {
   hostId: string;
   metric: HistoryMetric;
   range: HistoryRange;
   fallback?: Series;
+  unit?: string;
   tone: RingTone;
 }) {
   const { data, isPending, isError } = useMetricRange(hostId, metric, range);
   const series = data ?? (range === DEFAULT_RANGE ? fallback : undefined);
   if (!series && isPending) return <div className="kw-empty-slot">Loading…</div>;
   if (!series && isError) return <div className="kw-empty-slot">Could not load history.</div>;
-  return <HistoryChart series={series} unit="%" tone={tone} />;
+  return <HistoryChart series={series} unit={unit} tone={tone} />;
 }
 
 export function HostMetrics({ host: h }: { host: HostDetail }) {
@@ -100,7 +102,21 @@ export function HostMetrics({ host: h }: { host: HostDetail }) {
                 <h2>{d.metric}</h2>
                 <span className={`kw-note t-${d.direction === 'better' ? 'ok' : 'warn'}`}>{d.label}</span>
               </div>
-              <HistoryChart series={d.series} unit={d.unit} tone={d.direction === 'better' ? 'ok' : 'warn'} />
+              {d.history ? (
+                <HostChart
+                  hostId={d.history.id}
+                  metric={d.history.metric}
+                  range={range}
+                  fallback={d.series}
+                  unit={d.unit}
+                  tone={d.direction === 'better' ? 'ok' : 'warn'}
+                />
+              ) : (
+                <>
+                  <small>Fixed history · {historyWindow(d.series)?.label ?? 'No samples'}</small>
+                  <HistoryChart series={d.series} unit={d.unit} tone={d.direction === 'better' ? 'ok' : 'warn'} />
+                </>
+              )}
             </section>
           ))}
         </div>

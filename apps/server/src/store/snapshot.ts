@@ -82,7 +82,15 @@ import { PowerSchedules, parseDays } from '../schedules';
 import { SecurityChecks } from '../security';
 import { bucket, DAY, epoch, HOUR, recentDays } from '../time';
 import { History } from './db';
-import { agentHistoryIds, agentsByHost, aliasesByHost, mergeLiveHosts, uniqueHost, withAgent } from './live-hosts';
+import {
+  agentHistoryIds,
+  agentsByHost,
+  aliasesByHost,
+  mergeLiveHosts,
+  mergeLiveServices,
+  uniqueHost,
+  withAgent,
+} from './live-hosts';
 import { LogStore } from './logs';
 import { historyRanges, planRange } from './ranges';
 
@@ -883,12 +891,10 @@ export class Keepwatch {
       (this.collection.get('beszel')?.hosts ?? []).map(({ id }) => id),
       guestIds,
     );
-    const services = parts
-      .flatMap((part) => part.services ?? [])
-      .map((service) => ({
-        ...service,
-        hostId: guestIds.get(service.hostId) ?? service.hostId,
-      }));
+    const services = mergeLiveServices(
+      parts.flatMap((part) => part.services ?? []),
+      guestIds,
+    );
     const backupParts = ['proxmox', 'synology'].flatMap((id) => {
       const part = this.collection.get(id)?.backups;
       return part ? [part] : [];
@@ -966,7 +972,7 @@ export class Keepwatch {
     for (const host of details) {
       if (!host.history?.diskPct) continue;
       const drift = linearDrift(host.id, 'diskPct', 'Disk used', '%', host.history.diskPct, 95);
-      if (drift) drifts.push(drift);
+      if (drift) drifts.push({ ...drift, history: { id: host.id, metric: 'diskPct' } });
     }
     for (const monitor of monitors) {
       if (!monitor.hostId) continue;
@@ -977,7 +983,7 @@ export class Keepwatch {
         ' ms',
         this.history.series(monitor.id, 'latencyMs', DAY, 30, at),
       );
-      if (drift) drifts.push(drift);
+      if (drift) drifts.push({ ...drift, history: { id: monitor.id, metric: 'latencyMs' } });
     }
     const collected = [...this.statuses.values()].every(
       ({ id, status }) => status === 'disabled' || this.collection.has(id),
