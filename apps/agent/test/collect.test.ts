@@ -333,7 +333,7 @@ test('as root, the config and token are checked on the descriptor they are read 
   const dir = mkdtempSync(join(tmpdir(), 'kw-fd-'));
   try {
     const config = join(dir, 'agent.yaml');
-    writeFileSync(config, 'url: https://keepwatch.example.test\n');
+    writeFileSync(config, 'url: https://keepwatch.example.test\n', { mode: 0o644 });
     const token = join(dir, 'agent.token');
     writeFileSync(token, 'secret\n');
     chmodSync(token, 0o600);
