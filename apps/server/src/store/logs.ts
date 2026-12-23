@@ -80,10 +80,25 @@ export class LogStore {
       const like = `%${query.q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       args.push(like, like, like);
     }
-    const before = query.before ? Date.parse(query.before) : Number.NaN;
-    if (Number.isFinite(before)) {
+    // A chart covers the entire search, independent of the selected bucket and paging cursor.
+    const chartWhere = where.join(' AND ');
+    const chartArgs = [...args];
+    if (query.levels?.length) {
+      where.push(`level IN (${query.levels.map(() => '?').join(',')})`);
+      args.push(...query.levels.map((level) => RANK[level]));
+    }
+    if (query.since) {
+      where.push('ts >= ?');
+      args.push(Date.parse(query.since));
+    }
+    if (query.until) {
       where.push('ts < ?');
-      args.push(before);
+      args.push(Date.parse(query.until));
+    }
+    if (query.before) {
+      where.push(query.beforeId ? '(ts, id) < (?, ?)' : 'ts < ?');
+      args.push(Date.parse(query.before));
+      if (query.beforeId) args.push(query.beforeId);
     }
     const rows = this.db
       .query<
@@ -95,17 +110,21 @@ export class LogStore {
     const step = 1800;
     const start = now - windowHours * 3_600_000;
     const buckets = Array.from({ length: (windowHours * 3600) / step }, () => ({ info: 0, warn: 0, error: 0 }));
+    const totals = { info: 0, warn: 0, error: 0 };
     const counts = this.db
-      .query<{ b: number; level: number; n: number }, [number, number, number]>(
-        'SELECT (ts - ?) / ? AS b, level, COUNT(*) AS n FROM logs WHERE ts >= ? GROUP BY b, level',
+      .query<{ b: number; level: number; n: number }, (number | string)[]>(
+        `SELECT CASE WHEN ts >= ? AND ts < ? THEN (ts - ?) / ? ELSE -1 END AS b, level, COUNT(*) AS n
+         FROM logs WHERE ${chartWhere} GROUP BY b, level`,
       )
-      .all(start, step * 1000, start);
+      .all(start, now, start, step * 1000, ...chartArgs);
     for (const { b, level, n } of counts) {
       const bucket = buckets[b];
       const name = levels[level];
+      if (name) totals[name] += n;
       if (bucket && name) bucket[name] += n;
     }
     return {
+      totals,
       lines: rows.slice(0, limit).map((r) => ({
         id: r.id,
         time: new Date(r.ts).toISOString(),
@@ -114,7 +133,7 @@ export class LogStore {
         level: levels[r.level] ?? 'info',
         message: r.message,
       })),
-      histogram: { stepSeconds: step, buckets },
+      histogram: { start: new Date(start).toISOString(), stepSeconds: step, buckets },
       more: rows.length > limit,
     };
   }

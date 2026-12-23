@@ -1,60 +1,40 @@
 import type { LogLevel, LogLine, LogsView } from '@keepwatch/shared';
-import { countLogLevels } from '../../lib/network';
 
-const day = 24 * 60 * 60 * 1000;
-const wallTime = /^(\d{2}):(\d{2})(?::(\d{2}))?$/;
-type WindowEnd = number | string;
+const wallTime = /^\d{2}:\d{2}(?::\d{2})?$/;
 
-function clockMs(value: string) {
-  const match = wallTime.exec(value);
-  if (!match) return Number.NaN;
-  return (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] ?? 0)) * 1000;
-}
-
-export function eventTime(value: string) {
+export function eventTime(value: string, today = new Date()) {
   if (wallTime.test(value)) return value;
   const ms = Date.parse(value);
   if (!Number.isFinite(ms)) return value;
-  return new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
+  const date = new Date(ms);
+  const time = date.toLocaleTimeString('en-GB', { hour12: false });
+  if (date.toDateString() === today.toDateString()) return time;
+  const day = date.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: date.getFullYear() !== today.getFullYear() ? 'numeric' : undefined,
+  });
+  return `${day} ${time}`;
 }
 
-function clock(value: number, demo: boolean) {
-  const dt = new Date(value);
-  const hh = demo ? dt.getUTCHours() : dt.getHours();
-  const mm = demo ? dt.getUTCMinutes() : dt.getMinutes();
-  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+function clock(value: number) {
+  return new Date(value).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 
-/** The API supplies an all-host histogram, independent of the log query. Recompute
- * filtered buckets from the loaded sample and keep older rows out of the 24 h window. */
-export function logTimeline(
-  histogram: LogsView['histogram'],
-  lines: LogLine[],
-  end: WindowEnd,
-  sample: boolean,
-  levels: Record<LogLevel, boolean>,
-) {
-  const demo = typeof end === 'string';
-  const now = demo ? clockMs(end) : end;
+export function logTimeline(histogram: LogsView['histogram'], levels: Record<LogLevel, boolean>) {
+  const start = Date.parse(histogram.start);
   const step = histogram.stepSeconds * 1000;
-  const count = histogram.buckets.length;
-  const start = now - step * count;
-  const rows = histogram.buckets.map(() => [] as LogLine[]);
-  for (const line of lines) {
-    let time = demo ? clockMs(line.time) : Date.parse(line.time);
-    if (demo && time > now) time -= day;
-    if (!Number.isFinite(time) || time < start || time > now || !step) continue;
-    const idx = Math.min(count - 1, Math.floor((time - start) / step));
-    rows[idx]?.push(line);
-  }
   const bars = histogram.buckets.map((bucket, i) => {
-    const items = rows[i] ?? [];
-    const values = sample ? countLogLevels(items) : bucket;
-    const info = levels.info ? values.info : 0,
-      warn = levels.warn ? values.warn : 0,
-      error = levels.error ? values.error : 0;
     const time = start + i * step;
-    return { info, warn, error, time, label: clock(time, demo), until: clock(time + step, demo), items };
+    return {
+      info: levels.info ? bucket.info : 0,
+      warn: levels.warn ? bucket.warn : 0,
+      error: levels.error ? bucket.error : 0,
+      time,
+      label: clock(time),
+      until: clock(time + step),
+      bounds: { since: new Date(time).toISOString(), until: new Date(time + step).toISOString() },
+    };
   });
   const peak = Math.max(1, ...bars.map((b) => b.info + b.warn + b.error));
   return { bars, peak };

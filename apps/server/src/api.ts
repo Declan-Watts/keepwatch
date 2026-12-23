@@ -46,7 +46,21 @@ const logsQuery = z.object({
   q: z.string().max(200).optional(),
   host: z.string().max(200).optional(),
   level: z.enum(['info', 'warn', 'error']).optional(),
+  levels: z
+    .string()
+    .max(16)
+    .transform((s) => s.split(','))
+    .pipe(
+      z
+        .array(z.enum(['info', 'warn', 'error']))
+        .min(1)
+        .max(3),
+    )
+    .optional(),
+  since: z.iso.datetime().optional(),
+  until: z.iso.datetime().optional(),
   before: z.iso.datetime().optional(),
+  beforeId: z.string().max(1000).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
 });
 const metricsQuery = z.object({

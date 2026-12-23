@@ -1,10 +1,9 @@
-import { demoLab } from '@keepwatch/fixtures';
-import type { LogLevel, LogsQuery } from '@keepwatch/shared';
+import type { LogLevel, LogsQuery, LogsView } from '@keepwatch/shared';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { networkApiClient } from '../api/networkClient';
-import { useHosts, useLogs } from '../api/queries';
+import { useHosts } from '../api/queries';
 import { Hoot } from '../components/Hoot';
 import { Icon } from '../components/Icon';
 import { LogList } from '../components/logs/LogList';
@@ -12,7 +11,6 @@ import { allLevels, logTimeline, mergeLogPages, toggleLevel } from '../component
 import { Shell } from '../components/Shell';
 import { useAppContext } from '../context/AppContext';
 import { formatDuration, formatInterval, hostDisplayName } from '../lib/format';
-import { countLogLevels, filterLogLines, minLevelParam } from '../lib/network';
 
 const levelLabels = { info: 'Info', warn: 'Warn', error: 'Error' } as const;
 const keys = Object.keys(levelLabels) as LogLevel[];
@@ -20,10 +18,12 @@ const keys = Object.keys(levelLabels) as LogLevel[];
 function Histogram({
   timeline,
   interval,
+  disabled,
   onSelect,
 }: {
   timeline: ReturnType<typeof logTimeline>;
   interval: number | null;
+  disabled: boolean;
   onSelect: (interval: number | null) => void;
 }) {
   const { bars, peak } = timeline;
@@ -41,6 +41,7 @@ function Histogram({
               title={label}
               aria-label={label}
               aria-pressed={interval === i}
+              disabled={disabled}
               tabIndex={i === Math.min(index, bars.length - 1) ? 0 : -1}
               onClick={() => onSelect(i === interval ? null : i)}
               onFocus={() => setIndex(i)}
@@ -86,7 +87,8 @@ export function LogsPage() {
   const selectedHost = params.get('host') ?? '';
   const [debounced, setDebounced] = useState(query);
   const [levels, setLevels] = useState(allLevels);
-  const [interval, setIntervalIndex] = useState<number | null>(null);
+  const [selection, setSelection] = useState<{ index: number; histogram: LogsView['histogram'] } | null>(null);
+  const interval = selection?.index ?? null;
   const { data: hosts = [] } = useHosts();
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query), 200);
@@ -98,30 +100,30 @@ export function LogsPage() {
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
-    setIntervalIndex(null);
+    setSelection(null);
   }
   function clear() {
     setParams({}, { replace: true });
     setDebounced('');
     setLevels(allLevels);
-    setIntervalIndex(null);
+    setSelection(null);
   }
   const alias = (host: string) => (mode === 'demo' && host === 'router' ? 'gateway' : host);
   const host = alias(selectedHost);
   const base: LogsQuery = { q: debounced.trim() || undefined, host: host || undefined, limit: 200 };
-  const minimum = minLevelParam(levels);
-  const request = { ...base, level: minimum };
-  // Narrow high-severity queries on the server so they also find older events.
-  // The API supports a minimum severity. The client handles exact combinations.
-  const broad = useLogs(base, { enabled: !!minimum });
+  const all = levels.info && levels.warn && levels.error;
+  // Keep the exact server window while drilling down, even if the clock advances or a page refetches.
+  const frozen = selection && logTimeline(selection.histogram, levels);
+  const selected = frozen?.bars[selection?.index ?? 0];
+  const request = { ...base, levels: all ? undefined : keys.filter((key) => levels[key]), ...selected?.bounds };
   const logs = useInfiniteQuery({
     queryKey: ['logs', 'pages', mode, demoSet, request],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => networkApiClient.getLogs({ ...request, before: pageParam }),
+    initialPageParam: {} as Pick<LogsQuery, 'before' | 'beforeId'>,
+    queryFn: ({ pageParam }) => networkApiClient.getLogs({ ...request, ...pageParam }),
     getNextPageParam: (page, _pages, previous) => {
       if (page.status !== 'ready' || !page.data.more) return;
-      const cursor = page.data.lines.at(-1)?.time;
-      return cursor && cursor !== previous ? cursor : undefined;
+      const last = page.data.lines.at(-1);
+      if (last && last.id !== previous.beforeId) return { before: last.time, beforeId: last.id };
     },
     staleTime: 10000,
   });
@@ -132,18 +134,15 @@ export function LogsPage() {
     [logs.data],
   );
   const sample = Boolean(query.trim() || host);
-  const matches = filterLogLines(merged, { q: query, host, levels });
-  const overview = minimum && broad.data?.status === 'ready' ? mergeLogPages([broad.data.data.lines, merged]) : merged;
-  const counts = countLogLevels(overview);
-  const end = mode === 'demo' ? demoLab[demoSet].now.iso.slice(11, 19) : logs.dataUpdatedAt;
-  const timeline = view ? logTimeline(view.histogram, matches, end, sample, levels) : null;
-  const selected = interval != null ? timeline?.bars[interval] : undefined;
+  const counts = selection?.histogram.buckets[selection.index] ?? view?.totals;
+  const histogram = selection?.histogram ?? view?.histogram;
+  const timeline =
+    frozen ?? (histogram && Number.isFinite(Date.parse(histogram.start)) ? logTimeline(histogram, levels) : null);
   const options = new Map<string, string>();
   for (const h of hosts) options.set(alias(h.id), hostDisplayName(h));
-  for (const l of overview) if (!options.has(l.hostId)) options.set(l.hostId, l.hostId);
+  for (const l of merged) if (!options.has(l.hostId)) options.set(l.hostId, l.hostId);
   if (host && !options.has(host)) options.set(host, host);
-  const all = levels.info && levels.warn && levels.error;
-  const seconds = (view?.histogram.stepSeconds ?? 0) * (timeline?.bars.length ?? 0);
+  const seconds = (histogram?.stepSeconds ?? 0) * (timeline?.bars.length ?? 0);
   return (
     <Shell title="Logs">
       <div className="orch-log">
@@ -178,69 +177,78 @@ export function LogsPage() {
             Clear
           </button>
         </div>
-        {!view || !timeline ? (
-          <div className="tile empty">
+        {timeline && counts && histogram && (
+          <section className="kw-panel">
+            <div className="kw-heading">
+              <h3>{seconds === 86400 ? '24 hours' : seconds ? formatDuration(seconds) : 'Events'}</h3>
+              <small>
+                {selected
+                  ? `${selected.label} – ${selected.until}`
+                  : `${sample ? 'Filtered events' : 'All events'} · ${formatInterval(histogram.stepSeconds)}`}
+              </small>
+            </div>
+            <div className="olog-levels">
+              <button
+                type="button"
+                className={all ? 'btn primary' : 'btn soft'}
+                aria-pressed={all}
+                onClick={() => setLevels(allLevels)}
+              >
+                All {counts.info + counts.warn + counts.error}
+              </button>
+              {keys.map((key) => {
+                const active = !all && levels[key];
+                return (
+                  <button
+                    type="button"
+                    key={key}
+                    aria-pressed={active}
+                    className={active ? 'btn primary' : 'btn soft'}
+                    onClick={() => setLevels((prev) => toggleLevel(prev, key))}
+                  >
+                    {levelLabels[key]} {counts[key]}
+                  </button>
+                );
+              })}
+              {selected && (
+                <button className="btn soft" type="button" onClick={() => setSelection(null)}>
+                  <Icon name="x" size={14} />
+                  All hours
+                </button>
+              )}
+            </div>
+            {timeline.bars.length > 0 && (
+              <Histogram
+                timeline={timeline}
+                interval={interval}
+                disabled={query !== debounced}
+                onSelect={(index) => setSelection(index === null ? null : { index, histogram })}
+              />
+            )}
+          </section>
+        )}
+        {!view ? (
+          <div className="tile empty" role="status">
             <Hoot mood={logs.isLoading ? 'thinking' : 'sleepy'} size={56} />
             <b>{logs.isLoading ? 'Loading logs…' : 'Collecting logs'}</b>
             {!logs.isLoading && <small>Waiting for host log streams.</small>}
           </div>
         ) : (
-          <>
-            <section className="kw-panel">
-              <div className="kw-heading">
-                <h3>{seconds === 86400 ? '24 hours' : seconds ? formatDuration(seconds) : 'Events'}</h3>
-                <small>
-                  {selected
-                    ? `${selected.label} – ${selected.until}`
-                    : `${sample ? 'Sample' : 'All events'} · ${formatInterval(view.histogram.stepSeconds)}`}
-                </small>
-              </div>
-              <div className="olog-levels">
-                <button
-                  type="button"
-                  className={all ? 'btn primary' : 'btn soft'}
-                  aria-pressed={all}
-                  onClick={() => setLevels(allLevels)}
-                >
-                  All {overview.length}
-                </button>
-                {keys.map((key) => {
-                  const active = !all && levels[key];
-                  return (
-                    <button
-                      type="button"
-                      key={key}
-                      aria-pressed={active}
-                      className={active ? 'btn primary' : 'btn soft'}
-                      onClick={() => setLevels((prev) => toggleLevel(prev, key))}
-                    >
-                      {levelLabels[key]} {counts[key]}
-                    </button>
-                  );
-                })}
-                {selected && (
-                  <button className="btn soft" type="button" onClick={() => setIntervalIndex(null)}>
-                    <Icon name="x" size={14} />
-                    All hours
-                  </button>
-                )}
-              </div>
-              {timeline.bars.length > 0 && (
-                <Histogram timeline={timeline} interval={interval} onSelect={setIntervalIndex} />
-              )}
-            </section>
-            <LogList
-              lines={selected?.items ?? matches}
-              nearby={overview}
-              title={sample || selected || !all ? 'Matching events' : 'Sampled events'}
-              query={query}
-              onFilterHost={(id) => update('host', id)}
-              more={logs.hasNextPage}
-              loadingMore={logs.isFetchingNextPage}
-              onLoadMore={() => void logs.fetchNextPage()}
-              onReset={clear}
-            />
-          </>
+          <LogList
+            lines={merged}
+            emptyLabel={
+              host && !debounced.trim() && !selected && all
+                ? `No logs received from ${options.get(host)} in the retained history. Check that this host has a log source configured.`
+                : undefined
+            }
+            title={sample || selected || !all ? 'Matching events' : 'Recent events'}
+            query={query}
+            onFilterHost={(id) => update('host', id)}
+            more={logs.hasNextPage}
+            loadingMore={logs.isFetchingNextPage}
+            onLoadMore={() => void logs.fetchNextPage()}
+            onReset={clear}
+          />
         )}
       </div>
     </Shell>

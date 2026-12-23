@@ -199,6 +199,7 @@ test('log store dedupes by id, filters, pages, caps and buckets by level', () =>
     expect(all.lines[0]?.message).toBe('hello 100% done');
     expect(all.more).toBe(false);
     expect(store.query({ level: 'warn' }, now).lines.map(({ id }) => id)).toEqual(['2', '3']);
+    expect(store.query({ levels: ['info'], limit: 2 }, now).lines.map((l) => l.id)).toEqual(['1', '4']);
     expect(store.query({ host: 'b' }, now).lines.map(({ id }) => id)).toEqual(['2']);
     expect(store.query({ q: '100%' }, now).lines.map(({ id }) => id)).toEqual(['1']);
     expect(store.query({ q: '_' }, now).lines).toEqual([]);
@@ -235,6 +236,47 @@ test('log store prunes old lines without new ones arriving', () => {
     expect(store.query({}, now).lines).toHaveLength(1);
     store.prune(now + 25 * 3_600_000);
     expect(store.query({}, now).lines).toHaveLength(0);
+  } finally {
+    store.close();
+  }
+});
+
+test('log bars find older lines and page through equal timestamps without crossing a boundary', () => {
+  const now = Date.parse('2026-12-11T00:00:00Z');
+  const store = new LogStore('', true);
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  try {
+    store.add(
+      Array.from({ length: 406 }, (_, i) => ({
+        id: String(i),
+        hostId: i === 0 ? 'b' : 'a',
+        level: 'info' as const,
+        time: ago(i < 204 ? 60 : 30),
+        source: 'test',
+        message: i === 1 ? 'other' : 'target',
+      })),
+      now,
+    );
+    store.add(
+      [{ id: 'old', hostId: 'a', time: ago(1500), message: 'early warning', source: 'test', level: 'warn' }],
+      now,
+    );
+    const warnings = store.query({ levels: ['warn', 'error'] }, now);
+    expect(warnings.lines.map((l) => l.id)).toEqual(['old']);
+    expect(warnings.totals).toEqual({ info: 406, warn: 1, error: 0 });
+    const search = { host: 'a', q: 'target' };
+    const { histogram, lines } = store.query(search, now);
+    expect(lines.every((l) => l.time === ago(30))).toBe(true);
+    expect(histogram.buckets.at(-2)?.info).toBe(202);
+    const bucket = { ...search, since: ago(60), until: ago(30) };
+    const first = store.query(bucket, now + 1000);
+    const last = first.lines.at(-1);
+    const next = store.query({ ...bucket, before: last?.time, beforeId: last?.id }, now + 2000);
+    expect(first.more).toBe(true);
+    expect(next.more).toBe(false);
+    const rows = [...first.lines, ...next.lines];
+    expect(new Set(rows.map((l) => l.id)).size).toBe(202);
+    expect(rows.every((l) => l.time === ago(60))).toBe(true);
   } finally {
     store.close();
   }

@@ -117,7 +117,9 @@ shows guest power schedules in the lab's time zone.
 
 ### Logs
 
-Warnings and errors from every source in one timeline.
+Select a bar in the 24-hour timeline to open that half-hour of logs. Use the arrow keys and Enter to
+explore adjacent intervals. Select **All hours** to return to the full retained history. You can combine
+Info, Warn and Error filters or narrow the results by host and search term.
 
 ![Logs from all hosts with a 24 hour histogram](docs/screenshots/logs.png)
 

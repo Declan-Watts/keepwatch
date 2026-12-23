@@ -236,7 +236,8 @@ export function HostDetailPage() {
       return (
         <div className="tile empty">
           <Icon name="logs" size={30} />
-          <b>No logs from this host</b>
+          <b>No logs from this host in the retained history</b>
+          <small>Check that this host has a log source configured.</small>
         </div>
       );
     }
