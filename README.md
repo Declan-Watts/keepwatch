@@ -95,7 +95,7 @@ On a NAS, select a bay to see what the disk has reported.
 
 Select a host or port on the [network map](https://declan-watts.github.io/keepwatch/network/) to highlight
 its connections. **Exposure** shows the forwarded services and their login requirements. The optional
-outside probe checks which ports answer from the internet.
+outside probe checks which TCP ports answer from the internet. UDP forwards are marked as unchecked.
 
 | Map | Exposure |
 | --- | --- |

@@ -101,7 +101,8 @@ export function network(set: DemoSet = 'typical'): NetworkView {
       addedBy: f.addedBy,
       auth,
       risk: statusOf(f.risk),
-      probe: { state: f.reach === 'no answer' ? 'no-answer' : 'open', at: '21:12', detail },
+      probe:
+        proto === 'udp' ? undefined : { state: f.reach === 'no answer' ? 'no-answer' : 'open', at: '21:12', detail },
       vhosts:
         f.id === 'f443'
           ? L.network.vhosts.map((v) => ({

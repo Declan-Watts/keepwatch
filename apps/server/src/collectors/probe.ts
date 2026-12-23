@@ -160,8 +160,8 @@ export function probeFindings(view: NetworkView): Finding[] {
   const seen = new Set<number>();
   for (const f of view.forwards) {
     const probe = f.probe;
-    // A TCP/UDP pair of forwards shares one probe result: judge each port once.
-    if (!probe || seen.has(f.externalPort)) continue;
+    // Only TCP has outside evidence. A stale UDP result must never claim a shared port.
+    if (f.protocol !== 'tcp' || !probe || seen.has(f.externalPort)) continue;
     seen.add(f.externalPort);
     const noLogin = probe.detail.find((line) => /^\d+ without a login$/.test(line));
     if (probe.state === 'open' && noLogin)
