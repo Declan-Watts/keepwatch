@@ -72,7 +72,7 @@ export interface EngineDeps {
   audit?(line: LogLine): void;
   /** Demo: a simulated `cloud-backup` run finished `done`. Flips the demo switch; returns the run's result line. */
   demoCloud?(plan: ActionPlan, startedAt: string, finishedAt: string): string | undefined;
-  /** Demo: a simulated `power-schedule` run finished `done`. Saves the schedule; returns the run's result line. */
+  /** Demo schedule save step. A stale preview throws before the run can succeed. */
   demoSchedule?(plan: ActionPlan): string | undefined;
 }
 
@@ -385,12 +385,16 @@ export class ActionEngine {
   private demoPlanned(input: PlanInput): Omit<Planned, 'createdBy'> {
     const plan = demoPlan(input.runbookId, input.hostId, this.deps.demoSet(), input.params);
     let startedAt: string | undefined;
+    let scheduleResult: string | undefined;
     const steps = plan.steps.map(
-      (step): ExecStep => ({
+      (step, index): ExecStep => ({
         ...step,
         run: async (ctx) => {
           startedAt ??= this.iso();
           await sleep(this.demoStepMs, ctx.signal);
+          // A stale edit must fail the save step. Result formatting is best effort after success.
+          if (plan.runbookId === 'power-schedule' && index === plan.steps.length - 1)
+            scheduleResult = this.deps.demoSchedule?.(plan);
           ctx.log(`${step.label}: simulated`);
         },
       }),
@@ -398,7 +402,7 @@ export class ActionEngine {
     // Only a finished (done) run asks for its result: that is when a demo cloud sync flips the switch.
     const result = async () =>
       (plan.runbookId === 'cloud-backup' && this.deps.demoCloud?.(plan, startedAt ?? this.iso(), this.iso())) ||
-      (plan.runbookId === 'power-schedule' && this.deps.demoSchedule?.(plan)) ||
+      scheduleResult ||
       'Simulated · nothing changed';
     return { plan, steps, result, hosts: [] };
   }

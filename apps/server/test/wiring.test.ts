@@ -16,6 +16,7 @@ import type {
   NotifyView,
   PowerSchedule,
 } from '@keepwatch/shared';
+import { scheduleVersion } from '@keepwatch/shared';
 import { createApi } from '../src/api';
 import { newCredential, writePrivate } from '../src/auth';
 import { parseConfig } from '../src/config';
@@ -154,6 +155,36 @@ test('demo: schedules are seeded per set, shown in /api/actions, and can be paus
     await watch.close();
   }
 });
+
+test('demo: approving a stale schedule edit fails the save step and keeps the first edit', async () => {
+  const watch = new Keepwatch(parseConfig('mode: demo'), { memory: true });
+  const api = createApi(watch);
+  try {
+    const saved = watch.schedules.get('sched-games');
+    if (!saved) throw new Error('Missing demo schedule');
+    const preview = async (off: string) => {
+      const params = { off, on: saved.on, days: saved.days, previous: scheduleVersion(saved) };
+      const input = { runbookId: 'power-schedule', hostId: saved.hostId, params };
+      return (await (await api.request('/api/actions/plan', post(input))).json()) as ActionPlan;
+    };
+    const approve = async (plan: ActionPlan) => {
+      const response = await api.request('/api/actions/run', post({ planId: plan.id }));
+      const run = (await response.json()) as ActionRun;
+      await watch.actions.idle();
+      return watch.actions.get(run.id);
+    };
+    const first = await preview('22:15');
+    const stale = await preview('21:00');
+    expect(await approve(first)).toMatchObject({ status: 'done', result: '22:15 off · 07:00 on' });
+    const rejected = await approve(stale);
+    expect(rejected?.status).toBe('failed');
+    expect(rejected?.steps[0]?.state).toBe('failed');
+    expect(rejected?.steps[0]?.output).toContain('Schedule changed. Preview again.');
+    expect(watch.schedules.get(saved.id)?.off).toBe('22:15');
+  } finally {
+    await watch.close();
+  }
+}, 10_000);
 
 test('demo notify: view shows kind and host only; tests are simulated', async () => {
   const watch = new Keepwatch(parseConfig(`mode: demo\n${notifyDemo}`), { memory: true });
