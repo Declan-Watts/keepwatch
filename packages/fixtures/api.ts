@@ -367,6 +367,12 @@ export function drifts(set: DemoSet = 'typical'): Drift[] {
 
 const NAS_LOCAL: Record<string, string[]> = { 'Snapshots nightly': ['nas snapshots'] };
 
+/** Successful demo syncs leave the remote copy alone when the owner turns syncing off. */
+export function demoCloudItem(item: BackupItem, enabled: boolean | undefined, cloudLastGood?: string): BackupItem {
+  if (enabled === undefined) return item;
+  return { ...item, cloud: enabled ? true : null, cloudSync: enabled, cloudLastGood };
+}
+
 export function backups(set: DemoSet = 'typical'): BackupsView {
   const L = demoLab[set];
   const B = L.backups as typeof L.backups & {
@@ -416,7 +422,7 @@ export function backups(set: DemoSet = 'typical'): BackupsView {
 const SHORT: Record<string, string> = {
   'a-disk2': 'Disk 2 wearing out',
   'a-exposed': '2 sites, no login',
-  'a-games-backup': 'Never backed up',
+  'a-games-backup': 'No successful backup recorded for games',
   'a-media-down': 'media is down',
 };
 

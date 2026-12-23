@@ -280,7 +280,13 @@ export class CloudBackup {
     this.db
       .query('INSERT INTO runs (item, started_at, finished_at, ok, bytes, note) VALUES (?, ?, ?, ?, ?, ?)')
       .run(run.item, run.startedAt, run.finishedAt, run.ok ? 1 : 0, run.bytes ?? null, run.note ?? null);
-    this.db.query('DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT ?)').run(KEEP);
+    // Each item's last success outlives the bounded history: it is the evidence that a copy was made.
+    this.db
+      .query(
+        `DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT ?)
+         AND id NOT IN (SELECT MAX(id) FROM runs WHERE ok = 1 GROUP BY item)`,
+      )
+      .run(KEEP);
   }
 
   /** Newest first. */
@@ -305,8 +311,23 @@ export class CloudBackup {
     return { enabled: this.enabled(id), lastRun: this.runs(id, 1)[0], lastGood: good?.finished_at };
   }
 
-  /** Overlay on the collected backups: `cloud` per item and one job row per cloud run. */
+  /** A sync switch controls future transfers. Only a successful sync or a collector can report a copy. */
   apply(view: BackupsView): BackupsView {
+    const switches = new Map(
+      this.closed
+        ? []
+        : this.db
+            .query<{ id: string; enabled: number; changed_at: string }, []>('SELECT id, enabled, changed_at FROM items')
+            .all()
+            .map((row) => [row.id, { enabled: row.enabled === 1, changedAt: row.changed_at }] as const),
+    );
+    const lastGood = new Map<string, string>();
+    if (!this.closed) {
+      const successes = this.db.query<{ item: string; finished_at: string }, []>(
+        'SELECT item, finished_at FROM runs WHERE id IN (SELECT MAX(id) FROM runs WHERE ok = 1 GROUP BY item)',
+      );
+      for (const row of successes.all()) lastGood.set(row.item, row.finished_at);
+    }
     const jobs = this.runs(undefined, 50).map(
       (run, index): BackupJob => ({
         id: `cloud:${run.startedAt}:${index}`,
@@ -323,7 +344,16 @@ export class CloudBackup {
       ...view,
       items: view.items.map((item) => {
         const ready = Boolean(this.config.enabled && this.config.runner && this.item(item.id));
-        return { ...item, cloud: this.enabled(item.id) || item.cloud, ...(ready ? { cloudReady: true } : {}) };
+        const sync = switches.get(item.id);
+        const cloudSync = ready && sync?.enabled === true;
+        const cloudLastGood = lastGood.get(item.id);
+        // Stopping sync leaves the remote alone. We cannot verify that an old copy is still there, so turning sync
+        // back on needs a fresh success. Both times are ISO UTC, so they compare as text.
+        let cloud = item.cloud;
+        if (cloudSync && cloudLastGood && cloudLastGood >= sync.changedAt) cloud = true;
+        // A switch that is off with no success behind it (a failed first enable) is no evidence of a copy.
+        else if (!cloud && (cloudSync || cloudLastGood)) cloud = null;
+        return { ...item, cloud, cloudSync, cloudLastGood, ...(ready ? { cloudReady: true } : {}) };
       }),
       jobs: [...jobs, ...view.jobs],
     };

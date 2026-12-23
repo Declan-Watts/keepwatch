@@ -21,13 +21,18 @@ export function cloudRunner(runbooks: readonly Runbook[]): { runner?: string; re
   return runner ? { runner } : { reason: 'No runner host' };
 }
 
+/** Older responses and the original demo fixtures use the coverage flag for the switch. */
+export function syncEnabled(item: Pick<BackupItem, 'cloud' | 'cloudSync'>) {
+  return item.cloudSync ?? item.cloud === true;
+}
+
 export function cloudSwitchState(
-  item: Pick<BackupItem, 'cloud' | 'cloudReady'>,
+  item: Pick<BackupItem, 'cloud' | 'cloudReady' | 'cloudSync'>,
   runner: { runner?: string; reason?: string },
 ): CloudSwitchState {
   if (!item.cloudReady) return { usable: false, hint: 'Not set up', title: "Cloud backup isn't set up yet" };
   if (!runner.runner) return { usable: false, hint: 'Unavailable', title: runner.reason ?? 'Unavailable' };
-  return { usable: true, title: item.cloud ? 'Turn cloud backup off' : 'Turn cloud backup on' };
+  return { usable: true, title: syncEnabled(item) ? 'Turn cloud backup off' : 'Turn cloud backup on' };
 }
 
 /** Sheet target for the plan preview: straight to the dry run, the owner approves before anything runs. */

@@ -36,7 +36,8 @@ function ItemID({ item }: { item: BackupItem }) {
 }
 
 export const lastGood = (item: BackupItem) => (item.lastGood ? formatTimeAgo(item.lastGood) : 'No record');
-export const locations = (item: BackupItem) => (item.localCopies.length ? item.localCopies.join(', ') : 'None');
+export const locations = (item: BackupItem) =>
+  item.localCopies.length ? item.localCopies.join(', ') : item.status === 'unknown' ? 'Unknown' : 'None';
 
 export function BackupRow({ item, cloud, open }: { item: BackupItem; cloud: CloudBackupControls; open: OpenItem }) {
   return (
@@ -52,15 +53,15 @@ export function BackupRow({ item, cloud, open }: { item: BackupItem; cloud: Clou
           <span className="kw-cover-good">Off-site</span>
         ) : uncovered(item) ? (
           <span className="kw-cover-gap" title="No copy recorded">
-            {item.status === 'unknown' ? 'Unknown' : 'No copy'}
+            No copy
           </span>
         ) : (
-          <span className="kw-cover-local">Local</span>
+          <span className="kw-cover-local">{item.localCopies.length ? 'Local' : 'Unknown'}</span>
         )}
       </button>
       <span className="kw-cloud-tools">
         <SyncNow item={item} cloud={cloud} />
-        <CloudSwitch item={item} cloud={cloud} />
+        <CloudSwitch item={item} cloud={cloud} onDetails={() => open(item)} />
       </span>
     </div>
   );

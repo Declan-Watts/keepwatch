@@ -198,8 +198,8 @@ export function ruleFindings(
         basedOn: [backup.name, evidence],
         link: { page: 'backups', id: backup.id },
       });
-    if (!backup.lastGood && !backup.cloud && backup.localCopies.length === 0 && backup.status !== 'unknown') {
-      add('missing', `${backup.name} never backed up`, 'No successful backup recorded');
+    if (!backup.lastGood && backup.cloud === false && backup.localCopies.length === 0 && backup.status !== 'unknown') {
+      add('missing', `No successful backup recorded for ${backup.name}`, 'No local or off-site copy reported');
     }
     if (backup.noRedundancy) add('redundancy', `${backup.name} backup lacks redundancy`, 'Storage has no redundancy');
   }

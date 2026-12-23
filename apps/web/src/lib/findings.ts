@@ -65,7 +65,7 @@ export function findingNextStep(
     }
   }
   const id = link?.id ? encodeURIComponent(link.id) : undefined;
-  if (link?.page !== 'backups' && /never backed up/i.test(finding.title))
+  if (link?.page !== 'backups' && /never backed up|no successful backup recorded/i.test(finding.title))
     return { kind: 'page', to: '/backups', label: 'Open Backups' };
   switch (link?.page) {
     case 'backups':

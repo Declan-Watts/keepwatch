@@ -1,4 +1,4 @@
-import type { Finding, HostDetail, HostSummary, ServiceSummary } from '@keepwatch/shared';
+import type { BackupItem, Finding, HostDetail, HostSummary, ServiceSummary } from '@keepwatch/shared';
 import { useNavigate } from 'react-router-dom';
 import { severityTone } from '../lib/findings';
 import {
@@ -19,6 +19,13 @@ import { ModemPanel } from './ModemPanel';
 import { StatusIcon } from './Ring';
 import { useInbox } from './Shell';
 import { Trend } from './Trend';
+
+function backupSummary(item: BackupItem) {
+  if (item.lastGood) return formatTimeAgo(item.lastGood);
+  if (item.cloudLastGood) return `Last cloud sync ${formatTimeAgo(item.cloudLastGood)}`;
+  if (item.cloud === null || item.status === 'unknown') return 'Coverage unknown';
+  return item.cloud ? 'Off-site' : 'No recorded copy';
+}
 
 export function HostAgent({ host }: { host: HostDetail }) {
   const go = useNavigate();
@@ -258,7 +265,7 @@ export function HostSummaryPanel({
                   <StatusIcon tone={statusToTone(b.status)} />
                   <span>
                     <b>{b.name}</b>
-                    <small>{b.lastGood ? formatTimeAgo(b.lastGood) : 'No recorded copy'}</small>
+                    <small>{backupSummary(b)}</small>
                   </span>
                   <Icon name={b.cloud ? 'cloud' : 'disk'} />
                   <Icon name="chev" size={14} />

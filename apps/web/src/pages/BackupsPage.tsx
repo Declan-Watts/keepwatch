@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useBackups, useHostDetail, useHosts } from '../api/queries';
 import { type CloudBackupControls, CloudSwitch, useCloudBackup } from '../components/actions/CloudBackup';
-import { cloudSwitchState } from '../components/actions/cloudSwitch';
+import { cloudSwitchState, syncEnabled } from '../components/actions/cloudSwitch';
 import { BackupRow, lastGood, locations, NightStrip } from '../components/BackupRow';
 import { Icon } from '../components/Icon';
 import { PageState } from '../components/PageState';
@@ -19,7 +19,15 @@ import {
   storedAt,
   uncovered,
 } from '../lib/backupCoverage';
-import { formatBytes, formatDuration, formatUsageParts, pct } from '../lib/format';
+import { formatBytes, formatDuration, formatTimeAgo, formatUsageParts, pct } from '../lib/format';
+
+const backupStatus: Record<BackupItem['status'], string> = {
+  ok: 'Healthy',
+  warn: 'Warning',
+  crit: 'Critical',
+  down: 'Down',
+  unknown: 'Unknown',
+};
 
 const tabs = [
   ['coverage', 'Coverage'],
@@ -82,7 +90,7 @@ function Coverage({ data, cloud, open }: { data: BackupsView; cloud: CloudBackup
             </button>
             <button
               type="button"
-              title="No local or off-site copy reported, including unknown coverage"
+              title="No local or off-site copy reported, excluding unknown coverage"
               aria-pressed={gapsOnly}
               onClick={() => setGapsOnly(true)}
             >
@@ -123,7 +131,7 @@ function Coverage({ data, cloud, open }: { data: BackupsView; cloud: CloudBackup
             <span>Cloud</span>
           </div>
         ) : (
-          <p>{items.length ? 'Every item has coverage.' : 'No backup items reported yet.'}</p>
+          <p>{items.length ? 'No confirmed gaps in coverage.' : 'No backup items reported yet.'}</p>
         )}
         {groups.map(([group, list]) => (
           <section key={group} className="kw-source">
@@ -162,6 +170,8 @@ function ItemSheet({
     },
   };
   const state = cloudSwitchState(item, cloud.runner);
+  const enabled = syncEnabled(item);
+  const coverage = item.cloud ? 'Reported' : item.cloud === null || item.status === 'unknown' ? 'Unknown' : 'None';
 
   return (
     <Sheet open onClose={close} ariaLabel={itemLabel(item)} className="kw-backup-detail">
@@ -185,7 +195,7 @@ function ItemSheet({
         <span>
           <Icon name="cloud" />
           <b>{target?.name ?? 'Off-site'}</b>
-          <small>{item.cloud ? 'On' : 'Off'}</small>
+          <small>{coverage}</small>
         </span>
       </div>
       <div className="kw-act-heading">
@@ -199,11 +209,21 @@ function ItemSheet({
         </div>
         <div>
           <dt>Off-site</dt>
-          <dd>{item.cloud ? 'On' : 'Off'}</dd>
+          <dd>{coverage}</dd>
         </div>
         <div>
+          <dt>Daily cloud sync</dt>
+          <dd>{enabled ? 'On' : 'Off'}</dd>
+        </div>
+        {item.cloudLastGood && (
+          <div>
+            <dt>Last successful cloud sync</dt>
+            <dd title={item.cloudLastGood}>{formatTimeAgo(item.cloudLastGood)}</dd>
+          </div>
+        )}
+        <div>
           <dt>Reported status</dt>
-          <dd>{item.status}</dd>
+          <dd>{backupStatus[item.status]}</dd>
         </div>
         <div>
           <dt>Last good</dt>
@@ -218,16 +238,27 @@ function ItemSheet({
       </dl>
       <NightStrip item={item} />
       <small>14 nights → today{item.note && ` · ${item.note}`}</small>
-      {!state.usable && <p>{state.title}</p>}
+      {!item.cloudReady ? (
+        <section>
+          <h3>Set up cloud backup</h3>
+          <p>
+            In <code>keepwatch.yaml</code>, enable <code>cloud_backup</code> and set the rclone runner and remote. Add{' '}
+            <code>{item.id}</code> under <code>items</code> with its source folder on the runner.
+          </p>
+          <p>Restart Keepwatch, then return here to preview the sync and approve it.</p>
+        </section>
+      ) : (
+        !state.usable && <p>{state.title}</p>
+      )}
       {state.usable && (
         <div className="sact">
           <button
             type="button"
             className="btn primary"
-            onClick={() => control.open(item, item.cloud ? 'run-now' : 'enable')}
+            onClick={() => control.open(item, enabled ? 'run-now' : 'enable')}
           >
-            <Icon name={item.cloud ? 'sync' : 'cloudUp'} size={17} />
-            {item.cloud ? 'Sync now' : 'Cloud backup'}
+            <Icon name={enabled ? 'sync' : 'cloudUp'} size={17} />
+            {enabled ? 'Sync now' : 'Cloud backup'}
           </button>
         </div>
       )}
@@ -409,7 +440,7 @@ function RedundancyWarning({ nas, items }: { nas?: HostDetail; items: BackupItem
         </span>
         {worst && (
           <span>
-            {worst.slot ?? worst.model} · {worst.badSectors ? `${worst.badSectors} bad` : worst.status}
+            {worst.slot ?? worst.model} · {worst.badSectors ? `${worst.badSectors} bad` : backupStatus[worst.status]}
           </span>
         )}
         <Icon name="chev" size={15} />
@@ -436,7 +467,7 @@ function RedundancyWarning({ nas, items }: { nas?: HostDetail; items: BackupItem
               <small>{[d.model, d.tempC != null ? `${d.tempC} °C` : ''].filter(Boolean).join(' · ')}</small>
             </span>
             <span className={d.badSectors ? 'kw-cover-gap' : 'kw-cover-muted'}>
-              {d.badSectors != null ? `${d.badSectors} bad` : d.status}
+              {d.badSectors != null ? `${d.badSectors} bad` : backupStatus[d.status]}
             </span>
           </div>
         ))}

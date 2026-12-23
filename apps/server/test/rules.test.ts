@@ -39,6 +39,17 @@ test('rules carry evidence for outages, disk thresholds, pending changes, and ba
     [
       { id: 'item', name: 'Invented VM', group: 'VMs', localCopies: [], cloud: false, status: 'crit', nights: '0' },
       {
+        id: 'paused',
+        name: 'Sync stopped',
+        group: 'VMs',
+        localCopies: [],
+        cloud: null,
+        cloudSync: false,
+        cloudLastGood: '2026-12-10T09:00:00Z',
+        status: 'crit',
+        nights: '0',
+      },
+      {
         id: 'unknown',
         name: 'Unknown inventory',
         group: 'VMs',
@@ -56,7 +67,7 @@ test('rules carry evidence for outages, disk thresholds, pending changes, and ba
     ['Invented VM changes pending', 'warn'],
     ['Data lacks redundancy', 'warn'],
     ['Invented site down', 'crit'],
-    ['Invented VM never backed up', 'warn'],
+    ['No successful backup recorded for Invented VM', 'warn'],
   ]);
   expect(findings.find(({ id }) => id === 'check:probe:down')?.hostId).toBe('vm');
   expect(findings.every(({ basedOn, link }) => basedOn.length > 0 && link !== undefined)).toBe(true);

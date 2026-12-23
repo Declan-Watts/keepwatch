@@ -78,7 +78,12 @@ test('server demo: the cloud switch flow flips items, adds jobs and resets on a 
     expect((await json<OverviewView>('/api/overview')).offsite.covered).toBe(covered + 1);
 
     expect((await runCloud('disable')).result).toBe('Off · cloud copy kept');
-    expect(await item('b-archive')).toMatchObject({ cloud: false });
+    expect(await item('b-archive')).toMatchObject({
+      cloud: null,
+      cloudSync: false,
+      cloudLastGood: after.jobs[0]?.time,
+    });
+    expect((await json<OverviewView>('/api/overview')).offsite.covered).toBe(covered);
 
     await runCloud('enable');
     expect(await item('b-archive')).toMatchObject({ cloud: true });
@@ -89,3 +94,44 @@ test('server demo: the cloud switch flow flips items, adds jobs and resets on a 
     await watch.close();
   }
 }, 30_000);
+
+test('server demo: items sharing a name keep their own last sync, cleared on a demo set switch', async () => {
+  const watch = new Keepwatch(parseConfig(''), { memory: true });
+  const api = createApi(watch);
+  const json = async <T>(path: string, init?: RequestInit) => (await (await api.request(path, init)).json()) as T;
+  const item = async (id: string) => (await json<BackupsView>('/api/backups')).items.find((b) => b.id === id);
+  /** Plan + run, then wait (bounded) for the simulated run. Returns when it finished. */
+  const runCloud = async (id: string, mode: string) => {
+    const planned = await json<ActionPlan>(
+      '/api/actions/plan',
+      post({ runbookId: 'cloud-backup', hostId: 'rclone', params: { item: id, mode } }),
+    );
+    let run = await json<ActionRun>('/api/actions/run', post({ planId: planned.id }));
+    const deadline = Date.now() + 10_000;
+    while (run.status === 'running' && Date.now() < deadline) {
+      await Bun.sleep(100);
+      run = await json<ActionRun>(`/api/actions/runs/${run.id}`);
+    }
+    expect(run.status).toBe('done');
+    return (await json<BackupsView>('/api/backups')).jobs[0]?.time;
+  };
+  try {
+    expect((await item('b-media'))?.name).toBe('media');
+    expect((await item('b-media-vm'))?.name).toBe('media');
+
+    const share = await runCloud('b-media', 'enable');
+    const vm = await runCloud('b-media-vm', 'enable');
+    expect(vm).not.toBe(share);
+    expect(await item('b-media')).toMatchObject({ cloud: true, cloudSync: true, cloudLastGood: share });
+    expect(await item('b-media-vm')).toMatchObject({ cloud: true, cloudSync: true, cloudLastGood: vm });
+
+    expect((await api.request('/api/demo', post({ set: 'incident' }))).status).toBe(200);
+    // Touch the switch so the overlay applies: the other set's success must not come back with it.
+    await runCloud('b-media', 'disable');
+    const switched = await item('b-media');
+    expect(switched?.cloudSync).toBe(false);
+    expect(switched?.cloudLastGood).toBeUndefined();
+  } finally {
+    await watch.close();
+  }
+}, 40_000);

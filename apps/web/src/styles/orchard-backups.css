@@ -322,10 +322,15 @@
 .kw-backups .sw.on :where(i) {
   transform: translateX(18px);
 }
-.kw-backups .sw-hint {
-  color: var(--muted);
-  text-align: center;
-  font-size: 11px;
+.kw-cloud-help {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  min-height: 44px;
+  font-size: 12px;
+}
+.kw-backup-detail code {
+  overflow-wrap: anywhere;
 }
 .kw-backups .sw-wrap {
   gap: 10px;
