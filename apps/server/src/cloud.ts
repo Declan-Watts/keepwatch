@@ -312,9 +312,9 @@ export class CloudBackup {
       this.closed
         ? []
         : this.db
-            .query<{ id: string; enabled: number }, []>('SELECT id, enabled FROM items')
+            .query<{ id: string; enabled: number; changed_at: string }, []>('SELECT id, enabled, changed_at FROM items')
             .all()
-            .map(({ id, enabled }) => [id, enabled === 1] as const),
+            .map((row) => [row.id, { enabled: row.enabled === 1, changedAt: row.changed_at }] as const),
     );
     const lastGood = new Map<string, string>();
     if (!this.closed) {
@@ -339,11 +339,13 @@ export class CloudBackup {
       ...view,
       items: view.items.map((item) => {
         const ready = Boolean(this.config.enabled && this.config.runner && this.item(item.id));
-        const cloudSync = ready && switches.get(item.id) === true;
+        const sync = switches.get(item.id);
+        const cloudSync = ready && sync?.enabled === true;
         const cloudLastGood = lastGood.get(item.id);
-        // Stopping sync leaves the remote alone. We cannot verify that an old copy is still there.
+        // Stopping sync leaves the remote alone. We cannot verify that an old copy is still there, so turning sync
+        // back on needs a fresh success. Both times are ISO UTC, so they compare as text.
         let cloud = item.cloud;
-        if (cloudSync && cloudLastGood) cloud = true;
+        if (cloudSync && cloudLastGood && cloudLastGood >= sync.changedAt) cloud = true;
         else if (!cloud && (switches.has(item.id) || cloudLastGood)) cloud = null;
         return { ...item, cloud, cloudSync, cloudLastGood, ...(ready ? { cloudReady: true } : {}) };
       }),

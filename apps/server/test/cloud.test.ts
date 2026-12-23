@@ -258,8 +258,46 @@ describe('store, overlay and pre-approval', () => {
     expect(result.items[0]).toMatchObject({ cloud: null, cloudSync: false, cloudLastGood: time });
   });
 
+  test('turning sync back on needs a fresh success before the copy counts again', () => {
+    const clock = { now: new Date('2026-12-01T09:00:00.000Z') };
+    const cloud = cloudStore(config(), () => clock.now);
+    const item = 'nas:photos';
+    const view: BackupsView = {
+      items: [{ id: item, name: 'Photos', group: 'NAS', localCopies: [], cloud: false, status: 'ok', nights: '' }],
+      jobs: [],
+      destinations: [],
+    };
+    const at = (time: string) => {
+      clock.now = new Date(time);
+      return clock.now.toISOString();
+    };
+    const sync = (time: string, ok: boolean) => cloud.record({ item, startedAt: time, finishedAt: time, ok });
+
+    cloud.setEnabled(item, true);
+    const first = at('2026-12-01T09:05:00.000Z');
+    sync(first, true);
+    expect(cloud.apply(view).items[0]).toMatchObject({ cloud: true, cloudSync: true, cloudLastGood: first });
+
+    at('2026-12-02T09:00:00.000Z');
+    cloud.setEnabled(item, false);
+    expect(cloud.apply(view).items[0]).toMatchObject({ cloud: null, cloudSync: false, cloudLastGood: first });
+
+    at('2026-12-03T09:00:00.000Z');
+    cloud.setEnabled(item, true);
+    expect(cloud.apply(view).items[0]).toMatchObject({ cloud: null, cloudSync: true, cloudLastGood: first });
+    // A copy another collector reports does not wait for our sync.
+    const reported = { ...view, items: view.items.map((entry) => ({ ...entry, cloud: true })) };
+    expect(cloud.apply(reported).items[0]).toMatchObject({ cloud: true, cloudSync: true, cloudLastGood: first });
+
+    sync(at('2026-12-03T09:05:00.000Z'), false);
+    expect(cloud.apply(view).items[0]).toMatchObject({ cloud: null, cloudSync: true, cloudLastGood: first });
+    const fresh = at('2026-12-03T09:10:00.000Z');
+    sync(fresh, true);
+    expect(cloud.apply(view).items[0]).toMatchObject({ cloud: true, cloudSync: true, cloudLastGood: fresh });
+  });
+
   test('apply marks successful active syncs as covered and adds job rows', () => {
-    const cloud = cloudStore();
+    const cloud = cloudStore(config(), () => new Date('2026-12-11T01:59:00.000Z'));
     cloud.setEnabled('backup:pve:qemu:101', true);
     cloud.record({
       item: 'backup:pve:qemu:101',
