@@ -180,9 +180,8 @@ export function Shell({ title, tabs, children }: { title: ReactNode; tabs?: Reac
           <button
             type="button"
             onClick={() => setDark(!dark)}
-            aria-pressed={dark}
             className="kw-utility kw-theme"
-            aria-label="Dark mode"
+            aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
             title={dark ? 'Light mode' : 'Dark mode'}
           >
             <Icon name={dark ? 'gauge' : 'moon'} size={18} />

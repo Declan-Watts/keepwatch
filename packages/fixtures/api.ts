@@ -306,14 +306,18 @@ export function apps(set: DemoSet = 'typical'): { apps: App[]; suggestions: AppS
         note: typeof raw.note === 'string' ? raw.note : undefined,
       };
     }),
-    suggestions: L.appSuggestions.map((s, i) => ({
-      id: `sugg-${i}`,
-      name: s.name,
-      hostId: s.host,
-      port: s.port,
-      source: (['nginx', 'docker', 'dns'] as const).find((x) => x === s.source) ?? 'demo',
-      why: s.why,
-    })),
+    suggestions: L.appSuggestions.map((s, i) => {
+      const ip = L.hosts.find((h) => h.id === s.host)?.ip;
+      return {
+        url: s.source === 'dns' ? `https://${s.name}` : ip && s.port ? `http://${ip}:${s.port}` : undefined,
+        id: `sugg-${i}`,
+        name: s.name,
+        hostId: s.host,
+        port: s.port,
+        source: (['nginx', 'docker', 'dns'] as const).find((x) => x === s.source) ?? 'demo',
+        why: s.why,
+      };
+    }),
   };
 }
 

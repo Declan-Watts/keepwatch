@@ -19,6 +19,7 @@ import { StatusIcon } from '../components/Ring';
 import { Sheet } from '../components/Sheet';
 import { Shell } from '../components/Shell';
 import { useAppContext } from '../context/AppContext';
+import { appAddress } from '../lib/appAddress';
 import {
   appGlyph,
   appMonogram,
@@ -124,9 +125,11 @@ export function AppsPage() {
   const [directory, setDirectory] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
 
-  // Add app form fields
+  const [editing, setEditing] = useState<App | null>(null);
+  const [formError, setFormError] = useState('');
   const [formName, setFormName] = useState('');
-  const [formUrl, setFormUrl] = useState('');
+  const [formUrls, setFormUrls] = useState<App['urls']>([]);
+  const formUrl = formUrls[0]?.url ?? '';
   const [formGroup, setFormGroup] = useState('Infrastructure');
   const [formHostId, setFormHostId] = useState('');
   const [formPinned, setFormPinned] = useState(false);
@@ -223,43 +226,75 @@ export function AppsPage() {
     return { onMouseEnter: open, onMouseLeave: leavePop, onFocus: open, onBlur: leavePop };
   };
 
-  const handleCreateSubmit = (e: FormEvent) => {
+  const openEditor = (app: App | null) => {
+    setEditing(app);
+    setFormError('');
+    setFormName(app?.name ?? '');
+    setFormUrls(app?.urls.length ? app.urls : [{ kind: 'lan', url: '' }]);
+    setFormGroup(app?.group ?? 'Infrastructure');
+    setFormHostId(app?.hostId ?? '');
+    setFormPinned(app?.pinned ?? false);
+    setAddOpen(true);
+  };
+  const handleSave = (e: FormEvent) => {
     e.preventDefault();
-    if (!formName.trim() || !formUrl.trim()) return;
-    let url = formUrl.trim();
-    if (!/^https?:\/\//i.test(url)) {
-      url = `https://${url}`;
-    }
-    let parsedPort: number | undefined;
-    try {
-      const u = new URL(url);
-      if (!u.hostname || u.username || u.password) throw new Error('Invalid app address');
-      if (u.port) parsedPort = Number(u.port);
-    } catch {
-      showToast('alert', 'Invalid address', 'Enter a valid URL without credentials.');
+    if (!formName.trim() || !formUrl.trim()) {
+      setFormError(
+        !formName.trim() && !formUrl.trim()
+          ? 'Enter a name and URL.'
+          : !formName.trim()
+            ? 'Enter a name.'
+            : 'Enter a URL.',
+      );
+      document.getElementById(!formName.trim() ? 'app-name' : 'app-url')?.focus();
       return;
     }
-    createApp.mutate(
-      {
-        name: formName.trim(),
-        url,
-        group: formGroup,
-        hostId: formHostId || undefined,
-        port: parsedPort,
-        pinned: formPinned,
+    const urls: App['urls'] = [];
+    for (const [index, entry] of formUrls.entries()) {
+      const address = appAddress(entry.url);
+      if (!address) {
+        setFormError('Enter a valid HTTP or HTTPS address without credentials.');
+        document.getElementById(index ? `app-url-${index}` : 'app-url')?.focus();
+        return;
+      }
+      urls.push({ ...entry, url: address.url });
+    }
+    const primary = urls[0];
+    if (!primary) return;
+    setFormError('');
+    const port = appAddress(primary.url)?.port;
+    const fields = { name: formName.trim(), group: formGroup, pinned: formPinned };
+    const callbacks = {
+      onError: () => setFormError('Could not save app. Check the URL and app name.'),
+      onSuccess: (app: App) => {
+        setAddOpen(false);
+        showToast(editing ? 'check' : 'plus', editing ? 'Saved' : 'Added', app.name);
       },
-      {
-        onError: () => showToast('alert', 'Could not add app', 'Check the URL and app name.'),
-        onSuccess: (created) => {
-          setAddOpen(false);
-          setFormName('');
-          setFormUrl('');
-          setFormHostId('');
-          setFormPinned(false);
-          showToast('plus', 'Added', created.name);
+    };
+    if (editing) {
+      const original = editing.urls[0]?.url;
+      const changedUrls = urls.some((entry, index) => entry.url !== editing.urls[index]?.url);
+      // Leave unchanged fields under configuration or discovery control.
+      patchApp.mutate(
+        {
+          id: editing.id,
+          patch: {
+            ...(fields.name !== editing.name ? { name: fields.name } : {}),
+            ...(fields.group !== editing.group ? { group: fields.group } : {}),
+            ...(fields.pinned !== editing.pinned ? { pinned: fields.pinned } : {}),
+            ...(changedUrls ? { urls } : {}),
+            ...(formHostId !== (editing.hostId ?? '') ? { hostId: formHostId || null } : {}),
+            // A proxy's upstream port can differ from the launcher URL.
+            ...(primary.url !== original && (!original || editing.port === appAddress(original)?.port)
+              ? { port: port ?? null }
+              : {}),
+          },
         },
-      },
-    );
+        callbacks,
+      );
+    } else {
+      createApp.mutate({ ...fields, url: primary.url, port, hostId: formHostId || undefined }, callbacks);
+    }
   };
 
   const renderUrlRow = (app: App, kind: AppUrlKind, url: string, big = false, highlight = '') => {
@@ -414,7 +449,7 @@ export function AppsPage() {
           />
         </label>
         <AppSuggestions suggestions={suggestions} hostNames={hostNames} />
-        <button type="button" className="btn primary" onClick={() => setAddOpen(true)}>
+        <button type="button" className="btn primary" onClick={() => openEditor(null)}>
           <Icon name="plus" size={17} /> Add app
         </button>
       </div>
@@ -536,7 +571,7 @@ export function AppsPage() {
 
       {/* App detail sheet */}
       <Sheet
-        open={Boolean(selectedApp)}
+        open={Boolean(selectedApp) && !addOpen}
         onClose={() => setSelectedId(null)}
         ariaLabel={selectedApp?.name ?? 'App detail'}
         className="appsheet"
@@ -658,6 +693,9 @@ export function AppsPage() {
                 <Icon name="star" size={17} />
                 {selectedApp.pinned ? 'Unpin' : 'Pin'}
               </button>
+              <button type="button" className="btn soft" onClick={() => openEditor(selectedApp)}>
+                Edit app
+              </button>
               {primaryAppUrl(selectedApp) && (
                 <button
                   type="button"
@@ -676,14 +714,14 @@ export function AppsPage() {
         )}
       </Sheet>
 
-      {/* Add App Sheet */}
-      <Sheet open={addOpen} onClose={() => setAddOpen(false)} ariaLabel="Add app">
+      {/* Launcher editor */}
+      <Sheet open={addOpen} onClose={() => setAddOpen(false)} ariaLabel={editing ? 'Edit app' : 'Add app'}>
         <header className="shead">
           <span className="sg">
             <Icon name="plus" size={20} />
           </span>
           <div>
-            <h2>Add app</h2>
+            <h2>{editing ? 'Edit app' : 'Add app'}</h2>
             <small>Manual launcher entry</small>
           </div>
           <button type="button" className="xbtn" onClick={() => setAddOpen(false)} aria-label="Close">
@@ -691,35 +729,43 @@ export function AppsPage() {
           </button>
         </header>
 
-        <form onSubmit={handleCreateSubmit} style={{ display: 'grid', gap: 14 }}>
+        <form noValidate onChange={() => setFormError('')} onSubmit={handleSave} style={{ display: 'grid', gap: 14 }}>
           <div className="field">
             <label htmlFor="app-name">Name</label>
             <input
               id="app-name"
               type="text"
               required
+              maxLength={120}
               placeholder="Grafana"
               value={formName}
               onChange={(e) => setFormName(e.target.value)}
             />
           </div>
 
-          <div className="field">
-            <label htmlFor="app-url">URL</label>
-            <input
-              id="app-url"
-              type="text"
-              required
-              placeholder="http://192.168.20.20:3000"
-              value={formUrl}
-              onChange={(e) => setFormUrl(e.target.value)}
-            />
-          </div>
+          {formUrls.map((entry, index) => {
+            const id = index ? `app-url-${index}` : 'app-url';
+            return (
+              <div className="field" key={id}>
+                <label htmlFor={id}>{editing ? `${URL_META[entry.kind].label} URL` : 'URL'}</label>
+                <input
+                  id={id}
+                  type="text"
+                  required
+                  placeholder="http://192.168.20.20:3000"
+                  value={entry.url}
+                  onChange={(e) =>
+                    setFormUrls(formUrls.map((row, i) => (index === i ? { ...row, url: e.target.value } : row)))
+                  }
+                />
+              </div>
+            );
+          })}
 
           <div className="field">
             <label htmlFor="app-group">Group</label>
             <select id="app-group" value={formGroup} onChange={(e) => setFormGroup(e.target.value)}>
-              {GROUP_ORDER.map((g) => (
+              {[...new Set([...GROUP_ORDER, ...groups, formGroup])].map((g) => (
                 <option key={g} value={g}>
                   {g}
                 </option>
@@ -731,6 +777,7 @@ export function AppsPage() {
             <label htmlFor="app-host">Host (optional)</label>
             <select id="app-host" value={formHostId} onChange={(e) => setFormHostId(e.target.value)}>
               <option value="">None</option>
+              {formHostId && !hostNames[formHostId] && <option value={formHostId}>{formHostId}</option>}
               {hosts.map((h) => (
                 <option key={h.id} value={h.id}>
                   {hostDisplayName(h)}
@@ -744,13 +791,18 @@ export function AppsPage() {
             Pin to top
           </label>
 
+          {formError && (
+            <span className="ferr" role="alert">
+              {formError}
+            </span>
+          )}
           <div className="sact">
             <button type="button" className="btn soft" onClick={() => setAddOpen(false)}>
               Cancel
             </button>
-            <button type="submit" className="btn primary" disabled={createApp.isPending}>
-              <Icon name="plus" size={16} />
-              Add
+            <button type="submit" className="btn primary" disabled={createApp.isPending || patchApp.isPending}>
+              <Icon name={editing ? 'check' : 'plus'} size={16} />
+              {editing ? 'Save changes' : 'Add'}
             </button>
           </div>
         </form>

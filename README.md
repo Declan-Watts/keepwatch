@@ -76,7 +76,9 @@ systems. After you apply a fix, use **Scan now** to check the result.
 ### Apps launcher
 
 Find an app by name or port, open its shortcut, or inspect its host, container and addresses.
-Keepwatch can suggest new shortcuts from your nginx configuration.
+Use **Edit app** in the details panel to change a shortcut's name, addresses, group, pin or host.
+Keepwatch can suggest new shortcuts from your nginx configuration. If a suggestion has no address,
+enter its URL before adding it.
 
 ![The app shelf groups shortcuts by purpose](docs/screenshots/apps.png)
 

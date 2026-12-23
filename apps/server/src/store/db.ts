@@ -503,12 +503,16 @@ export class History {
   }
 
   savePatch(id: string, patch: AppPatch) {
+    // JSON Merge Patch drops nulls. Here a cleared host or port must continue to override the original app.
     this.db
-      .query(`
-      INSERT INTO apps (id, patch) VALUES (?, ?)
-      ON CONFLICT DO UPDATE SET patch = json_patch(apps.patch, excluded.patch)
-    `)
-      .run(id, JSON.stringify(patch));
+      .transaction(() => {
+        const saved = this.db.query<{ patch: string }, [string]>('SELECT patch FROM apps WHERE id = ?').get(id);
+        const merged = { ...(saved ? (JSON.parse(saved.patch) as AppPatch) : {}), ...patch };
+        this.db
+          .query('INSERT INTO apps (id,patch) VALUES (?,?) ON CONFLICT DO UPDATE SET patch = excluded.patch')
+          .run(id, JSON.stringify(merged));
+      })
+      .immediate();
   }
 
   ignoreSuggestion(id: string) {

@@ -98,9 +98,16 @@ export const appInput = appFields.extend({
   group: appFields.shape.group.default('Ungrouped'),
   urls: appFields.shape.urls.default([]),
 });
+export const appCreate = appInput.extend({ urls: appFields.shape.urls.min(1) });
 export const appPatch = appFields
   .pick({ name: true, group: true, urls: true })
-  .extend({ pinned: z.boolean() })
+  .extend({
+    pinned: z.boolean(),
+    hostId: appFields.shape.hostId.nullable(),
+    port: appFields.shape.port.nullable(),
+    note: appFields.shape.note,
+    urls: appCreate.shape.urls,
+  })
   .partial();
 
 const ssh = z.object({

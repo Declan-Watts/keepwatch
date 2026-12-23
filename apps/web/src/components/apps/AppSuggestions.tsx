@@ -5,6 +5,7 @@ import { apiClient } from '../../api/client';
 import { queryKeys } from '../../api/queries';
 import { useAppContext } from '../../context/AppContext';
 
+import { appAddress } from '../../lib/appAddress';
 import { Icon } from '../Icon';
 import { Sheet } from '../Sheet';
 import { filterSuggestions, groupSuggestions } from './suggestionList';
@@ -25,12 +26,15 @@ export function AppSuggestions({ suggestions, hostNames }: Props) {
   const [confirmAll, setConfirmAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
+  const [addresses, setAddresses] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
   const visible = useMemo(() => filterSuggestions(suggestions, query, hostNames), [suggestions, query, hostNames]);
   const groups = useMemo(() => groupSuggestions(visible, hostNames), [visible, hostNames]);
   const live = useMemo(() => new Set(suggestions.map((s) => s.id)), [suggestions]);
   const selected = [...picked].filter((id) => live.has(id));
+  const missing = suggestions.filter((s) => picked.has(s.id) && !s.url);
+  const needsAddress = missing.some((s) => !appAddress(addresses[s.id] ?? ''));
   const allVisiblePicked = visible.length > 0 && visible.every((s) => picked.has(s.id));
 
   // "Dismiss all" asks once; the question goes away after a few seconds.
@@ -51,7 +55,9 @@ export function AppSuggestions({ suggestions, hostNames }: Props) {
     let done = 0;
     for (const id of ids) {
       try {
-        await (add ? apiClient.acceptSuggestion(id) : apiClient.ignoreSuggestion(id));
+        await (add
+          ? apiClient.acceptSuggestion(id, appAddress(addresses[id] ?? '')?.url)
+          : apiClient.ignoreSuggestion(id));
         done++;
       } catch {
         // Keep going; the toast reports how many worked.
@@ -159,6 +165,18 @@ export function AppSuggestions({ suggestions, hostNames }: Props) {
               ))}
             </section>
           ))}
+          {missing.map((s) => (
+            <label className="field" key={s.id}>
+              URL for {s.name}
+              <input
+                type="text"
+                value={addresses[s.id] ?? ''}
+                onChange={(e) => setAddresses({ ...addresses, [s.id]: e.target.value })}
+                placeholder="https://app.example.test"
+              />
+            </label>
+          ))}
+          {needsAddress && <small role="status">Enter a valid URL for each selected app.</small>}
           {groups.length === 0 && <div className="allgood">No match</div>}
         </div>
 
@@ -175,7 +193,7 @@ export function AppSuggestions({ suggestions, hostNames }: Props) {
           <button
             type="button"
             className="btn primary"
-            disabled={busy || selected.length === 0}
+            disabled={busy || needsAddress || selected.length === 0}
             onClick={() => void run(selected, true)}
           >
             <Icon name="plus" size={16} />

@@ -548,12 +548,14 @@ export class Keepwatch {
     return this.snapshot.apps.apps.find((app) => app.id === id);
   }
 
-  accept(id: string) {
+  accept(id: string, address?: string) {
     const existing = this.snapshot.apps.apps.find((app) => app.id === `accepted-${id}`);
     if (existing) return existing;
     const suggestion = this.snapshot.apps.suggestions.find((item) => item.id === id);
     if (!suggestion) return;
-    const app = acceptSuggestion(suggestion);
+    const url = suggestion.url || address;
+    if (!url) return;
+    const app = acceptSuggestion({ ...suggestion, url });
     this.history.saveApp(app);
     this.publish(new Date());
     return app;

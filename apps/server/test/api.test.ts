@@ -103,6 +103,22 @@ test('serves metric history over a chosen range, and rejects unknown ranges and 
   }
 });
 
+test('manual launcher creation requires an address while YAML still permits addressless apps', async () => {
+  const config = parseConfig('apps: [{name: Inventory}]');
+  expect(config.apps[0]?.urls).toEqual([]);
+  const watch = new Keepwatch(config, { memory: true });
+  const api = createApi(watch);
+  try {
+    const before = await get(api, 'GET /api/apps');
+    for (const input of [{ name: 'Missing' }, { name: 'Empty', urls: [] }]) {
+      expect((await api.request('/api/apps', payload('POST', input))).status).toBe(400);
+    }
+    expect((await get(api, 'GET /api/apps')).apps).toEqual(before.apps);
+  } finally {
+    await watch.close();
+  }
+});
+
 test('saves launcher edits and suggestion decisions across restarts, and switches demo sets', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'keepwatch-apps-'));
   const config = parseConfig(`server: {data_dir: ${dir}}`);
@@ -113,6 +129,8 @@ test('saves launcher edits and suggestion decisions across restarts, and switche
       '/api/apps',
       payload('POST', {
         name: 'Synthetic portal',
+        hostId: 'home',
+        port: 444,
         pinned: true,
         urls: [{ kind: 'lan', url: 'https://portal.example.test' }],
       }),
@@ -120,6 +138,13 @@ test('saves launcher edits and suggestion decisions across restarts, and switche
     expect(response.status).toBe(201);
     const created = (await response.json()) as ApiRoutes['POST /api/apps'];
     expect(created).toMatchObject({ name: 'Synthetic portal', pinned: true, source: 'config' });
+    const urls = [
+      { kind: 'lan', url: 'https://new.example.test' },
+      { kind: 'public', url: 'https://public.example.test' },
+    ];
+    expect(
+      (await api.request(`/api/apps/${created.id}`, payload('PATCH', { urls, hostId: null, port: null }))).status,
+    ).toBe(200);
     const edited = await api.request(`/api/apps/${created.id}`, payload('PATCH', { name: 'Renamed portal' }));
     expect(await edited.json()).toMatchObject({ name: 'Renamed portal', pinned: true });
     expect(
@@ -128,9 +153,18 @@ test('saves launcher edits and suggestion decisions across restarts, and switche
     ).toBe(400);
     const model = await get(api, 'GET /api/apps');
     const [accept, ignore] = model.suggestions;
+    expect(
+      (await api.request(`/api/apps/suggestions/${accept?.id}/accept`, payload('POST', { url: 'javascript:alert(1)' })))
+        .status,
+    ).toBe(400);
+    expect(accept?.url).toBe('http://192.168.20.179:5580');
     const accepted = await api.request(`/api/apps/suggestions/${accept?.id}/accept`, { method: 'POST' });
     expect(accepted.status).toBe(200);
-    expect(await accepted.json()).toMatchObject({ name: accept?.name, source: accept?.source });
+    expect(await accepted.json()).toMatchObject({
+      name: accept?.name,
+      source: accept?.source,
+      urls: [{ kind: 'lan', url: accept?.url }],
+    });
     expect((await api.request(`/api/apps/suggestions/${accept?.id}/accept`, { method: 'POST' })).status).toBe(200);
     const ignored = await api.request(`/api/apps/suggestions/${ignore?.id}/ignore`, { method: 'POST' });
     expect(await ignored.json()).toEqual({ ok: true });
@@ -142,10 +176,10 @@ test('saves launcher edits and suggestion decisions across restarts, and switche
 
     const restored = new Keepwatch(config);
     try {
-      expect(restored.read().apps.apps.find(({ id }) => id === created.id)).toMatchObject({
-        name: 'Renamed portal',
-        pinned: true,
-      });
+      const savedApp = restored.read().apps.apps.find(({ id }) => id === created.id);
+      expect(savedApp?.hostId).toBeUndefined();
+      expect(savedApp?.port).toBeUndefined();
+      expect(savedApp).toMatchObject({ urls, name: 'Renamed portal', pinned: true });
       expect(restored.read().apps.apps.some(({ id }) => id === `accepted-${accept?.id}`)).toBe(true);
       expect(restored.read().apps.suggestions.map(({ id }) => id)).not.toContain(ignore?.id);
     } finally {

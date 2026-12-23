@@ -23,6 +23,7 @@ import type {
   OverviewView,
   ServiceSummary,
 } from '@keepwatch/shared';
+import { type AppEdit, applyAppEdit } from '@keepwatch/shared';
 
 export interface CreateAppInput {
   name: string;
@@ -35,22 +36,17 @@ export interface CreateAppInput {
   pinned?: boolean;
 }
 
-export interface PatchAppInput {
-  pinned?: boolean;
-  name?: string;
-  group?: string;
-  note?: string;
-}
+export type PatchAppInput = AppEdit;
 
 interface DemoOverlay {
-  pins: Record<string, boolean>;
+  edits: Map<string, AppEdit>;
   ignoredSuggestions: Set<string>;
   addedApps: App[];
 }
 
 const overlays: Record<DemoSet, DemoOverlay> = {
-  typical: { pins: {}, ignoredSuggestions: new Set(), addedApps: [] },
-  incident: { pins: {}, ignoredSuggestions: new Set(), addedApps: [] },
+  typical: { edits: new Map(), ignoredSuggestions: new Set(), addedApps: [] },
+  incident: { edits: new Map(), ignoredSuggestions: new Set(), addedApps: [] },
 };
 
 const SUGG_GROUPS: Record<string, string> = {
@@ -157,31 +153,17 @@ export function getDemoServices(set: DemoSet): ServiceSummary[] {
 export function getDemoApps(set: DemoSet): { apps: App[]; suggestions: AppSuggestion[] } {
   const base = fixturesApi.apps(set);
   const ov = overlays[set];
-  const merged = [...base.apps, ...ov.addedApps].map((app) => ({
-    ...app,
-    pinned: ov.pins[app.id] ?? app.pinned,
-  }));
+  const merged = [...base.apps, ...ov.addedApps].map((app) => applyAppEdit(app, ov.edits.get(app.id) ?? {}));
   const suggestions = base.suggestions.filter((s) => !ov.ignoredSuggestions.has(s.id));
   return { apps: merged, suggestions };
 }
 
 export function patchDemoApp(id: string, patch: PatchAppInput, set: DemoSet): App {
   const ov = overlays[set];
-  if (typeof patch.pinned === 'boolean') {
-    ov.pins[id] = patch.pinned;
-  }
-  const existingAdded = ov.addedApps.find((a) => a.id === id);
-  if (existingAdded) {
-    if (patch.name !== undefined) existingAdded.name = patch.name;
-    if (patch.group !== undefined) existingAdded.group = patch.group;
-    if (patch.note !== undefined) existingAdded.note = patch.note;
-    if (patch.pinned !== undefined) existingAdded.pinned = patch.pinned;
-  }
   const found = getDemoApps(set).apps.find((a) => a.id === id);
-  if (!found) {
-    throw new Error(`App not found: ${id}`);
-  }
-  return found;
+  if (!found) throw new Error(`App not found: ${id}`);
+  ov.edits.set(id, { ...ov.edits.get(id), ...patch });
+  return applyAppEdit(found, patch);
 }
 
 export function createDemoApp(input: CreateAppInput, set: DemoSet): App {
@@ -203,20 +185,17 @@ export function createDemoApp(input: CreateAppInput, set: DemoSet): App {
   return created;
 }
 
-export function acceptDemoSuggestion(id: string, set: DemoSet): App {
+export function acceptDemoSuggestion(id: string, set: DemoSet, address?: string): App {
   const base = fixturesApi.apps(set);
   const sugg = base.suggestions.find((s) => s.id === id);
   if (!sugg) {
     throw new Error(`Suggestion not found: ${id}`);
   }
   const ov = overlays[set];
+  const url = sugg.url || address;
+  if (!url) throw new Error('Enter an app URL');
   ov.ignoredSuggestions.add(id);
-
-  const host = fixturesApi.hosts(set).find((h) => h.id === sugg.hostId);
   const isDns = sugg.source === 'dns';
-  const url =
-    sugg.url ??
-    (isDns ? `https://${sugg.name}` : `http://${host?.ip ?? '192.168.20.1'}${sugg.port ? `:${sugg.port}` : ''}`);
 
   const app: App = {
     id: `accepted-${sugg.id}`,

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { App, AppSource, AppSuggestion, HostDetail, ServiceSummary, Status } from '@keepwatch/shared';
+import { applyAppEdit } from '@keepwatch/shared';
 import type { CheckResult, Discovery } from './collectors/types';
 import type { AppInput } from './config';
 import type { History } from './store/db';
@@ -20,12 +21,12 @@ export function configApps(apps: AppInput[]) {
   });
 }
 
-export function acceptSuggestion(suggestion: AppSuggestion): App {
+export function acceptSuggestion(suggestion: AppSuggestion & { url: string }): App {
   return makeApp(
     {
       name: suggestion.name,
       group: 'Discovered',
-      urls: suggestion.url ? [{ kind: 'lan', url: suggestion.url }] : [],
+      urls: [{ kind: suggestion.source === 'dns' ? 'public' : 'lan', url: suggestion.url }],
       hostId: suggestion.hostId,
       port: suggestion.port,
       auth: 'unknown',
@@ -66,7 +67,7 @@ export function mergeApps(configured: App[], fixture: App[], history: History, c
   }
   for (const { id, app, patch } of history.storedApps()) {
     const base = app ?? apps.get(id);
-    if (base) apps.set(id, { ...base, ...patch });
+    if (base) apps.set(id, applyAppEdit(base, patch));
   }
   const byApp = new Map<string, CheckResult[]>();
   for (const check of checks) {
