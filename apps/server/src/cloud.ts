@@ -280,7 +280,13 @@ export class CloudBackup {
     this.db
       .query('INSERT INTO runs (item, started_at, finished_at, ok, bytes, note) VALUES (?, ?, ?, ?, ?, ?)')
       .run(run.item, run.startedAt, run.finishedAt, run.ok ? 1 : 0, run.bytes ?? null, run.note ?? null);
-    this.db.query('DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT ?)').run(KEEP);
+    // Each item's last success outlives the bounded history: it is the evidence that a copy was made.
+    this.db
+      .query(
+        `DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT ?)
+         AND id NOT IN (SELECT MAX(id) FROM runs WHERE ok = 1 GROUP BY item)`,
+      )
+      .run(KEEP);
   }
 
   /** Newest first. */
@@ -307,7 +313,6 @@ export class CloudBackup {
 
   /** A sync switch controls future transfers. Only a successful sync or a collector can report a copy. */
   apply(view: BackupsView): BackupsView {
-    // Run history is bounded. Keep the switch record as evidence of past activity even after jobs age out.
     const switches = new Map(
       this.closed
         ? []
@@ -346,7 +351,8 @@ export class CloudBackup {
         // back on needs a fresh success. Both times are ISO UTC, so they compare as text.
         let cloud = item.cloud;
         if (cloudSync && cloudLastGood && cloudLastGood >= sync.changedAt) cloud = true;
-        else if (!cloud && (switches.has(item.id) || cloudLastGood)) cloud = null;
+        // A switch that is off with no success behind it (a failed first enable) is no evidence of a copy.
+        else if (!cloud && (cloudSync || cloudLastGood)) cloud = null;
         return { ...item, cloud, cloudSync, cloudLastGood, ...(ready ? { cloudReady: true } : {}) };
       }),
       jobs: [...jobs, ...view.jobs],
