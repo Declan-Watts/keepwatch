@@ -86,6 +86,34 @@ describe('browser demo cloud backup', () => {
     expect(getDemoOverview(SET).offsite.covered).toBe(before);
   });
 
+  it('keeps the last sync per item when two items share a name, and per demo set', () => {
+    const item = (id: string, set: 'typical' | 'incident' = SET) => {
+      const found = getDemoBackups(set).items.find((b) => b.id === id);
+      if (!found) throw new Error(`fixture needs ${id}`);
+      return found;
+    };
+    const run = (id: string, mode: string, at: number) => {
+      const plan = planDemoAction(SET, { runbookId: 'cloud-backup', hostId: 'rclone', params: { item: id, mode } }, at);
+      expect(plan.blockers).toBeUndefined();
+      const started = runDemoPlan(SET, plan.id, at);
+      expect(getDemoRun(SET, started.id, at + DEMO_STEP_MS * plan.steps.length).status).toBe('done');
+      return getDemoBackups(SET).jobs[0]?.time;
+    };
+    expect(item('b-media').name).toBe(item('b-media-vm').name);
+
+    const share = run('b-media', 'enable', T0);
+    const vm = run('b-media-vm', 'enable', T0 + 10 * 60_000);
+    expect(vm).not.toBe(share);
+    expect(item('b-media').cloudLastGood).toBe(share);
+    expect(item('b-media-vm').cloudLastGood).toBe(vm);
+
+    run('b-media-vm', 'disable', T0 + 20 * 60_000);
+    expect(item('b-media')).toMatchObject({ cloud: true, cloudSync: true, cloudLastGood: share });
+    expect(item('b-media-vm')).toMatchObject({ cloud: null, cloudSync: false, cloudLastGood: vm });
+    expect(item('b-media', 'typical').cloudLastGood).toBeUndefined();
+    expect(item('b-media-vm', 'typical').cloudLastGood).toBeUndefined();
+  });
+
   it('refuses the wrong runner and unknown items', () => {
     const item = offItem();
     const wrongHost = planDemoAction(

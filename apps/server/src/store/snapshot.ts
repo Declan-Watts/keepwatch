@@ -195,7 +195,7 @@ export class Keepwatch {
   private snapshot: Snapshot;
   private set: DemoSet = 'typical';
   /** Demo cloud backup: switches flipped and syncs run this session. Only for the current demo set. */
-  private demoCloud = { on: new Map<string, boolean>(), jobs: [] as BackupJob[] };
+  private demoCloud = { on: new Map<string, boolean>(), lastGood: new Map<string, string>(), jobs: [] as BackupJob[] };
   private lastMaintenance = -Infinity;
   /** Rebuilds when the next mute ends, so its findings come back on time. */
   private muteTimer?: ReturnType<typeof setTimeout>;
@@ -512,6 +512,8 @@ export class Keepwatch {
     }
     if (mode !== 'enable' && mode !== 'run-now') return undefined;
     this.demoCloud.on.set(itemId, true);
+    // By item id: two items can share a display name.
+    this.demoCloud.lastGood.set(itemId, finishedAt);
     const bytes = plan.dryRun?.[0]?.bytes;
     this.demoCloud.jobs.unshift({
       id: `cloud:demo:${this.demoCloud.jobs.length}`,
@@ -529,7 +531,7 @@ export class Keepwatch {
   switchDemo(set: DemoSet) {
     if (this.config.mode !== 'demo') return false;
     this.set = set;
-    this.demoCloud = { on: new Map(), jobs: [] };
+    this.demoCloud = { on: new Map(), lastGood: new Map(), jobs: [] };
     this.schedules.seed(demoSchedules(set));
     this.publish(new Date());
     return true;
@@ -845,8 +847,8 @@ export class Keepwatch {
         collectors,
       } = demoSnapshot(this.set);
       const apps = mergeApps(this.configured, fixture, this.history, []);
-      const { on, jobs } = this.demoCloud;
-      const withCloud = (item: BackupItem) => demoCloudItem(item, on.get(item.id), jobs);
+      const { on, lastGood, jobs } = this.demoCloud;
+      const withCloud = (item: BackupItem) => demoCloudItem(item, on.get(item.id), lastGood.get(item.id));
       const items = backups.items.map(withCloud);
       return {
         overview: {

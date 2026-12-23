@@ -62,21 +62,25 @@ const SUGG_GROUPS: Record<string, string> = {
 /** Browser-demo cloud backup state: switched items and the simulated sync jobs (see demoCloud.ts). */
 interface DemoCloud {
   on: Map<string, boolean>;
+  /** Last successful sync by item id: two items can share a display name. */
+  lastGood: Map<string, string>;
   jobs: BackupJob[];
 }
 
 const clouds: Record<DemoSet, DemoCloud> = {
-  typical: { on: new Map(), jobs: [] },
-  incident: { on: new Map(), jobs: [] },
+  typical: { on: new Map(), lastGood: new Map(), jobs: [] },
+  incident: { on: new Map(), lastGood: new Map(), jobs: [] },
 };
 
 export function setDemoCloud(set: DemoSet, itemId: string, on: boolean, job?: BackupJob): void {
   clouds[set].on.set(itemId, on);
-  if (job) clouds[set].jobs.unshift(job);
+  if (!job) return;
+  clouds[set].jobs.unshift(job);
+  if (job.status === 'ok') clouds[set].lastGood.set(itemId, job.time);
 }
 
 const withCloud = (set: DemoSet, item: BackupItem) =>
-  fixturesApi.demoCloudItem(item, clouds[set].on.get(item.id), clouds[set].jobs);
+  fixturesApi.demoCloudItem(item, clouds[set].on.get(item.id), clouds[set].lastGood.get(item.id));
 
 /** Browser-demo mutes per set, kept for this page load only, like the server demo's. Ends are checked on every read. */
 const mutes: Record<DemoSet, Mute[]> = {

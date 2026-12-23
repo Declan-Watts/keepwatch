@@ -357,9 +357,8 @@ export function drifts(set: DemoSet = 'typical'): Drift[] {
 const NAS_LOCAL: Record<string, string[]> = { 'Snapshots nightly': ['nas snapshots'] };
 
 /** Successful demo syncs leave the remote copy alone when the owner turns syncing off. */
-export function demoCloudItem(item: BackupItem, enabled: boolean | undefined, jobs: BackupsView['jobs']): BackupItem {
+export function demoCloudItem(item: BackupItem, enabled: boolean | undefined, cloudLastGood?: string): BackupItem {
   if (enabled === undefined) return item;
-  const cloudLastGood = jobs.find((job) => job.item === item.name && job.status === 'ok')?.time;
   return { ...item, cloud: enabled ? true : null, cloudSync: enabled, cloudLastGood };
 }
 
