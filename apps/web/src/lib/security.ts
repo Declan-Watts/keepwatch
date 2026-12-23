@@ -1,4 +1,5 @@
 import type { AuditTool, Risk, SecurityScan } from '@keepwatch/shared';
+import { scanTargetOs } from '@keepwatch/shared';
 
 const priorities: Risk[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'];
 
@@ -37,7 +38,7 @@ export function coverageWarnings(scan: SecurityScan, now = Date.now()) {
     ...scan.warnings,
     ...scan.targets.flatMap((t) => [
       ...(t.error ? [`${t.label} · ${t.error}${t.checkedAt ? '. Showing earlier results.' : ''}`] : []),
-      ...(t.eol ? [`${t.label} · Operating system support has ended.`] : []),
+      ...(t.eol ? [`${t.label} · Support ended for ${scanTargetOs(scan, t) ?? 'an unidentified OS'}.`] : []),
     ]),
     ...(scan.audits ?? []).flatMap((s) =>
       s.error ? [`${toolNames[s.tool]} · ${s.error}${s.checkedAt ? ' Showing earlier results.' : ''}`] : [],

@@ -115,6 +115,10 @@ test('one DB refresh and one local scan per running image, with versions, EOL, r
   expect(calls.find((a) => a[1] === 'fs')).not.toContain('--exit-on-eol');
   expect(calls.flat().join(' ')).not.toMatch(/\b(pull|upgrade|install|restart|exec)\b/);
   const findings = scanFindings(scan, 'a');
+  const eol = findings.find((f) => f.id.endsWith(':eol'));
+  expect(eol?.title).toContain('container images · Debian');
+  expect(eol?.basedOn[0]).toContain('Debian · image');
+  expect(eol?.title).not.toContain('GNU/Linux 13');
   expect(findings.find((f) => f.id.endsWith('reboot'))?.basedOn.join(' ')).toContain('6.14.1');
   expect(findings.map((f) => f.severity)).toEqual(['warn', 'warn', 'crit', 'info']);
   expect(findings[2]).toMatchObject({ link: { page: 'security', id: host.host_id }, notificationRevision: 'a' });
@@ -125,6 +129,30 @@ test('one DB refresh and one local scan per running image, with versions, EOL, r
   expect(markChanges(changed, scan)).toBe(true);
   expect(changed.targets[0]?.risks[0]?.changed).toEqual(['CVE-2026-2222']);
   expect(markChanges(scan, changed)).toBe(false);
+});
+
+test('a failed package check after an upgrade keeps the original OS for legacy host results', async () => {
+  const config = { ...host, docker: false, apps: [] };
+  const first = await scanHost(config, fake(), now);
+  const target = first.targets[0];
+  if (!target) throw new Error('Missing host result');
+  delete target.os;
+  target.eol = true;
+  const upgraded: Run = async (args) => {
+    if (args[0] === 'cat') return ok('PRETTY_NAME="Debian GNU/Linux 14"');
+    return args[0] === 'trivy' ? failure : fake()(args);
+  };
+  const later = new Date(now.getTime() + 86400_000);
+  const retained = await scanHost(config, upgraded, later, first);
+  expect(retained.os).toBe('Debian GNU/Linux 14');
+  expect(retained.targets[0]).toMatchObject({ os: first.os, error: 'No current advisory database', eol: true });
+  const title = () => scanFindings(retained, 'a').find((f) => f.id.endsWith(':eol'))?.title;
+  expect(title()).toBe('Support ended · Debian GNU/Linux 13');
+  // A saved legacy failure may already have lost the OS from the last successful scan.
+  if (retained.targets[0]) delete retained.targets[0].os;
+  expect(title()).toBe('Support ended · OS not reported');
+  const retry = await scanHost(config, upgraded, new Date(later.getTime() + 86400_000), retained);
+  expect(retry.targets[0]?.os).toBeUndefined();
 });
 
 test('boot kernel metadata is optional and only accepts kernel image names in /boot', async () => {

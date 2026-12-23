@@ -375,7 +375,7 @@ function Report({ scan, name, running }: { scan: SecurityScan; name: string; run
                 </span>
                 <span>
                   {t.error || `${t.packages.toLocaleString()} package records`}
-                  {t.eol && ' · End of support'}
+                  {t.eol && ` · End of support${t.os ? ` · ${t.os}` : ''}`}
                   {t.checkedAt && <small className="kw-muted">Last checked {date(t.checkedAt)}</small>}
                 </span>
               </div>

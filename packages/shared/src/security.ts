@@ -29,6 +29,8 @@ export interface ScanTarget {
   containers?: string[];
   checkedAt?: string;
   packages: number;
+  /** Host release or the OS package family identified inside this image. */
+  os?: string;
   eol?: boolean;
   /** When set, any retained results are from a previous check. */
   error?: string;
@@ -75,6 +77,13 @@ export interface SecurityScan {
   targets: ScanTarget[];
   audits?: AuditSource[];
   warnings: string[];
+}
+
+/** Older results have no per-target OS. Only a successful check in this scan can use its host release. */
+export function scanTargetOs(scan: SecurityScan, target: ScanTarget) {
+  if (target.os) return target.os;
+  if (target.kind === 'host' && !target.error && target.checkedAt === scan.attemptedAt) return scan.os;
+  return undefined;
 }
 
 export interface SecurityView {

@@ -11,6 +11,7 @@ export function parsePackages(output: string) {
   const groups = new Map<string, PackageRisk>();
   let packages = 0;
   let osPackages = 0;
+  let osFamily: string | undefined;
   for (const line of output.split('\n')) {
     if (!line.trim()) continue;
     const row: unknown = JSON.parse(line);
@@ -18,7 +19,12 @@ export function parsePackages(output: string) {
     const [id, name, installed, fixed, severity] = row;
     if (row.length === 3 && typeof installed === 'number' && Number.isSafeInteger(installed) && installed >= 0) {
       packages += installed;
-      if (id === 'os-pkgs') osPackages += installed;
+      if (id === 'os-pkgs') {
+        osPackages += installed;
+        if (typeof name === 'string' && /^[a-zA-Z0-9._-]{1,48}$/.test(name)) {
+          osFamily = name.charAt(0).toUpperCase() + name.slice(1);
+        }
+      }
       continue;
     }
     if (
@@ -46,7 +52,7 @@ export function parsePackages(output: string) {
       riskOrder.indexOf(a.severity) - riskOrder.indexOf(b.severity) ||
       a.name.localeCompare(b.name),
   );
-  return { packages, osPackages, risks };
+  return { packages, osPackages, osFamily, risks };
 }
 
 /** APT selects versions using the distro's pinning and version rules, including epochs and backports. */

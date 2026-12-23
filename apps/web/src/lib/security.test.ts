@@ -27,6 +27,19 @@ test('security shows critical published fixes first, retains unpatched cases and
   ).toEqual({ kind: 'page', to: '/security?host=pve%3Aqemu%3A2', label: 'Review security' });
 });
 
+test('support warnings only use the OS from the package check that produced the result', () => {
+  const scan = security('incident').hosts[0]?.scan;
+  if (!scan) throw new Error('No demo scan');
+  scan.os = 'New release';
+  const target = { kind: 'host' as const, id: 'host', label: 'Host', eol: true, packages: 1, risks: [] };
+  scan.targets = [{ ...target, checkedAt: scan.attemptedAt }];
+  expect(coverageWarnings(scan)).toContain('Host · Support ended for New release.');
+  scan.targets = [{ ...target, checkedAt: '2025-01-01T00:00:00Z', error: 'Unavailable' }];
+  expect(coverageWarnings(scan)).toContain('Host · Support ended for an unidentified OS.');
+  scan.targets = [{ ...target, os: 'Old release', error: 'Unavailable' }];
+  expect(coverageWarnings(scan)).toContain('Host · Support ended for Old release.');
+});
+
 test('the demo briefing links to a daily scan with the advertised fix and the sample lab’s running images', () => {
   for (const set of ['typical', 'incident'] as const) {
     const finding = overview(set).findings.find((f) => f.link?.page === 'security');
